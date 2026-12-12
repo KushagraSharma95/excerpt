@@ -107,7 +107,7 @@ class BM25:
             self.df.update(tf.keys())
 
     def scores(self, query: str) -> List[float]:
-        q = set(terms(query))
+        q = sorted(set(terms(query)))
         out = []
         for tf, length in zip(self.tfs, self.lens):
             s = 0.0
