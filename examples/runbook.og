@@ -1,0 +1,93 @@
+::index
+concept-virtualenv|concept|all|-|virtualenv,isolation,site-packages
+install|step|all|0.99|python3.11+,pip,venv,requirements.txt
+api-keys|step|orchestrator|1.00|vault,prod api key,kv secret
+api-keys|step|worker|1.00|api key,request from orchestrator
+configure|step|all|-|config.toml,region,log level
+deploy-prod|step|all|-|release,rollout,health check
+troubleshoot|concept|all|-|ModuleNotFoundError,permission denied,rollback
+::end
+
+::node[id=concept-virtualenv type=concept skip-if-known title="Virtual environments"]
+::dense
+virtualenv|isolation|site-packages
+::end
+A virtual environment is a private directory of Python packages. Everything
+this runbook installs goes into `.venv`, never into the system interpreter.
+::end
+
+::node[id=install type=step confidence=0.99 updated=2025-04 entry title="Install"]
+::dense
+python3.11+|pip|venv|requirements.txt
+::end
+::steps
+1. Create the environment: `python -m venv .venv`
+2. Install dependencies: `pip install -r requirements.txt`
+::end
+::warning
+Never install packages into the system Python.
+::end
+::edges
+  ->[:requires] concept-virtualenv
+  ->[:precedes] configure
+::end
+::end # install
+
+::node[id=api-keys type=step scope=orchestrator confidence=1.00 title="API keys"]
+::dense
+vault|prod api key|kv secret
+::end
+Retrieve the production key from Vault and export it for this session.
+::end
+
+::node[id=api-keys type=step scope=worker confidence=1.00 title="API keys"]
+::dense
+api key|request from orchestrator
+::end
+Keys are held by the orchestrator. Request one with `get_secret('prod/api-key')`.
+::end
+
+::node[id=configure type=step title="Configure"]
+::dense
+config.toml|region|log level
+::end
+::steps
+1. Copy `config.example.toml` to `config.toml`.
+2. Set `region` to `eu-west-1` and `log_level` to `info`.
+::end
+::route
+settings file
+which region do we run in
+::end
+::edges
+  ->[:requires] install
+  ->[:requires] api-keys
+::end
+::end
+
+::node[id=deploy-prod type=step title="Deploy to production"]
+::dense
+release|rollout|health check
+::end
+::policy
+A production deploy needs a second approver in the release channel.
+::end
+::steps
+1. Tag the release: `git tag v$(cat VERSION)`
+2. Roll out: `./deploy.sh --env prod --wait`
+3. Check health: `curl -f https://example.internal/healthz`
+::end
+::edges
+  ->[:requires] configure
+  ->[:see-also condition='query contains rollback'] troubleshoot
+::end
+::end
+
+::node[id=troubleshoot type=concept title="Troubleshooting"]
+::dense
+ModuleNotFoundError|permission denied|rollback
+::end
+- `ModuleNotFoundError`: the virtual environment is not active. Run `source .venv/bin/activate`.
+- `permission denied` on deploy: your key has expired. Ask the orchestrator for a new one.
+- To roll back, run `./deploy.sh --env prod --rollback`.
+::end

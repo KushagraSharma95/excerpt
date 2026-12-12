@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "objectgraph"
+version = "0.1.0"
+description = "ObjectGraph (.og): selective reading of Markdown documents for LLM agents, as a library, CLI and MCP server"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "Apache-2.0" }
+authors = [{ name = "KushagraSharma95" }]
+keywords = ["mcp", "llm", "agents", "markdown", "context", "retrieval"]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/KushagraSharma95/objectgraph-plugin"
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+og = "objectgraph.cli:main"
+og-mcp = "objectgraph.mcp_server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
