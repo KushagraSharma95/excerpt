@@ -10,14 +10,20 @@ free.
 
 Strategies:
   whole     reads the whole file at lookup 1.
-  partial   reads P tokens at every lookup ("partial throughout").
+  partial   reads min(P, what is left) at every lookup ("partial throughout").
   deferred  reads P tokens at lookups 1 to j - 1 and the unread remainder at
             lookup j, for a given j from 2 to K.
   online    reads P tokens until the extra-call cost it has already spent on
             the file reaches the cost of holding the unread remainder for the
             calls left in the session, then reads the remainder once.
 
-The online rule always ends up following partial or one deferred strategy.
+The online rule is given the true number of calls left in the session,
+which no agent knows; it is not told how many lookups will follow. So it is
+not a rule that works without knowledge of the future: it shows what one
+such piece of knowledge buys, not what an agent could do. It prices its
+choice with the closed forms at the profile's base prices, which for a
+session entirely above a price tier threshold gives the same choice as the
+tier's prices. It always ends up following partial or one deferred strategy.
 The hindsight optimum is the cheapest of whole, partial and every deferred
 strategy. Costs are net of everything the strategies share: the ledger
 total minus that of the same session with an empty file.
@@ -61,8 +67,8 @@ def session(policy: str, lk: Lookups, g: Regime, prof: Profile,
 
     `j` is the lookup at which `deferred` reads the remainder. The online
     rule prices holding over the calls left in the session after the
-    current lookup. `g.c0`, `g.a`, `g.u`, `g.d` and `g.e` shape the session;
-    `g.t` is unused.
+    current lookup, a number it is given here and an agent would not know.
+    `g.c0`, `g.a`, `g.u`, `g.d` and `g.e` shape the session; `g.t` is unused.
     """
     if policy not in POLICIES:
         raise ValueError(f"unknown policy {policy!r}")
@@ -108,7 +114,10 @@ def optimum(lk: Lookups, g: Regime, prof: Profile) -> Number:
 
 
 def ratio(lk: Lookups, g: Regime, prof: Profile) -> float:
-    """Online cost over the hindsight optimum, both net of shared costs."""
+    """Online cost over the hindsight optimum, both net of shared costs.
+
+    The online rule knows the number of calls left in the session; see the module notes.
+    """
     return float(net_cost("online", lk, g, prof) / optimum(lk, g, prof))
 
 

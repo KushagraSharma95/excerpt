@@ -121,3 +121,69 @@ def test_pinned_digests_cover_every_file():
     assert set(fetch.CQA_FILES) == {"documents.json", "train.json", "dev.json"}
     digests = [fetch.QASPER_TGZ[1]] + list(fetch.QASPER_FILES.values()) + list(fetch.CQA_FILES.values())
     assert all(len(d) == 64 and int(d, 16) >= 0 for d in digests)
+
+
+def test_download_refuses_oversized_files_and_leaves_no_part(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(fetch, "MAX_BYTES", 3)
+    calls: List[str] = []
+    with pytest.raises(fetch.FetchError, match="larger than expected"):
+        fetch.download("https://h/f", tmp_path / "f", sha(b"data"), opener_for({"https://h/f": b"data"}, calls))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_leftover_part_link_is_replaced_not_followed(tmp_path: Path):
+    outside = tmp_path / "outside.txt"
+    outside.write_bytes(b"keep me")
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "f.part").symlink_to(outside)
+    calls: List[str] = []
+    assert fetch.download("https://h/f", data / "f", sha(b"data"), opener_for({"https://h/f": b"data"}, calls))
+    assert outside.read_bytes() == b"keep me"
+    assert (data / "f").read_bytes() == b"data" and not (data / "f").is_symlink()
+    assert sorted(p.name for p in data.iterdir()) == ["f"]
+
+
+def test_a_failing_stream_leaves_no_part(tmp_path: Path):
+    class Broken(io.BytesIO):
+        def read(self, n=-1):
+            if self.tell():
+                raise ConnectionResetError("cut off")
+            return super().read(2)
+
+    def opener(url, timeout=0):
+        return Broken(b"data")
+
+    with pytest.raises(ConnectionResetError):
+        fetch.download("https://h/f", tmp_path / "f", sha(b"data"), opener)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_linked_destination_does_not_count_as_present(tmp_path: Path):
+    real = tmp_path / "real"
+    real.write_bytes(b"data")
+    (tmp_path / "link").symlink_to(real)
+    assert fetch._has(real, sha(b"data")) and not fetch._has(tmp_path / "link", sha(b"data"))
+    assert not fetch._has(real, sha(b"other")) and not fetch._has(tmp_path / "none", sha(b"data"))
+
+
+@pytest.mark.parametrize("members", [
+    [("a.json", "symlink", b""), ("README.md", "file", b"read me")],  # a link as the only a.json
+    [("a.json", "hardlink", b""), ("README.md", "file", b"read me")],
+    [("a.json", "file", b"[1]"), ("sub\\README.md", "file", b"read me")],
+])
+def test_extract_refuses_links_and_backslashes_even_with_expected_names(tmp_path: Path, members):
+    out = tmp_path / "out"
+    out.mkdir()
+    with pytest.raises(fetch.FetchError):
+        fetch.extract(tgz(tmp_path / "x.tgz", members), out, EXPECTED)
+    assert list(out.iterdir()) == []
+
+
+def test_extract_refuses_oversized_members(tmp_path: Path, monkeypatch):
+    out = tmp_path / "out"
+    out.mkdir()
+    monkeypatch.setattr(fetch, "MAX_BYTES", 5)
+    with pytest.raises(fetch.FetchError, match="too large"):
+        fetch.extract(tgz(tmp_path / "x.tgz", GOOD), out, EXPECTED)
+    assert list(out.iterdir()) == []

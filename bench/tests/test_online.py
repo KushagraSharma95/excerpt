@@ -140,3 +140,35 @@ def test_unknown_policy_or_lookup():
     for pol, j in (("deferred", None), ("deferred", 1), ("deferred", 4), ("partial", 2)):
         with pytest.raises(ValueError):
             session(pol, lk, Regime(0, 0), SONNET, j)
+
+
+def test_online_switches_on_an_exact_tie():
+    # u, ans, d, e = 0; C 2,000, a 100, F 1,000, P 200, K 3, s 2: four calls after the
+    # first read, lookups at calls 2 and 4.
+    # lookup 2: spent 0 < 800*h(2) = 1,080, so it reads 200; its extra call costs
+    #           0.05*2,300 + 5*100 + 100*h(2) = 115 + 500 + 135 = 750.
+    # lookup 3: no call left: 600*h(0) = 750 equals what was spent, so it reads the 600 left.
+    g = Regime(2000, 0, 100, u=0, ans=0, d=0, e=0)
+    lk = Lookups(3, 2, 0, 1000, 200)
+    assert session("online", lk, g, SONNET)[1] == [200, 200, 600]
+
+
+def test_online_prices_holding_over_the_calls_left_after_the_lookup():
+    # u, ans, d, e = 0; C 100, a 100, F 2,000, P 100, K 5, s 2: eight calls after the first
+    # read, lookups at calls 2, 4, 6 and 8 with 6, 4, 2 and 0 calls left. Each extra call
+    # costs 670: 0.05*300 + 500 + 100*h(6) = 15 + 500 + 155, then 25 + 500 + 145, then
+    # 35 + 500 + 135. At lookup 5 it has spent 2,010, at least 1,600*h(0) = 2,000 (but below
+    # 1,600*h(1) = 2,080), so it reads the 1,600 left; earlier, 1,800*h(4) and 1,700*h(2)
+    # exceeded what it had spent.
+    g = Regime(100, 0, 100, u=0, ans=0, d=0, e=0)
+    lk = Lookups(5, 2, 0, 2000, 100)
+    assert session("online", lk, g, SONNET)[1] == [100, 100, 100, 100, 1600]
+    assert session("online", lk, g, SONNET) == session("deferred", lk, g, SONNET, 5)
+
+
+def test_a_partial_read_never_exceeds_the_file():
+    g = Regime(1000, 0, 100)
+    lk = Lookups(2, 1, 1, 500, 800)
+    for pol in ("partial", "online"):
+        assert session(pol, lk, g, SONNET)[1] == [500]
+    assert net_cost("partial", lk, g, SONNET) == net_cost("whole", lk, g, SONNET)

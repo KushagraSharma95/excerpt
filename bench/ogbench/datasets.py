@@ -1,9 +1,10 @@
 """Dataset loaders: QASPER and ConditionalQA as Markdown documents and questions.
 
 Downloaded data is untrusted. It is parsed only as JSON and every field is
-type-checked before use. Both loaders return the same shape: documents with
-an id, a title and a Markdown rendering, and questions with annotator
-evidence sets. Train is the calibration split and dev the test split.
+type-checked before use; an error names the file and the record. Both
+loaders return the same shape: documents with an id, a title and a Markdown
+rendering, and questions with annotator evidence sets. Train is the
+calibration split and dev the test split.
 """
 from __future__ import annotations
 
@@ -11,12 +12,15 @@ import html
 import json
 import re
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 from objectgraph.text import atx_heading, fence_open
+
+from .files import InputError
 
 DATASETS = ("qasper", "conditionalqa")
 SPLITS = ("train", "dev")  # calibration, test
@@ -26,7 +30,7 @@ REASONS = ("unanswerable", "tables or figures only", "no evidence", "evidence no
 STRICT_MIN_WORDS = 8
 
 
-class DataError(ValueError):
+class DataError(InputError):
     """The data does not have the expected shape."""
 
 
@@ -78,8 +82,23 @@ def _dict(x: object, what: str) -> dict:
 
 
 def read_json(path: Path) -> object:
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    """Parse a data file; a missing, unreadable or invalid file raises DataError naming it."""
+    if not Path(path).is_file():
+        raise DataError(f"{path}: not found")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (ValueError, UnicodeDecodeError) as e:
+        raise DataError(f"{path}: not valid JSON ({e})") from None
+
+
+@contextmanager
+def _record(path: Path, record: str) -> Iterator[None]:
+    """Prefix a DataError raised while reading one record with the file and the record."""
+    try:
+        yield
+    except DataError as e:
+        raise DataError(f"{path}: record {record}: {e}") from None
 
 
 def flat(text: str) -> str:
@@ -168,32 +187,40 @@ def _nested_names(entry: dict) -> Dict[str, str]:
 
 
 def load_qasper(root: Path, split: str) -> Split:
-    data = _dict(read_json(Path(root) / "qasper" / f"qasper-{split}-v0.3.json"), "qasper")
+    path = Path(root) / "qasper" / f"qasper-{split}-v0.3.json"
+    with _record(path, "(top level)"):
+        data = _dict(read_json(path), "qasper")
     docs: Dict[str, Doc] = {}
     questions: List[Question] = []
     for doc_id, entry in data.items():
-        entry = _dict(entry, doc_id)
-        docs[doc_id] = Doc(doc_id, flat(_str(entry.get("title"), "title")), qasper_markdown(entry))
-        names = _nested_names(entry)
-        for qa in _list(entry.get("qas") or [], "qas"):
-            qa = _dict(qa, "qa")
-            answers = _list(qa.get("answers") or [], "answers")
-            sets, unanswerable = [], 0
-            for a in answers:
-                ans = _dict(_dict(a, "answer").get("answer"), "answer")
-                if ans.get("unanswerable"):
-                    unanswerable += 1
-                    continue
-                raw = [_str(e, "evidence") for e in _list(ans.get("evidence") or [], "evidence")]
-                sets.append([names.get(flat(e), e) for e in raw])
-            questions.append(Question(
-                qid=_str(qa.get("question_id"), "question_id"), doc_id=doc_id,
-                query=flat(_str(qa.get("question"), "question")), evidence=sets,
-                answers=answers,
-                meta={"unanswerable": bool(answers) and unanswerable == len(answers),
-                      "annotators": len(answers)},
-            ))
+        with _record(path, repr(doc_id)):
+            _load_qasper_entry(doc_id, entry, docs, questions)
     return Split("qasper", split, docs, questions)
+
+
+def _load_qasper_entry(doc_id: str, entry: object, docs: Dict[str, Doc],
+                       questions: List[Question]) -> None:
+    entry = _dict(entry, doc_id)
+    docs[doc_id] = Doc(doc_id, flat(_str(entry.get("title"), "title")), qasper_markdown(entry))
+    names = _nested_names(entry)
+    for qa in _list(entry.get("qas") or [], "qas"):
+        qa = _dict(qa, "qa")
+        answers = _list(qa.get("answers") or [], "answers")
+        sets, unanswerable = [], 0
+        for a in answers:
+            ans = _dict(_dict(a, "answer").get("answer"), "answer")
+            if ans.get("unanswerable"):
+                unanswerable += 1
+                continue
+            raw = [_str(e, "evidence") for e in _list(ans.get("evidence") or [], "evidence")]
+            sets.append([names.get(flat(e), e) for e in raw])
+        questions.append(Question(
+            qid=_str(qa.get("question_id"), "question_id"), doc_id=doc_id,
+            query=flat(_str(qa.get("question"), "question")), evidence=sets,
+            answers=answers,
+            meta={"unanswerable": bool(answers) and unanswerable == len(answers),
+                  "annotators": len(answers)},
+        ))
 
 
 # ---------------------------------------------------------------- ConditionalQA
@@ -262,7 +289,7 @@ def cqa_dir(root: Path) -> Path:
     for d in (Path(root) / "conditionalqa" / "v1_0", Path(root) / "conditionalqa" / "repo" / "v1_0"):
         if (d / "documents.json").is_file():
             return d
-    raise FileNotFoundError(f"no conditionalqa/v1_0/documents.json under {root}")
+    raise DataError(f"no conditionalqa/v1_0/documents.json under {root}")
 
 
 def cqa_doc_id(url: str) -> str:
@@ -273,30 +300,38 @@ def load_cqa(root: Path, split: str) -> Split:
     d = cqa_dir(root)
     docs: Dict[str, Doc] = {}
     by_url: Dict[str, str] = {}
-    for entry in _list(read_json(d / "documents.json"), "documents"):
-        entry = _dict(entry, "document")
-        url = _str(entry.get("url"), "url")
-        doc_id = cqa_doc_id(url)
-        _expect(doc_id not in docs, f"duplicate document {doc_id}")
-        title = flat(_str(entry.get("title"), "title"))
-        contents = _list(entry.get("contents"), "contents")
-        docs[doc_id] = Doc(doc_id, title, cqa_markdown(title, contents))
-        by_url[url] = doc_id
+    path = d / "documents.json"
+    with _record(path, "(top level)"):
+        entries = _list(read_json(path), "documents")
+    for n, entry in enumerate(entries):
+        with _record(path, str(n)):
+            entry = _dict(entry, "document")
+            url = _str(entry.get("url"), "url")
+            doc_id = cqa_doc_id(url)
+            _expect(doc_id not in docs, f"duplicate document {doc_id}")
+            title = flat(_str(entry.get("title"), "title"))
+            contents = _list(entry.get("contents"), "contents")
+            docs[doc_id] = Doc(doc_id, title, cqa_markdown(title, contents))
+            by_url[url] = doc_id
     questions: List[Question] = []
-    for q in _list(read_json(d / f"{split}.json"), split):
-        q = _dict(q, "question")
-        url = _str(q.get("url"), "url")
-        _expect(url in by_url, f"question for unknown document {url}")
-        question = flat(_str(q.get("question"), "question"))
-        scenario = flat(_str(q.get("scenario") or "", "scenario"))
-        evidence = [element(_str(e, "evidence"))[1]
-                    for e in _list(q.get("evidences") or [], "evidences")]
-        questions.append(Question(
-            qid=_str(q.get("id"), "id"), doc_id=by_url[url], query=question,
-            evidence=[evidence], answers=q.get("answers"),
-            meta={"unanswerable": bool(q.get("not_answerable")), "annotators": 1,
-                  "scenario": scenario},
-        ))
+    path = d / f"{split}.json"
+    with _record(path, "(top level)"):
+        entries = _list(read_json(path), split)
+    for n, q in enumerate(entries):
+        with _record(path, str(n)):
+            q = _dict(q, "question")
+            url = _str(q.get("url"), "url")
+            _expect(url in by_url, f"question for unknown document {url}")
+            question = flat(_str(q.get("question"), "question"))
+            scenario = flat(_str(q.get("scenario") or "", "scenario"))
+            evidence = [element(_str(e, "evidence"))[1]
+                        for e in _list(q.get("evidences") or [], "evidences")]
+            questions.append(Question(
+                qid=_str(q.get("id"), "id"), doc_id=by_url[url], query=question,
+                evidence=[evidence], answers=q.get("answers"),
+                meta={"unanswerable": bool(q.get("not_answerable")), "annotators": 1,
+                      "scenario": scenario},
+            ))
     return Split("conditionalqa", split, docs, questions)
 
 
@@ -326,15 +361,44 @@ class Unit:
 
 @dataclass
 class Item:
-    """A question ready for the readers: its evidence sets as canonical units."""
+    """A question ready for the readers: its evidence sets as canonical units.
+
+    The other fields record what `prepare` dropped: whether any annotator
+    cited a table or figure, which kept sets lost such entries, and how many
+    annotator sets were dropped entirely.
+    """
 
     question: Question
     sets: List[List[Unit]]
     strict: List[bool]  # per set: every unit has 8+ words and occurs once in the document
+    cites_floats: bool = False  # some annotator cited a table or figure
+    lost_floats: List[bool] = field(default_factory=list)  # per kept set: it lost float entries
+    sets_dropped: int = 0  # annotator sets with no text evidence left, or with text not found
 
     @property
     def has_strict(self) -> bool:
         return any(self.strict)
+
+    @property
+    def text_only(self) -> bool:
+        """No annotator cited a table or figure."""
+        return not self.cites_floats
+
+
+@dataclass(frozen=True)
+class Judgement:
+    """How a delivered text meets a question's evidence.
+
+    hit: some annotator's units all occur; strict: some such annotator's set
+    is strict; any: at least one unit of some annotator occurs (the lenient
+    rule); coverage: the largest fraction, over the annotators' sets, of
+    that set's units that occur.
+    """
+
+    hit: bool
+    strict: bool
+    any: bool
+    coverage: float
 
 
 def prepare(q: Question, doc_canon: str) -> Tuple[Optional[Item], Optional[str]]:
@@ -342,42 +406,64 @@ def prepare(q: Question, doc_canon: str) -> Tuple[Optional[Item], Optional[str]]
 
     Float entries (tables, figures) are dropped from an annotator's set; the
     annotator stays only if text evidence remains and every remaining unit is
-    found in the rendered document. When no annotator stays, the reason is
-    the furthest any annotator got: no evidence, then tables or figures only,
-    then evidence not found.
+    found in the rendered document. So a kept set can have lost a table or
+    figure part, and a hit on its text does not mean that part was
+    delivered. When no annotator stays, the reason is the furthest any
+    annotator got: no evidence, then tables or figures only, then evidence
+    not found.
     """
     if q.meta.get("unanswerable"):
         return None, "unanswerable"
     sets: List[List[Unit]] = []
-    stage = 0
+    lost: List[bool] = []
+    stage = dropped = 0
+    cites = False
     for raw in q.evidence:
+        floats = any(e.startswith(FLOAT_PREFIX) for e in raw)
+        cites = cites or floats
         units = [Unit(flat(e), canon(e)) for e in raw if not e.startswith(FLOAT_PREFIX)]
         units = [u for u in units if u.canon]
         if not units:
-            floats = any(e.startswith(FLOAT_PREFIX) for e in raw)
             stage = max(stage, 2 if floats else 1)
+            dropped += 1
         elif not all(occurrences(doc_canon, u.canon) for u in units):
             stage = max(stage, 3)
+            dropped += 1
         else:
             sets.append(units)
+            lost.append(floats)
     if not sets:
         return None, {0: "no evidence", 1: "no evidence", 2: "tables or figures only",
                       3: "evidence not found"}[stage]
     strict = [all(len(u.canon.split()) >= STRICT_MIN_WORDS and occurrences(doc_canon, u.canon) == 1
                   for u in units) for units in sets]
-    return Item(q, sets, strict), None
+    return Item(q, sets, strict, cites, lost, dropped), None
 
 
-def judge(item: Item, delivered: str) -> Tuple[bool, bool]:
-    """(hit, strict): some annotator's units all occur in the delivered text,
-    and some such annotator's set is strict."""
+def judge(item: Item, delivered: str) -> Judgement:
+    """Match the delivered text against every annotator's units, on word boundaries."""
     text = f" {canon(delivered)} "
     hit = strict = False
+    coverage = 0.0
     for units, is_strict in zip(item.sets, item.strict):
-        if all(f" {u.canon} " in text for u in units):
+        found = sum(1 for u in units if f" {u.canon} " in text)
+        coverage = max(coverage, found / len(units))
+        if found == len(units):
             hit = True
             strict = strict or is_strict
-    return hit, strict
+    return Judgement(hit, strict, coverage > 0, coverage)
+
+
+def evidence_counts(items: Sequence[Item]) -> Dict[str, int]:
+    """What dropping table and figure evidence did to the included questions."""
+    return {
+        "cite_floats": sum(1 for i in items if i.cites_floats),
+        "kept_set_lost_floats": sum(1 for i in items if any(i.lost_floats)),
+        "every_kept_set_lost_floats": sum(1 for i in items if all(i.lost_floats)),
+        "sets_dropped": sum(i.sets_dropped for i in items),
+        "questions_with_sets_dropped": sum(1 for i in items if i.sets_dropped),
+        "text_only": sum(1 for i in items if i.text_only),
+    }
 
 
 def exclusion_counts(reasons: Sequence[Optional[str]]) -> Dict[str, int]:

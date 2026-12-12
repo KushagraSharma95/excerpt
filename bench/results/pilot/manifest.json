@@ -9,32 +9,26 @@
  "objectgraph": "0.1.0",
  "ogbench": "0.1.0",
  "outputs": {
-  "predict_summary.json": "b4d4c0f7643dbe4cf4b3deb9ba32214d4dc446b7f18ecf9bfb7017277efbdb5a",
-  "retrieval.jsonl": "18becfae243319925fcf0a60b1e7e1e8f0f026735ad9cb31e6073650cab4d96a",
-  "retrieval_summary.json": "efeeb574d7cd1f7d16bdf6897a879ad387252e873422a503bd1f4f0e4b12b285",
-  "simulate_summary.json": "580c0bce1c30d276ec5fc0584f159d7b307a42b86742b43dcc731091b148f0ed",
-  "summary.md": "514f5241661d4723ac963ef7e5a7b639346a0c4fba8ab3081c09648159ae7b4f"
+  "predict_summary.json": "f18c3404181a3767604c71bef0c17bde34b32489caa3b4d3f756fd7e2b3b620a",
+  "retrieval.jsonl": "be711921d1875e6525e9d967e78e2f0d21c94aba3dbf3c2187480067f040ce70",
+  "retrieval_summary.json": "ecd4d6d130ef80bbb56e6565caf0614235500ae1f913bae146b94e139b6fa9b0",
+  "simulate_summary.json": "d3e5a5aabbc0b6aa381d311b6283ee3165064433187ead2446ac8dd51626ccad",
+  "summary.md": "772f48466c24236f9eb20e9cc74f136f634ca96d68959cdceb8b912d3862fa64"
  },
  "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
  "python": "3.13.18",
  "stages": {
   "predict": {
    "args": {
-    "data": "/home/user/benchdata",
-    "limit": null,
     "seed": 0
    },
-   "seconds": 42.63,
-   "started_utc": "2026-12-12T18:03:15+00:00"
+   "seconds": 74.26,
+   "started_utc": "2026-12-12T19:53:49+00:00"
   },
   "report": {
-   "args": {
-    "data": "/home/user/benchdata",
-    "limit": null,
-    "seed": 0
-   },
+   "args": {},
    "seconds": 0.02,
-   "started_utc": "2026-12-12T18:04:08+00:00"
+   "started_utc": "2026-12-12T19:55:16+00:00"
   },
   "retrieval": {
    "args": {
@@ -42,17 +36,13 @@
     "limit": null,
     "seed": 0
    },
-   "seconds": 141.92,
-   "started_utc": "2026-12-12T18:00:53+00:00"
+   "seconds": 161.55,
+   "started_utc": "2026-12-12T19:51:08+00:00"
   },
   "simulate": {
-   "args": {
-    "data": "/home/user/benchdata",
-    "limit": null,
-    "seed": 0
-   },
-   "seconds": 10.47,
-   "started_utc": "2026-12-12T18:03:58+00:00"
+   "args": {},
+   "seconds": 12.43,
+   "started_utc": "2026-12-12T19:55:04+00:00"
   }
  }
 }

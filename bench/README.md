@@ -10,16 +10,21 @@ objectgraph engine for parsing, search and rendering. It makes no model calls.
 - **Evidence recall** of deterministic readers on two question answering datasets
   whose annotators marked the evidence: QASPER (papers) and ConditionalQA (public
   service pages). A reader hits when its output contains every evidence unit of at
-  least one annotator. Tokens delivered and the share of the file are recorded too.
+  least one annotator. As a sensitivity check, a lenient rule counts a hit when at
+  least one unit of one annotator was delivered. Tokens delivered, the tokens of the
+  file's own text the delivery covers, and the share of the file are recorded too.
 - **Predicted cost** of ten reading policies under prompt caching, from a per-call
-  billing ledger and closed forms. The tests prove the two equal in exact arithmetic.
-  The break-even rule is compared with every other policy per question, with
-  document bootstrap intervals, and every policy's regret is summarised across
-  regimes.
+  billing ledger and closed forms. The tests prove the two equal in exact arithmetic
+  wherever a session has one set of prices. The break-even rule is compared with
+  every other policy per question, with document bootstrap intervals, and every
+  policy's regret is summarised across regimes. Two sensitivity scenarios change one
+  assumption each: the lenient hit rule, and a follow-up that rereads the whole file.
 - **Repeated lookups** in one file: lower bounds on the worst cost ratio, against
   the hindsight optimum, of any rule that chooses its first read without knowing
   how many lookups will follow, and the ratio of one online rule, over a grid of
-  sessions.
+  sessions. The online rule is given the true number of calls left in the session,
+  which no agent knows, so its ratio is not that of a rule that works without
+  knowledge of the future.
 
 ## What it does not measure
 
@@ -27,15 +32,19 @@ objectgraph engine for parsing, search and rendering. It makes no model calls.
   delivered. It is not answer accuracy.
 - Costs are predictions from list prices and a cost model, not metered bills. The
   prices in `ogbench/costs.py` were recorded on 2026-11-03 for five-minute cache
-  entries. Re-check them before any spend. The haiku-5.5 cache read ratio is assumed.
-  haiku-5.5 list prices are higher for prompts above 100,000 tokens and the profile
-  does not model that tier; no table reports USD at C = 150,000.
+  entries and checked against the vendor's price page as read on 2026-12-12, which
+  lists the haiku-5.5 cache read at 0.1 times input and its long-prompt tier. Prices
+  change: re-check them before any spend.
+- The closed forms, and so the break-even file sizes, assume one set of prices for
+  the whole session. haiku-5.5 has two: see the cost model below.
 - Token counts come only from `ogbench/tokens.py`, which wraps the engine's
   estimator. It is a heuristic, not a provider tokenizer.
 - `grep-1call` and `grep-2call` are scripted stand-ins for an agent using grep.
   No agent chose the patterns.
-- A miss is assumed to cause exactly one follow-up call that reads the rest of the
-  file. A real agent might answer wrongly, give up, or take several calls.
+- A miss is assumed to cause exactly one follow-up call that reads the file text the
+  reader did not deliver. A real agent might answer wrongly, give up, take several
+  calls, or read the whole file again; the last is a sensitivity scenario.
+- Policies 5, 6, 8 and 9 remain exploratory (see Policies).
 
 ## Install
 
@@ -59,9 +68,15 @@ This downloads QASPER v0.3 (train and dev) from
 `https://qasper-dataset.s3.us-west-2.amazonaws.com/qasper-train-dev-v0.3.tgz` and
 ConditionalQA v1_0 (`documents.json`, `train.json`, `dev.json`) from
 `https://raw.githubusercontent.com/haitian-sun/ConditionalQA/master/v1_0/`. Every
-file is checked against a pinned SHA-256 and kept only if it matches. Only the
-expected regular files are taken from the archive. A second run skips files it has.
-The files land in `qasper/` and `conditionalqa/v1_0/` under the data directory.
+file is checked against a pinned SHA-256 and kept only if it matches. The archive
+must hold exactly the three expected regular files (`qasper-train-v0.3.json`,
+`qasper-dev-v0.3.json` and `README.md`), each once: if any member is something else
+(another name, a link, a directory, an absolute path or one with `..` or a
+backslash) fetch refuses the whole archive and extracts nothing. A download or an
+extracted file goes to a fresh `.part` file first (a leftover file or link of that
+name is removed, never followed), which is removed if anything fails. A second run
+skips files it has. The files land in `qasper/` and `conditionalqa/v1_0/` under the
+data directory.
 
 Downloaded data is untrusted. Keep it outside the repository, run every stage that
 reads it with `python -I` from a directory that is not the data directory, and
@@ -83,13 +98,23 @@ python -I -m ogbench pilot --data /path/to/benchdata --out /path/to/out --seed 0
 | `simulate` | nothing | `simulate_summary.json` |
 | `report` | the three summaries | `summary.md` |
 
+The retrieval summary records the SHA-256 of `retrieval.jsonl`, and the predict
+summary the SHA-256 of the `retrieval.jsonl` it read. `report` refuses to run when
+the two differ or a summary is missing, so it never mixes the outputs of different
+runs. A missing or malformed input (no data directory, `--data` naming a file,
+predict without `retrieval.jsonl`, truncated or invalid JSON) ends the run with a
+one-line error that names the file, and the record or line where it can, and exit
+status 2.
+
 `--limit N` keeps the first N questions of each split, before exclusions. `--seed`
 seeds every bootstrap. `--data` defaults to `$OGBENCH_DATA`. The full pilot took
-under 3.5 minutes in one process, most of it in `retrieval`.
+about 4 minutes in one process, most of it in `retrieval`.
 
 Every stage also updates `manifest.json`, which holds versions, input and output
-digests, arguments and timings. It is the only file with timestamps. The same
-inputs and seed give byte-identical result files whatever `PYTHONHASHSEED` is:
+digests, timings and the arguments the stage uses (the data directory and limit for
+`retrieval`, the seed for `retrieval` and `predict`). It is the only file with
+timestamps. The same inputs and seed give byte-identical result files whatever
+`PYTHONHASHSEED` is:
 the engine's BM25 adds query terms in sorted order, so near-equal scores rank the
 same way in every run.
 
@@ -110,9 +135,18 @@ real-data test skips unless `OGBENCH_DATA` is set.
 ## Datasets
 
 - QASPER papers become Markdown: the title, the abstract, then each section as a
-  heading at its nesting depth, then its paragraphs. Evidence that points at a
-  table or figure is dropped. Evidence that names a nested section is matched to
-  that section's heading.
+  heading at its nesting depth, then its paragraphs. Evidence that names a nested
+  section is matched to that section's heading.
+- QASPER evidence that points at a table or figure (`FLOAT SELECTED: ...`) is
+  dropped from the annotator's set, since tables and figures are not in the
+  rendering. An annotator set whose text evidence is all gone, or whose text is not
+  found, is dropped entirely. So a question can count as a hit on its text alone
+  although every annotator set that survived lost a table or figure part
+  (66 of the 892 included dev questions). The retrieval summary counts,
+  beside the exclusions, the questions that cite a table or figure, those where some
+  or every kept set lost one, and the annotator sets dropped; and it reports recall
+  on a `text only` subset, the questions none of whose annotators cited a table or
+  figure.
 - ConditionalQA pages become Markdown from their HTML elements: headings,
   paragraphs, list items and tables. The scenario-plus-question query is also
   scored in `retrieval`, as a second query variant.
@@ -120,9 +154,12 @@ real-data test skips unless `OGBENCH_DATA` is set.
 - A question is excluded when it is unanswerable (every annotator said so), when
   its evidence is only tables or figures, when it has no evidence, or when its
   evidence is not found in the rendering. The summary counts each reason.
-- Evidence is matched on canonical text: lowercase words of letters and digits.
-  Strict recall counts only annotators whose units have at least 8 words and occur
-  once in the document, so a match cannot be a coincidence elsewhere in the file.
+- Evidence is matched on canonical text: lowercase words of letters and digits, on
+  word boundaries. Strict recall counts only annotators whose units have at least 8
+  words and occur once in the document, so a match cannot be a coincidence elsewhere
+  in the file. Any-unit recall (the lenient rule) counts a question when at least one
+  unit of one annotator was delivered, and coverage is the largest share of one
+  annotator's units that was delivered.
 - Train is the calibration split and dev the test split. Calibration supplies the
   miss rates, share bins and size groups of the break-even policies, the tuned
   thresholds and the choice of passage setting. Nothing is fitted on the test split.
@@ -142,6 +179,19 @@ real-data test skips unless `OGBENCH_DATA` is set.
 Node renderings include node headers, so a node reader can deliver more tokens
 than the raw file. Share is delivered tokens over file tokens and can pass 100%.
 
+Covered tokens are the tokens of the file's own text that a delivery contains. The
+token estimator is additive over lines (no counted piece spans a newline; the tests
+check this), so coverage is counted by lines. The grep readers know which file lines
+their windows hold; for `grep-2call` the hit lines of the first call recur in the
+windows and add nothing. For the engine-rendered readers, each non-empty delivered
+line that equals a non-empty file line, both stripped of surrounding whitespace,
+counts, at most as many times as that line occurs in the file. Node headers,
+omitted-passage markers and the partial-node hint are therefore not covered. `whole`
+covers the file; for `oracle-evidence` coverage is not defined. Always
+0 <= covered <= file tokens. The report gives mean delivered and covered tokens and
+the overhead share (delivered tokens that are not new file text, over delivered
+tokens) per reader.
+
 ## Cost model
 
 Costs are in units of one fresh input token. A profile prices a cache write at
@@ -149,7 +199,7 @@ Costs are in units of one fresh input token. A profile prices a cache write at
 
 | Profile | USD per million input | w | r | o |
 | --- | --- | --- | --- | --- |
-| haiku-5.5 | 0.10 | 1.25 | 0.10 (assumed) | 5 |
+| haiku-5.5 | 0.10 (0.50 over 100,000 prompt tokens) | 1.25 | 0.10 | 5 |
 | sonnet-5.5 | 2.00 | 1.25 | 0.05 | 5 |
 | opus-5.5 | 4.00 | 1.25 | 0.05 | 5 |
 | fable-5.2 | 8.00 | 1.25 | 0.025 | 5 |
@@ -158,6 +208,20 @@ Costs are in units of one fresh input token. A profile prices a cache write at
 The ledger bills call by call. A warm call reads the previous call's prompt from
 the cache at `r`, writes the previous output plus the new text at `w`, and pays `o`
 for its own output. A cold call writes its whole prompt at `w`.
+
+haiku-5.5 is priced by prompt length, as its price page states: a request whose
+prompt (all of its input tokens, cache reads and writes included) is over 100,000
+tokens pays five times every price (input, cache writes, cache hits and output, in
+the same ratios), and each request is priced on its own. The ledger applies this per
+call. Costs stay in units of one fresh input token at the base price, so USD is
+always units times the base USD price. The closed forms below assume one set of
+prices for the whole session: they hold when every call of a session is at or below
+the threshold, and, times 5, when every call is above it. A session that straddles
+the threshold is priced on the ledger. `simulate` classifies every case of its
+ledger check as below, above or straddling, checks the closed forms exactly on the
+first two and counts the third; `predict` uses the ledger for straddling sessions
+and records how many question costings needed it; the repeated-lookup grid is priced
+on the ledger throughout.
 
 A read sits in a session: C0 cached tokens, a user turn of u = 50 tokens, a tool
 call of a tokens, the tool results, an answer of 200 tokens, then T later calls that
@@ -170,6 +234,9 @@ when its prompt is C tokens:
 - break-even file size, a miss repeats a read of P: F* = (1 + q)*P + q*R/h
 - break-even file size, a miss reads the rest: F* = P + q*R/((1 - q)*h), never when q = 1
 
+F* depends only on price ratios, so it is the same below and above the haiku-5.5
+threshold, but it does not hold for a session that straddles it.
+
 The simplified R = r*C + o*a leaves out holding the tool call itself. It
 understates R by a*h(T); `simulate` reports by how much.
 
@@ -181,7 +248,8 @@ and 50; a = 150, with 60 and 400 as sensitivity. The inner readers are
 `bm25-nodes@4`, `grep-2call`, and the passage setting with the lowest always-inner
 cost on the calibration split at sonnet-5.5, C0 = 50,000, T = 10, a = 150. Each
 policy chooses whole or inner per question and pays the actual cost of its choice;
-a miss of the inner reader then reads the rest of the file.
+a miss of the inner reader then reads the file text it did not cover: the file's
+tokens minus its covered tokens.
 
 1. always whole;
 2. always inner;
@@ -196,8 +264,9 @@ a miss of the inner reader then reads the rest of the file.
    the question's own delivered tokens, is below the cost of reading whole;
 8. break-even, binned q: the same, with the calibration miss rate of the question's
    quintile of delivered share (delivered over file tokens);
-9. break-even, blind: the same from the file size alone, with the miss rate and the
-   mean tokens per call of the question's calibration size decile;
+9. break-even, blind: the same from the file size alone, with the miss rate, the
+   mean tokens per call and the mean covered tokens of the question's calibration
+   size decile (over the questions with the most common number of calls);
 10. hindsight oracle: the cheaper of whole and inner, knowing the outcome.
 
 A bin or group with fewer than 30 calibration questions uses the reader's overall
@@ -205,22 +274,44 @@ values. Policies 1 to 5 ignore prices. Policies 5, 7 and 8 use tokens an agent
 knows only after reading. Policies 5, 6, 8 and 9 were added after the results of
 the first run had been seen, so their results are exploratory.
 
+Every cost here is a prediction.
+
+The main scenario counts strict hits (every unit of one annotator) and reads the
+uncovered text after a miss. Two sensitivity scenarios, run over the nine regimes
+with a = 150 only, change one assumption each: `lenient hits` (a miss is no unit of
+any annotator delivered) and `whole-file follow-up` (a miss reads the whole file
+again). In each, the calibration miss rates, bins, groups, tuned thresholds, the
+expected costs behind the break-even decisions and the test outcomes all follow the
+scenario; the passage reader is the one the main scenario chose. They store their
+calibration, regret and excess records and the reference-regime blocks, and the
+report gives each its calibration miss rates, max-excess table and reference-regime
+cost table. They are checks of how much the conclusions lean on an assumption, not
+alternative results.
+
 Break-even is compared with every other policy except the oracle, per question,
-with a 95% interval that resamples documents. Regret is a policy's mean cost over
-the oracle's, minus 1, and excess its mean cost over that of the cheapest of
-policies 1 to 5 in the same regime, minus 1; both are summarised as a mean and a
-max over the nine regimes with a = 150 and over all 27.
+with a 95% interval that resamples documents. The table that counts the regimes
+whose interval excludes zero is descriptive: there is no adjustment for the many
+comparisons, the cases overlap (opus-5.5 repeats sonnet-5.5), and in a check with
+other bootstrap seeds about 1 to 1.5% of the classifications changed. Regret is a
+policy's mean cost over the oracle's, minus 1, and excess its mean cost over that
+of the cheapest of policies 1 to 5 in the same regime, minus 1; both are
+summarised as a mean and a max over the nine regimes with a = 150 and over all 27.
 
 ## Repeated lookups
 
 `simulate` takes K lookups into one file, s regular calls apart, with T_end calls
 after the last. A lookup that needs more than has been delivered adds an extra
-call. The strategies are: whole at the first lookup; partial throughout, P tokens
-per lookup; deferral at lookup j, P tokens per lookup until lookup j, which reads
-the rest; and an online rule that reads P tokens per lookup until the extra-call
-cost it has spent reaches the cost of holding the unread remainder for the calls
-left, then reads the rest. The hindsight optimum is the cheapest of whole, partial
-throughout and every deferral, for the actual K.
+call. The strategies are: whole at the first lookup; partial throughout, min(P,
+what is left of the file) at every lookup; deferral at lookup j, the same until
+lookup j, which reads the rest; and an online rule that reads P tokens per lookup
+until the extra-call cost it has spent reaches the cost of holding the unread
+remainder for the calls left, then reads the rest. The online rule is given the true
+number of calls left in the session, which no agent knows (it is not told how many
+lookups will follow), so it is a reference point with that knowledge of the future,
+not a rule an agent could run as it stands. Every session is priced on the ledger
+with each call at its own haiku-5.5 tier; `simulate` counts the grid points whose
+sessions straddle the threshold. The hindsight optimum is the cheapest of whole,
+partial throughout and every deferral, for the actual K.
 
 A rule that does not know K must choose its first read before K is known. For each
 grid point other than K and each K in the grid, rw(K) is the cost of starting

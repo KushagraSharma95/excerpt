@@ -9,11 +9,13 @@ Layout written under the data directory:
 """
 from __future__ import annotations
 
-import hashlib
+import os
 import tarfile
 import urllib.request
 from pathlib import Path, PurePosixPath
 from typing import Callable, Dict, Tuple
+
+from .files import sha256
 
 QASPER_URL = "https://qasper-dataset.s3.us-west-2.amazonaws.com/qasper-train-dev-v0.3.tgz"
 CQA_URL = "https://raw.githubusercontent.com/haitian-sun/ConditionalQA/master/v1_0/{}"
@@ -40,34 +42,38 @@ class FetchError(RuntimeError):
     pass
 
 
-def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def _has(path: Path, digest: str) -> bool:
     return path.is_file() and not path.is_symlink() and sha256(path) == digest
 
 
 def _write_checked(stream, dest: Path, digest: str, what: str) -> None:
-    """Copy a stream to dest through a temporary file, keeping it only if the digest matches."""
+    """Copy a stream to dest through a temporary file, keeping it only if the digest matches.
+
+    The temporary `.part` file is created afresh: a leftover file or link of
+    that name is removed first (a link is removed, never followed), and the
+    new file is opened exclusively, without following links. It is removed
+    on any failure.
+    """
     tmp = dest.with_name(dest.name + ".part")
-    total = 0
-    with open(tmp, "wb") as f:
-        for chunk in iter(lambda: stream.read(1 << 20), b""):
-            total += len(chunk)
-            if total > MAX_BYTES:
-                f.close()
-                tmp.unlink()
-                raise FetchError(f"{what} is larger than expected")
-            f.write(chunk)
-    if sha256(tmp) != digest:
+    if tmp.is_symlink() or tmp.exists():
         tmp.unlink()
-        raise FetchError(f"{what} does not match its pinned SHA-256 digest")
-    tmp.replace(dest)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(tmp, flags, 0o644)
+    try:
+        total = 0
+        with os.fdopen(fd, "wb") as f:
+            for chunk in iter(lambda: stream.read(1 << 20), b""):
+                total += len(chunk)
+                if total > MAX_BYTES:
+                    raise FetchError(f"{what} is larger than expected")
+                f.write(chunk)
+        if sha256(tmp) != digest:
+            raise FetchError(f"{what} does not match its pinned SHA-256 digest")
+        tmp.replace(dest)
+    except BaseException:
+        if tmp.is_symlink() or tmp.exists():
+            tmp.unlink()
+        raise
 
 
 def download(url: str, dest: Path, digest: str, opener: Opener = urllib.request.urlopen) -> bool:

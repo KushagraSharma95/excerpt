@@ -75,3 +75,40 @@ def test_paired_difference():
     assert paired_difference(a, [x + 1 for x in a]) == (-1.0, -1.0, -1.0)
     with pytest.raises(ValueError):
         paired_difference([1.0], [1.0, 2.0])
+
+
+def _quantile(xs, q):
+    """Linear interpolation between order statistics, written out here."""
+    xs = sorted(xs)
+    pos = q * (len(xs) - 1)
+    i = int(pos)
+    j = min(i + 1, len(xs) - 1)
+    return xs[i] + (xs[j] - xs[i]) * (pos - i)
+
+
+def test_bootstrap_interval_is_the_95_percent_interval_of_an_explicit_resampling_loop():
+    import random
+    values = [0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0]
+    clusters = ["a", "a", "b", "c", "c", "c", "d", "e", "e", "f", "g"]
+    order = list(dict.fromkeys(clusters))  # cluster index by first appearance
+    rng = random.Random("seed-x")
+    means = []
+    for _ in range(500):
+        drawn = rng.choices(range(len(order)), k=len(order))
+        picked = [v for k in drawn for v, c in zip(values, clusters) if c == order[k]]
+        means.append(sum(picked) / len(picked))
+    mean, lo, hi = bootstrap_mean(values, clusters, resamples=500, seed="seed-x")
+    assert mean == pytest.approx(7 / 11)
+    assert lo == pytest.approx(_quantile(means, 0.025)) and hi == pytest.approx(_quantile(means, 0.975))
+    _, lo90, hi90 = bootstrap_mean(values, clusters, resamples=500, seed="seed-x", level=0.9)
+    assert lo90 == pytest.approx(_quantile(means, 0.05)) and hi90 == pytest.approx(_quantile(means, 0.95))
+    assert (lo90, hi90) != (lo, hi)
+
+
+def test_mcnemar_and_holm_on_a_known_table():
+    # Discordant pairs 3 and 11: p = 2 * (C(14,0) + ... + C(14,3)) / 2^14 = 2 * 470 / 16384.
+    assert mcnemar_exact(3, 11) == pytest.approx(940 / 16384)
+    # Holm on three p-values: sorted 0.002 (x3), 0.0574 (x2), 0.3 (x1), then made monotone.
+    ps = [940 / 16384, 0.3, 0.002]
+    assert holm(ps) == pytest.approx([2 * 940 / 16384, 0.3, 0.006])
+    assert holm([0.04, 0.03]) == pytest.approx([0.06, 0.06])
