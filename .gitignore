@@ -5,3 +5,7 @@ __pycache__/
 build/
 dist/
 .venv/
+
+# ogbench run outputs and per-question lines stay out of the repository
+ogbench-out/
+bench/results/**/*.jsonl

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "objectgraph-bench"
+version = "0.1.0"
+description = "Offline benchmark of whole versus partial file reading by LLM agents under prompt caching"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "Apache-2.0"
+authors = [{ name = "KushagraSharma95" }]
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.setuptools]
+packages = ["ogbench"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
