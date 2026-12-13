@@ -12,6 +12,10 @@
   "predict_summary.json": "f18c3404181a3767604c71bef0c17bde34b32489caa3b4d3f756fd7e2b3b620a",
   "retrieval.jsonl": "be711921d1875e6525e9d967e78e2f0d21c94aba3dbf3c2187480067f040ce70",
   "retrieval_summary.json": "ecd4d6d130ef80bbb56e6565caf0614235500ae1f913bae146b94e139b6fa9b0",
+  "session_length.md": "c4aff22c5b68eed20d86556fa58891cc9d2e6ec1214db251cae8b422db209aa6",
+  "session_length_summary.json": "391f6e0cf5304878998bf85027bb59e49ed68ee9b55714b01a5647a873d05452",
+  "share.md": "00590ff6aa87c4014cba590bd52a6a42b93732e4d4242df3c0e188e096c88082",
+  "share_summary.json": "d8cdb84cd2a111a1ba6a228a0bcaa4d14e9df7cf6454e27d3d1fc55fe0c7f2af",
   "simulate_summary.json": "d3e5a5aabbc0b6aa381d311b6283ee3165064433187ead2446ac8dd51626ccad",
   "summary.md": "772f48466c24236f9eb20e9cc74f136f634ca96d68959cdceb8b912d3862fa64"
  },
@@ -38,6 +42,24 @@
    },
    "seconds": 161.55,
    "started_utc": "2026-12-12T19:51:08+00:00"
+  },
+  "session-length": {
+   "args": {},
+   "objectgraph": "0.1.0",
+   "ogbench": "0.1.0",
+   "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+   "python": "3.13.18",
+   "seconds": 84.96,
+   "started_utc": "2026-12-13T12:24:32+00:00"
+  },
+  "share": {
+   "args": {},
+   "objectgraph": "0.1.0",
+   "ogbench": "0.1.0",
+   "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+   "python": "3.13.18",
+   "seconds": 0.2,
+   "started_utc": "2026-12-13T12:25:57+00:00"
   },
   "simulate": {
    "args": {},

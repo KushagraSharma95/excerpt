@@ -25,6 +25,11 @@ objectgraph engine for parsing, search and rendering. It makes no model calls.
   sessions. The online rule is given the true number of calls left in the session,
   which no agent knows, so its ratio is not that of a rule that works without
   knowledge of the future.
+- **Two further analyses of the predicted costs**, neither with a bar. Every cost
+  is net of what the policies share, so an excess is a share of the cost that
+  depends on the read, not of what the session costs: `share` gives each excess on
+  the session's cost as well. `session-length` reports how the calibrated policies
+  fare when they must assume the number of later calls instead of being told it.
 
 ## What it does not measure
 
@@ -109,7 +114,10 @@ python -I -m ogbench pilot --data /path/to/benchdata --out /path/to/out --seed 0
 
 `pilot` runs the first four stages below in order. Each can also run alone with the
 same options. `confirm`, the preregistered confirmatory run, runs only alone and has
-options of its own: see Confirmatory run.
+options of its own: see Confirmatory run. `session-length` and `share` also run only
+alone, in the directory of a finished run, and read only files in `--out`; they
+refuse `--limit` and `--seed` and ignore `--data`, as the other stages that read no
+data do: see Session length and share of the session.
 
 | Stage | Reads | Writes |
 | --- | --- | --- |
@@ -118,6 +126,8 @@ options of its own: see Confirmatory run.
 | `simulate` | nothing | `simulate_summary.json` |
 | `report` | the three summaries | `summary.md` |
 | `confirm` | the bars file, the pilot's `predict_summary.json`, then two QASPER splits | `confirm_rows.jsonl`, `confirm_summary.json`, `confirm.md` |
+| `session-length` | `retrieval.jsonl`, `predict_summary.json` | `session_length_summary.json`, `session_length.md` |
+| `share` | `session_length_summary.json` or `confirm_summary.json` | `share_summary.json`, `share.md` |
 
 The retrieval summary records the SHA-256 of `retrieval.jsonl`, and the predict
 summary the SHA-256 of the `retrieval.jsonl` it read. `report` refuses to run when
@@ -134,14 +144,21 @@ about 4 minutes in one process, most of it in `retrieval`.
 Every stage also updates `manifest.json`, which holds versions, input and output
 digests, timings and the arguments the stage uses (the data directory and limit for
 `retrieval`, the seed for `retrieval` and `predict`, the data directory and frozen
-inputs for `confirm`). It is the only file with
+inputs for `confirm`; none for `session-length`, which takes its seed from
+`predict_summary.json`, or for `share`). Each stage's entry also records the
+versions (`ogbench`, `objectgraph`, `python`) and the platform of its own run; the
+top-level ones are those of the last stage run in the directory. Entries written
+before this was added, such as those of the four pilot stages in `results/pilot/`,
+do not have them. The manifest is the only file with
 timestamps. The same inputs and seed give byte-identical result files whatever
 `PYTHONHASHSEED` is:
 the engine's BM25 adds query terms in sorted order, so near-equal scores rank the
 same way in every run.
 
 `results/pilot/` holds the compact files of one full run: `summary.md`, the three
-JSON summaries and the manifest. Per-question lines (about 29 MB) are not committed.
+JSON summaries, the files of `session-length` and `share` run on it
+(`session_length_summary.json`, `session_length.md`, `share_summary.json`,
+`share.md`) and the manifest. Per-question lines (about 36 MB) are not committed.
 
 ## Confirmatory run
 
@@ -266,6 +283,11 @@ pilot file), the SHA-256 of the four frozen inputs, and the code state: the git
 commit and whether the work tree was clean, each null when git or a checkout is not
 available. The code state goes nowhere else.
 
+`python -I -m ogbench share --out` on the run's directory adds the share report
+(see Session length and share of the session) beside the run's files and reads
+`confirm_summary.json` alone. It leaves the three result files as they are;
+`manifest.json` gains the stage's entry.
+
 The worst setting of a policy is the first block, in the pilot's block order, where
 its max excess occurs. Its interval is the 2.5% and 97.5% percentiles of the excess
 at that setting over resamples of the test documents, drawn with the plan the blocks
@@ -317,6 +339,133 @@ records, must then equal the pilot's published values; a difference stops the ru
 The summary records the replay (blocks compared, equal) and the report says that it
 is a replay, not a confirmatory result. Equality needs the bars file's seed to be the
 pilot's, since the blocks hold bootstrap intervals.
+
+## Session length and share of the session
+
+Two stages compute, from the files of a finished run, two further analyses: the
+session-length report for the pilot's evaluation split of every dataset, and each
+excess as a share of the session's cost as well as of the read's. Both run alone and
+read only files in `--out`. `--limit` and `--seed` are refused; `--data` is ignored,
+as by the other stages that read no data. A refusal ends the run with a one-line
+error and exit status 2 before any output file is written.
+
+```
+cd /some/work/dir
+python -I -m ogbench session-length --out /path/to/pilot-out
+python -I -m ogbench share --out /path/to/pilot-out
+python -I -m ogbench share --out /path/to/confirm-out
+```
+
+**Session length.** `session-length` reads `retrieval.jsonl` and
+`predict_summary.json` in `--out`, nothing else, and writes
+`session_length_summary.json` and `session_length.md` there. For each dataset with
+test questions, in the pilot's order, it computes the session-length report of the
+confirmatory run (see Session length above) on the pilot's evaluation split, dev, with
+every parameter taken from the train split, by calling `confirm`'s own function. The
+count of settings above A1's bar takes the confirmatory run's A1 bar value, 5%, as a
+reference line and nothing else. Before it computes any report it checks, in order:
+
+1. `retrieval.jsonl` and `predict_summary.json` exist and parse.
+2. `predict_summary.json` was computed from this `retrieval.jsonl`: its
+   `input_sha256` is the file's SHA-256.
+3. The seed `predict_summary.json` records, its `seed`, is an integer.
+4. For every dataset, the main-scenario blocks recomputed from `retrieval.jsonl` with
+   that seed, and the test question and document counts of the calibration records,
+   equal the values that file holds, after the same rounding, as a replay of
+   `confirm` checks them. The seed must be the pilot's, since the blocks hold
+   bootstrap intervals, so the stage takes it from the file. A difference names the
+   first five values that differ. The values are compared after rounding to six
+   significant digits, and the built-in `sum` of floats is more accurate from Python
+   3.12 on, so a cost can differ in its last bits between interpreters and a value
+   on a rounding boundary then differs in its last digit: if `predict` ran under a
+   Python on the other side of 3.12, the check can fail on the same data. The error
+   says so. Run the stage with the Python that ran `predict`, which `manifest.json`
+   records.
+5. At least one dataset has questions of the evaluation split, dev; rows without
+   any are refused, with an error that names `retrieval.jsonl` and the split.
+
+On the full pilot it recomputes every block with 2,000 resamples, which may take a
+few minutes. On the same data and seed, its QASPER report is the one a `confirm`
+replay on the dev split computes with A1's bar at 5%.
+
+**Share of the session.** `share` reads one file in `--out`,
+`session_length_summary.json` or `confirm_summary.json`, and no data; a directory that
+holds neither or both is refused. It writes `share_summary.json` and `share.md` there.
+It takes every value as that file holds it, rounded to six significant digits. In the
+directory of a finished confirmatory run it leaves the run's three result files as
+they are; `manifest.json` gains the stage's entry.
+
+Every cost in `ogbench` is net of what the policies share: `costs.read_cost` is the
+ledger cost of the session with the read minus that of the same session with an empty
+read. So every excess elsewhere is a share of the cost that depends on the read, not
+of what the session costs. `share` sets a second yardstick beside it. For a block
+(inner reader, profile and regime C, T, a):
+
+- The **shared part** is the ledger cost of the same session with an empty read,
+  `costs.bill(costs.read_calls([0], g), p, g.c0).total` with
+  `g = costs.Regime(C, T, a)` and `p` the profile: the term `read_cost` subtracts. It
+  holds the user message, one tool call, the answer and the T later calls, with the
+  context read from the cache on every call. What the context cost to build is not in
+  it.
+- The **best fixed cost** is the smallest cost in the block among the price-blind
+  policies 1 to 5.
+- The **read share** is the best fixed cost / (shared part + best fixed cost).
+- The **excess on the read's cost** of a cost x is x / best fixed cost - 1, the excess
+  of the rest of `ogbench`.
+- The **excess on the session's cost** of x is (x - best fixed cost) / (shared part +
+  best fixed cost). It equals the excess on the read's cost times the read share.
+
+The largest of a value over blocks is the maximum, with the setting of the first block
+where it occurs; a policy's largest excesses on the two yardsticks can sit in
+different settings. Per dataset, in the order of the blocks, `share` gives:
+
+1. each setting's shared part, best fixed cost, read share and both excesses of every
+   policy;
+2. the read share over the settings, and over those of each C: how many, the
+   smallest, the median and the largest, with the setting of the largest;
+3. for each inner reader and policy, the largest excess on each yardstick;
+4. for each inner reader, its block at the reference setting of `predict` (profile
+   sonnet-5.5, C = 50,000, T = 10, a = 150) when the blocks hold it: the shared part,
+   the best fixed cost and the first price-blind policy that has it, the read share,
+   and each policy's cost and two excesses;
+5. from the session-length report, for each inner reader, the largest excess on each
+   yardstick of every variant (a covered policy told T or assuming a value of it,
+   whose cost is the block's when told and the report's otherwise) and, beside them,
+   of every price-blind policy;
+6. the mixed workload of each inner reader and profile: its shared part is the sum of
+   those of its settings, its best fixed cost the workload cost of the best single
+   fixed policy the report names, its read share follows as for a block, and each
+   price-blind policy, the per-regime pick and every variant has both excesses.
+
+A missing field or one of the wrong type, a number that is not finite or that a
+float cannot hold (`NaN`, `Infinity`, an integer such as `10**400`), an empty list of
+blocks, a second block of a dataset and setting (inner reader, profile, C, T, a), a
+block whose best fixed cost is not above 0, a workload whose best single fixed
+policy's cost is not above 0, a setting without its costs in the session-length
+report, or a cost list of the wrong length is refused, and the error names the file
+and the field.
+
+**Outputs.**
+
+| File | Holds |
+| --- | --- |
+| `session_length_summary.json` | `seed`, `resamples`, `policies`, `price_blind`, `calibration_split`, `test_split`, `line` (the reference line), `input_sha256` (of `retrieval.jsonl`), `predict_summary_sha256`, `replay` per dataset (blocks compared, equal), `blocks` (each main-scenario block's dataset, setting and costs, in order) and `session_length` (per dataset, the report as `confirm_summary.json` holds it) |
+| `session_length.md` | what was computed and checked, then per dataset the section "Session length unknown" of `confirm.md` |
+| `share_summary.json` | `source` (the file read and its SHA-256; for `confirm_summary.json` also the bars file's SHA-256, the test split and whether it is a replay), `policies`, `price_blind`, and one flat list of records per result, each record with its dataset: `settings`, `read_share` and `read_share_by_C`, `largest_excess`, `reference`, `session_length`, `workload` |
+| `share.md` | the source and the kind of result, the definitions, then a table per dataset for results 2 to 6, each excess on both yardsticks side by side |
+
+Each stage's files are byte-identical across runs on the same inputs, and each report
+is rendered from the rounded values of its summary file, so it can be rendered again
+from that file alone.
+
+**Limits.** The session-length report of the pilot's splits is exploratory: those
+splits have been seen and the policies were designed on them. Both yardsticks of
+`share` describe one read with the rest of the session held fixed, so neither is a
+share of a bill, and a session has many reads. Costs are predictions at list prices,
+not metered bills, and the cost of building the context is not in the shared part.
+The values come from the rounded costs of the summary file, so a figure can differ in
+its last printed digit from one computed from unrounded costs. Nothing in either
+report has a bar, and `share` judges no hypothesis.
 
 ## Test
 

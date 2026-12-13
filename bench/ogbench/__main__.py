@@ -1,10 +1,14 @@
 """Command line: python -m ogbench <stage> [--data DIR] [--out DIR] [--limit N] [--seed S].
 
-Stages: fetch, retrieval, predict, simulate, report, pilot (all but fetch and
-confirm), and confirm, the preregistered confirmatory run, which takes
---bars FILE --bars-sha256 HEX --pilot FILE and refuses --limit and --seed.
-Result files are deterministic; run timestamps go only to manifest.json. A
-missing or malformed input ends the run with a one-line error and status 2.
+Stages: fetch, retrieval, predict, simulate, report, pilot (retrieval,
+predict, simulate and report), confirm, the preregistered confirmatory run,
+which takes --bars FILE --bars-sha256 HEX --pilot FILE, session-length, the
+confirmatory stage's session-length report on a pilot run's evaluation
+splits, and share, each excess also as a share of the session's cost. The
+last two read only files in --out. confirm, session-length and share
+refuse --limit and --seed. Result files are deterministic; run timestamps
+go only to manifest.json. A missing or malformed input ends the run with a
+one-line error and status 2.
 """
 from __future__ import annotations
 
@@ -23,9 +27,17 @@ from . import __version__
 from .fetch import FetchError
 from .files import InputError, sha256
 
-STAGES = ("fetch", "retrieval", "predict", "simulate", "report", "pilot", "confirm")
+STAGES = ("fetch", "retrieval", "predict", "simulate", "report", "pilot", "confirm", "session-length",
+          "share")
 PILOT = ("retrieval", "predict", "simulate", "report")
 NEEDS_DATA = ("fetch", "retrieval", "pilot", "confirm")
+# The stages that refuse --limit and --seed, and why.
+NO_LIMIT_OR_SEED = {
+    "confirm": "the bars file fixes the seed, and a limit would make a partial run",
+    "session-length": ("the seed is the one predict_summary.json records, whose blocks it must reproduce, "
+                       "and a limit would make a partial run"),
+    "share": "nothing in it is random or partial",
+}
 MANIFEST = "manifest.json"
 
 
@@ -37,8 +49,10 @@ def _inputs(data: Path) -> dict:
 
 
 def _args(stage: str, args: argparse.Namespace, data: Optional[Path]) -> dict:
-    """The arguments a stage uses: the data and limit for retrieval, the seed
-    for the stages that resample, and the data and frozen inputs for confirm."""
+    """The arguments a stage uses beyond --out: the data and limit for
+    retrieval, the seed for retrieval and predict, the data and frozen inputs
+    for confirm, and none for the others (session-length takes its seed from
+    predict_summary.json)."""
     if stage == "retrieval":
         return {"data": str(data), "limit": args.limit, "seed": args.seed}
     if stage == "predict":
@@ -68,13 +82,21 @@ def _code_state(where: Path) -> dict:
             "clean": None if status is None else not status.strip()}
 
 
+def _versions() -> dict:
+    """The versions and platform of this run."""
+    from objectgraph import __version__ as og_version
+    return {"ogbench": __version__, "objectgraph": og_version, "python": platform.python_version(),
+            "platform": platform.platform()}
+
+
 def _record(out: Path, stage: str, started: str, seconds: float, args: argparse.Namespace,
             data: Optional[Path]) -> None:
-    """Add a stage's timing, arguments and file digests to manifest.json.
+    """Add a stage's timing, arguments, versions and file digests to manifest.json.
 
-    For confirm it adds the digests of the frozen inputs and the code state,
+    The stage's entry keeps the versions and platform of its own run; the
+    top-level ones are those of the last stage run in the directory. For
+    confirm it adds the digests of the frozen inputs and the code state,
     which differs between checkouts and so goes nowhere else."""
-    from objectgraph import __version__ as og_version
     path = out / MANIFEST
     manifest = {}
     if path.exists():
@@ -82,9 +104,9 @@ def _record(out: Path, stage: str, started: str, seconds: float, args: argparse.
             manifest = json.loads(path.read_text(encoding="utf-8"))
         except ValueError:
             raise InputError(f"{path}: not valid JSON; remove it to start a new manifest") from None
-    manifest.update({"ogbench": __version__, "objectgraph": og_version,
-                     "python": platform.python_version(), "platform": platform.platform()})
-    entry = {"started_utc": started, "seconds": round(seconds, 2), "args": _args(stage, args, data)}
+    versions = _versions()
+    manifest.update(versions)
+    entry = {"started_utc": started, "seconds": round(seconds, 2), "args": _args(stage, args, data), **versions}
     if stage == "confirm":
         from .confirm import input_files
         entry["inputs"] = {str(f): sha256(f) for f in input_files(data, args.bars, args.pilot)}
@@ -116,6 +138,12 @@ def run_stage(stage: str, data: Optional[Path], args: argparse.Namespace) -> Non
     elif stage == "confirm":
         from . import confirm
         confirm.run(data, args.out, args.bars, args.bars_sha256, args.pilot)
+    elif stage == "session-length":
+        from . import session_length
+        session_length.run(args.out)
+    elif stage == "share":
+        from . import share
+        share.run(args.out)
 
 
 def _check_data(stage: str, data: Path) -> Optional[str]:
@@ -155,13 +183,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.error("this stage needs --bars FILE, --bars-sha256 HEX and --pilot FILE")
     if args.stage != "confirm" and frozen != (None, None, None):
         parser.error("--bars, --bars-sha256 and --pilot are for the confirm stage only")
-    if args.stage != "confirm" and args.seed is None:
+    if args.stage not in NO_LIMIT_OR_SEED and args.seed is None:
         args.seed = 0
     stages = PILOT if args.stage == "pilot" else (args.stage,)
     try:
-        if args.stage == "confirm" and (args.limit is not None or args.seed is not None):
-            raise InputError("confirm refuses --limit and --seed: the bars file fixes the seed, "
-                             "and a limit would make a partial run")
+        if args.stage in NO_LIMIT_OR_SEED and (args.limit is not None or args.seed is not None):
+            raise InputError(f"{args.stage} refuses --limit and --seed: {NO_LIMIT_OR_SEED[args.stage]}")
         problem = _check_data(args.stage, data) if args.stage in NEEDS_DATA else None
         if problem:
             raise InputError(problem)
