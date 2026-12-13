@@ -1,8 +1,10 @@
 """The token-scale stage on a synthetic confirmatory run: its outputs, manifest entry and determinism, a scale
 of 1, an independent recomputation at the scale, what the scale moves and what it must not, the report, the
-refusals, and the share stage beside the stage's files."""
+refusals, the share stage beside the stage's files, and each policy's max excess with its interval at the
+scale."""
 from __future__ import annotations
 
+import bisect
 import builtins
 import copy
 import io
@@ -12,19 +14,22 @@ import os
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 from typing import Callable, Dict, List
 
 import pytest
 
-from ogbench import confirm, costs, predict, share, token_scale
+from ogbench import confirm, costs, predict, sensitivity, share, token_scale
 from ogbench.__main__ import _code_state, main
 from ogbench.files import read_jsonl, write_json, write_jsonl
 from ogbench.report import NAMES_OF, ci, num, pct
+from ogbench.stats import Bootstrap, percentile
 # confirmed, pilot and few_resamples are fixtures: pytest finds them by name in this module.
 from test_confirm import (HYPOTHESES, NEAR, RESAMPLES, SPLITS, Setup, assert_near, avg, bars_for, confirmed, digest,
-                          few_resamples, leaves, ledger_report, pilot, refusal, rich_rows, table_rows)
+                          few_resamples, leaves, ledger_report, on_ledger, pick, pilot, refusal, rich_rows,
+                          table_rows)
 from test_hygiene import BENCH, FORBIDDEN
 from test_session_length import recomputed_report
 
@@ -104,16 +109,18 @@ def test_the_summary_holds_the_run_s_fields_its_source_and_how_many_values_each_
     results = ("settings", "read_share", "read_share_by_C", "largest_excess", "reference", "session_length",
                "workload")
     assert set(got) == {"scale", "seed", "resamples", "policies", "price_blind", "bars", "bars_sha256", "source",
-                        "checks", "calibration", "blocks", "session_length"} | {"share_" + k for k in results}
+                        "checks", "calibration", "blocks", "max_excess", "session_length",
+                        *("share_" + k for k in results)}
     for key in ("seed", "resamples", "policies", "price_blind", "bars", "bars_sha256"):
         assert got[key] == s[key], key
     assert got["scale"] == s["token_scale"]["scale"] == confirmed[1]["token_scale"] == 1.15
     assert got["source"] == {"file": confirm.SUMMARY, "sha256": digest(out / confirm.SUMMARY),
                              "rows": confirm.ROWS, "rows_sha256": digest(out / confirm.ROWS), "test_split": "test",
                              "replay": False}
-    # Every value of the three main results, and every value of the token-scale record.
+    # Every value of the four main results, and every value of the token-scale record.
     assert got["checks"] == {
-        "main": {"values": sum(leaves(s[k]) for k in ("calibration", "blocks", "session_length")), "equal": True},
+        "main": {"values": sum(leaves(s[k]) for k in ("calibration", "blocks", "max_excess", "session_length")),
+                 "equal": True},
         "token_scale": {"values": leaves(s["token_scale"]), "equal": True}}
     assert [{k: b[k] for k in ("dataset",) + confirm.SETTING} for b in got["blocks"]] == [
         {k: b[k] for k in ("dataset",) + confirm.SETTING} for b in s["blocks"]]
@@ -166,10 +173,10 @@ def times_the_scale(n: int) -> int:
     return (23 * n + 10) // 20
 
 
-def scaled_here(rows: List[dict]) -> List[dict]:
-    return [dict(r, file_tokens=times_the_scale(r["file_tokens"]), tokens=times_the_scale(r["tokens"]),
-                 covered=None if r["covered"] is None else times_the_scale(r["covered"]),
-                 call_tokens=[times_the_scale(x) for x in r["call_tokens"]]) for r in rows]
+def scaled_here(rows: List[dict], by: Callable[[int], int] = times_the_scale) -> List[dict]:
+    return [dict(r, file_tokens=by(r["file_tokens"]), tokens=by(r["tokens"]),
+                 covered=None if r["covered"] is None else by(r["covered"]),
+                 call_tokens=[by(x) for x in r["call_tokens"]]) for r in rows]
 
 
 def as_dev(rows: List[dict]) -> List[dict]:
@@ -312,12 +319,13 @@ def assert_clean_text(report: str) -> None:
     assert not any(p.search(report) for p in FORBIDDEN)
 
 
-def test_the_report_has_its_two_parts_prints_the_summary_and_names_what_it_read(scaled):
+def test_the_report_has_its_three_parts_prints_the_summary_and_names_what_it_read(scaled):
     out = scaled[0]
     s = json.loads((out / token_scale.SUMMARY).read_text(encoding="utf-8"))
     report = (out / token_scale.REPORT).read_text(encoding="utf-8")
     assert [line for line in report.splitlines() if line.startswith("#")] == [
-        "# ogbench session length and share of the session at the token scale",
+        "# ogbench max excess, session length and share of the session at the token scale",
+        "## Max excess per policy at the token scale", "### Max excess per policy",
         "## Session length at the token scale", "### Session length unknown", "#### Max excess by inner reader",
         "#### Mixed workload", "## Share of the session at the token scale"] + [
         h for section in SHARE_SECTIONS for h in (f"### {section}", f"#### {NAMES_OF['qasper']}")]
@@ -334,10 +342,12 @@ def test_the_report_has_its_two_parts_prints_the_summary_and_names_what_it_read(
                   f"{num(s['checks']['main']['values'])} values compared",
                   f"{num(s['checks']['token_scale']['values'])} values compared",
                   "The confirmatory stage computes its token-scale check for the main results only",
+                  "each policy's max excess, without an interval",
+                  "the 95% bootstrap interval of each policy's excess at its worst setting",
                   "added to ogbench after the preregistered confirmatory run had been made",
                   "analyses added afterwards", "Nothing here has a bar, and nothing here judges a hypothesis.",
                   "The data is not read again, and no model read or answered anything.", "not metered bills",
-                  "Before computing the two reports, the stage checked that the rows and this code reproduce"):
+                  "Before computing the three parts, the stage checked that the rows and this code reproduce"):
         assert words in head
     assert "Before computing anything at the scale" not in report
     assert "neither is a share of a bill, and a session has many reads" in report
@@ -349,6 +359,40 @@ def test_the_report_has_its_two_parts_prints_the_summary_and_names_what_it_read(
                                                          "token_scale": {"values": 678, "equal": True}}))
     assert "multiplied by 1.3, the token scale" in text
     assert "12,345 values compared" in text and "678 values compared" in text
+
+
+def same_prices() -> List[str]:
+    """The profiles of costs.PROFILES that share their price ratios and price tier with another profile."""
+    def prices(name: str) -> tuple:
+        p = costs.PROFILES[name]
+        return p.w, p.r, p.o, p.tier
+
+    return [a for a in costs.PROFILES if any(prices(a) == prices(b) for b in costs.PROFILES if b != a)]
+
+
+def test_the_profiles_that_count_twice_are_those_with_the_same_prices_in_the_code_and_the_summary(scaled):
+    s = json.loads((scaled[0] / token_scale.SUMMARY).read_text(encoding="utf-8"))
+    report = (scaled[0] / token_scale.REPORT).read_text(encoding="utf-8")
+    assert list(token_scale.SAME_PRICES) == same_prices() == ["sonnet-5.5", "opus-5.5"]
+    assert costs.PROFILES["sonnet-5.5"].tier is None
+    head = report.split("\n## ", 1)[0]
+    assert report.count("count twice") == 2 and (
+        "The profiles sonnet-5.5 and opus-5.5 have the same price ratios and no price tier, so they give the same "
+        "excess and the same read share in every setting: their settings count twice in every count of settings "
+        "and in every mean or median over settings, and the two profiles count twice in every count over "
+        "profiles.") in head
+    first, second = token_scale.SAME_PRICES
+    blind = [s["policies"].index(k) for k in s["price_blind"]]
+
+    def excesses(b: dict) -> List[float]:
+        return [x / min(b["cost"][i] for i in blind) - 1 for x in b["cost"]]
+
+    for key, value in (("blocks", excesses), ("share_settings", lambda r: r["read_share"])):
+        at = {tuple(r[k] for k in confirm.SETTING): r for r in s[key]}
+        pairs = [(r, at[(inner, second, c, t, a)]) for (inner, profile, c, t, a), r in at.items() if profile == first]
+        assert pairs and len(pairs) == sum(k[1] == second for k in at)
+        for r, twin in pairs:  # from costs and shares as the summary holds them, to six significant digits
+            assert value(twin) == pytest.approx(value(r), rel=1e-5), (key, r)
 
 
 def test_on_a_replay_the_report_says_that_its_source_is_a_replay(pilot, tmp_path):
@@ -366,10 +410,10 @@ def test_on_a_replay_the_report_says_that_its_source_is_a_replay(pilot, tmp_path
 
 # ---------------------------------------------------------------- 6. refusals
 
-def refused(capsys, out: Path, *extra: str) -> str:
-    """The one-line error of a refused run in `out`, which must leave every file there as it was."""
+def refused(capsys, out: Path, *extra: str, stage: str = "token-scale") -> str:
+    """The one-line error of a refused run of `stage` in `out`, which must leave every file there as it was."""
     before = {p.name: p.read_bytes() for p in out.iterdir()}
-    err = refusal(capsys, ["token-scale", "--out", str(out), *extra])
+    err = refusal(capsys, [stage, "--out", str(out), *extra])
     assert {p.name: p.read_bytes() for p in out.iterdir()} == before
     return err
 
@@ -420,6 +464,8 @@ def test_malformed_rows_are_refused_naming_the_line(confirmed, tmp_path, capsys,
 @pytest.mark.parametrize("key, at", [
     ("calibration", (1, "miss_rate")),
     ("blocks", (7, "cost", 2)),
+    ("max_excess", (8, "max_excess")),
+    ("max_excess", (2, "ci", 1)),
     ("session_length", ("costs", 3, "cost", 1)),
     ("token_scale", ("max_excess", 8, "max_excess")),
     ("token_scale", ("regret", 0, "excess_max", 1)),
@@ -477,6 +523,8 @@ def test_a_difference_in_the_main_results_stops_the_run_before_anything_is_scale
     (lambda s: s.update(bars_sha256=None), "bars_sha256: expected a string"),
     (lambda s: s.update(blocks={}), "blocks: expected a list"),
     (lambda s: s.pop("calibration"), "calibration: missing"),
+    (lambda s: s.pop("max_excess"), "max_excess: missing"),
+    (lambda s: s.update(max_excess={}), "max_excess: expected a list"),
     (lambda s: s.update(session_length=[]), "session_length: expected an object"),
     (lambda s: s.pop("token_scale"), "token_scale: missing"),
 ])
@@ -635,21 +683,24 @@ def three_halves(n: int) -> int:
 
 
 def run_of_rows(rows: List[dict], out: Path, seed: int, scale: float) -> None:
-    """Write to `out` what a confirm run on these rows, with this seed and token scale, leaves for the stage:
-    the rows file, and a summary whose main results and token-scale record the package's own functions
-    compute as confirm.results computes them, with bars that pass confirm.validate."""
+    """Write to `out` what a confirm run on these rows, with this seed and token scale, leaves for the stages
+    that read it: the rows file, and a summary whose main results, sensitivity records and token-scale record
+    the package's own functions compute as confirm.results computes them, with bars that pass confirm.validate."""
     bars = confirm.validate({
         "version": 1, "dataset": "qasper", "calibration_split": "train", "test_split": "test", "seed": seed,
         "inputs": {k: "0" * 64 for k in confirm.INPUT_KEYS}, "expected": {"documents": 1, "questions": 1, "kept": 1},
         "bars": copy.deepcopy(HYPOTHESES), "token_scale": scale})
-    calibration, blocks, _ = predict.run_scenario(rows, predict.MAIN, seed, **SPLITS)
+    calibration, blocks, chosen = predict.run_scenario(rows, predict.MAIN, seed, **SPLITS)
     _, at_scale, _ = predict.run_scenario(confirm.scale_rows(rows, scale), predict.MAIN, seed, **SPLITS)
     out.mkdir(parents=True)
     write_jsonl(out / confirm.ROWS, rows)
     write_json(out / confirm.SUMMARY, {
         "bars": bars, "bars_sha256": "0" * 64, "seed": seed, "policies": list(predict.POLICIES),
         "price_blind": list(predict.PRICE_BLIND), "resamples": predict.RESAMPLES, "calibration": calibration,
-        "blocks": blocks, "session_length": confirm.session_length(rows, bars, calibration, blocks),
+        "blocks": blocks, "max_excess": confirm.intervals(rows, bars, calibration, confirm.max_excess(blocks)),
+        "sensitivity": [confirm._sensitivity(sc, *predict.run_scenario(rows, sc, seed, chosen, **SPLITS)[:2])
+                        for sc in predict.SENSITIVITY],
+        "session_length": confirm.session_length(rows, bars, calibration, blocks),
         "token_scale": {"scale": scale, "regret": predict.regret(at_scale), "max_excess": confirm.max_excess(at_scale),
                         "quantities": [{"id": k, "bar": None, "observed": v}
                                        for k, v in confirm.quantities(bars, at_scale).items()]},
@@ -733,7 +784,7 @@ def bool_like(value: object) -> tuple:
     return next((k for k, v in found if v == 1), found[0][0])
 
 
-@pytest.mark.parametrize("key", ["calibration", "blocks", "token_scale"])
+@pytest.mark.parametrize("key", ["calibration", "blocks", "max_excess", "token_scale"])
 @pytest.mark.parametrize("kind", [bool, float])
 def test_a_value_equal_to_its_recomputation_but_of_another_type_is_refused(confirmed, tmp_path, capsys, key, kind):
     out = copy_of(confirmed[0], tmp_path / "run")
@@ -764,8 +815,9 @@ def test_a_value_equal_to_its_recomputation_but_of_another_type_is_refused(confi
     (lambda r: r.update(call_tokens=[True]), "call_tokens: expected a list of integers"),
     (lambda r: r.update(file_tokens=r["file_tokens"] + 0.5), "file_tokens: expected an integer"),
     (lambda r: r.update(tokens=str(r["tokens"])), "tokens: expected an integer"),
-    (lambda r: r.update(covered=1.5), "covered: expected an integer or null"),
-    (lambda r: r.update(covered=False), "covered: expected an integer or null"),
+    # Line 3 is a row of another reader than the oracle: null is refused there too (see the test below).
+    (lambda r: r.update(covered=1.5), "covered: expected an integer"),
+    (lambda r: r.update(covered=False), "covered: expected an integer"),
 ])
 def test_a_row_whose_sizes_are_not_integers_is_refused_naming_the_file_the_line_and_the_field(
         confirmed, tmp_path, capsys, edit, problem):
@@ -777,6 +829,73 @@ def test_a_row_whose_sizes_are_not_integers_is_refused_naming_the_file_the_line_
     edited(out, lambda s: s.update(rows_sha256=digest(lines)))  # so that only the rows themselves are wrong
     assert refused(capsys, out) == f"ogbench: error: {lines}: line 3: {problem}"
     assert not any((out / name).exists() for name in OUTPUTS)
+
+
+# The output files of each stage that reads a confirm run's rows.
+STAGE_OUTPUTS = {"token-scale": OUTPUTS, "sensitivity": (sensitivity.SUMMARY, sensitivity.REPORT)}
+# The message for null in covered on a row of another reader than the oracle, written out here.
+NULL_COVERED = "covered: expected an integer, since only rows of the reader oracle-evidence hold null"
+
+
+def first_line(rows: List[dict], oracle: bool) -> int:
+    """The index of the first row of the reader oracle-evidence, or of the first row of another reader."""
+    return next(i for i, r in enumerate(rows) if (r["reader"] == "oracle-evidence") == oracle)
+
+
+@pytest.mark.parametrize("stage", ["token-scale", "sensitivity"])
+@pytest.mark.parametrize("oracle, edit, problem", [
+    (False, lambda r: r.update(doc_id=[r["doc_id"]]), "doc_id: expected a string"),
+    (True, lambda r: r.update(doc_id=7), "doc_id: expected a string"),
+    (False, lambda r: r.update(file_tokens=0, covered=0), "file_tokens: expected an integer of at least 1"),
+    (True, lambda r: r.update(file_tokens=-3), "file_tokens: expected an integer of at least 1"),
+    (False, lambda r: r.update(tokens=-1), "tokens: expected an integer of at least 0"),
+    (True, lambda r: r.update(covered=1.5), "covered: expected an integer or null"),
+    (True, lambda r: r.update(covered=False), "covered: expected an integer or null"),
+    (False, lambda r: r.update(covered=None), NULL_COVERED),
+    (False, lambda r: r.update(covered=1.5), "covered: expected an integer"),
+    (False, lambda r: r.update(covered=str(r["covered"])), "covered: expected an integer"),
+    (False, lambda r: r.update(covered=-1), "covered: expected an integer from 0 to file_tokens"),
+    (False, lambda r: r.update(covered=r["file_tokens"] + 1), "covered: expected an integer from 0 to file_tokens"),
+    (False, lambda r: r.update(call_tokens=[]), "call_tokens: expected at least one integer, each of at least 0"),
+    (True, lambda r: r.update(call_tokens=[5, -1]), "call_tokens: expected at least one integer, each of at least 0"),
+])
+def test_a_row_the_retrieval_stage_cannot_write_is_refused_naming_the_file_the_line_and_the_field(
+        confirmed, tmp_path, capsys, stage, oracle, edit, problem):
+    out = copy_of(confirmed[0], tmp_path / "run")
+    lines = out / confirm.ROWS
+    rows = list(read_jsonl(lines))
+    at = first_line(rows, oracle)
+    edit(rows[at])
+    write_jsonl(lines, rows)
+    edited(out, lambda s: s.update(rows_sha256=digest(lines)))  # so that only the rows themselves are wrong
+    assert refused(capsys, out, stage=stage) == f"ogbench: error: {lines}: line {at + 1}: {problem}"
+    assert not any((out / name).exists() for name in STAGE_OUTPUTS[stage])
+
+
+def test_the_rows_the_retrieval_stage_writes_oracle_rows_with_null_covered_included_are_accepted(scaled):
+    """The synthetic run's rows come from the retrieval stage itself, and both stages run on them (the swept
+    fixture of test_sensitivity runs the other stage on the same rows)."""
+    rows = list(read_jsonl(scaled[0] / confirm.ROWS))
+    oracle = [r for r in rows if r["reader"] == "oracle-evidence"]
+    assert oracle and all(r["covered"] is None for r in oracle)
+    assert all(0 <= r["covered"] <= r["file_tokens"] for r in rows if r["reader"] != "oracle-evidence")
+    assert scaled[1]["checks"]["main"]["equal"] is True
+
+
+@pytest.mark.parametrize("stage", ["token-scale", "sensitivity"])
+@pytest.mark.parametrize("keep", [lambda r: r["split"] != "test", lambda r: False])
+def test_rows_and_a_summary_without_any_test_question_are_refused_in_one_line(confirmed, tmp_path, capsys, stage,
+                                                                              keep):
+    out = copy_of(confirmed[0], tmp_path / "run")
+    write_jsonl(out / confirm.ROWS, [r for r in read_jsonl(out / confirm.ROWS) if keep(r)])
+    path = edited(out, lambda s: s.update(calibration=[], blocks=[], max_excess=[],
+                                          rows_sha256=digest(out / confirm.ROWS)))
+    manifest = (out / "manifest.json").read_bytes()
+    assert refused(capsys, out, stage=stage) == (
+        f"ogbench: error: {path}: blocks: empty; the rows hold no test question of the bars' dataset and test "
+        "split, so there is no setting to recompute")
+    assert not any((out / name).exists() for name in STAGE_OUTPUTS[stage])
+    assert (out / "manifest.json").read_bytes() == manifest
 
 
 def test_rows_that_are_not_utf_8_are_refused_naming_the_file(confirmed, tmp_path, capsys):
@@ -812,9 +931,10 @@ def test_each_part_of_the_report_opens_with_the_scale_its_figures_are_computed_a
                f"{s['scale']}, the token scale, and where the text or a table below speaks of the main scenario, "
                "the main results or the main-scenario blocks, it means the main scenario recomputed from the scaled "
                "rows, not the results of confirm.md or share.md at the recorded sizes.")
-    for part in ("## Session length at the token scale", "## Share of the session at the token scale"):
+    for part in ("## Max excess per policy at the token scale", "## Session length at the token scale",
+                 "## Share of the session at the token scale"):
         assert report.split(f"\n{part}\n\n", 1)[1].startswith(opening + "\n"), part
-    assert report.count(opening) == 2 and "multiplied by 1.15, the token scale, and where" in report
+    assert report.count(opening) == 3 and "multiplied by 1.15, the token scale, and where" in report
     assert "multiplied by 1.3, the token scale, and where" in token_scale.render(dict(s, scale=1.3))
     assert_clean_text(report)
 
@@ -838,3 +958,272 @@ def test_a_summary_nested_too_deeply_to_compare_is_refused_naming_the_file(confi
     monkeypatch.setattr(confirm, "_parse", parse)
     assert refused(capsys, out) == f"ogbench: error: {path}: blocks: nested too deeply to compare"
     assert not any((out / name).exists() for name in OUTPUTS)
+
+
+# ---------------------------------------------------------------- each policy's max excess with its interval
+
+def questions(rows: List[dict], split: str, reader: str) -> List[dict]:
+    """The rows of `reader` for the questions of `split`, in their order."""
+    return [r for r in rows if (r["split"], r["reader"], r["variant"]) == (split, reader, "question")]
+
+
+def miss_rate_by_hand(rows: List[dict], reader: str, rule: str = "hit") -> float:
+    """The share of the reader's calibration questions whose row's field `rule` is false."""
+    return avg([0.0 if r[rule] else 1.0 for r in questions(rows, "train", reader)])
+
+
+def ledger_costs(rows: List[dict], reader: str, where: dict, q: float, rule: str = "hit",
+                 whole_file: bool = False) -> Dict[str, List[float]]:
+    """Each test question's cost on the ledger at the setting `where`, for `reader`, under each price-blind
+    policy and break-even, from the README's definitions: a question is a hit when its row's field `rule` is
+    true, and a miss then reads the file text not covered, or with `whole_file` the whole file again; break-even
+    reads whole unless the expected cost of the partial read, at the miss rate q, is below the whole cost."""
+    g, p = costs.Regime(where["C"], where["T"], where["a"]), costs.PROFILES[where["profile"]]
+    tests = questions(rows, "test", reader)
+
+    def reads(r: dict, missed: bool) -> List[int]:
+        rest = r["file_tokens"] if whole_file else r["file_tokens"] - r["covered"]
+        return r["call_tokens"] + ([rest] if missed else [])
+
+    whole = [on_ledger([r["file_tokens"]], g, p) for r in tests]
+    part = [on_ledger(reads(r, not r[rule]), g, p) for r in tests]
+    expected = [(1 - q) * on_ledger(reads(r, False), g, p) + q * on_ledger(reads(r, True), g, p) for r in tests]
+    return {"always whole": whole, "always inner": part,
+            "whole up to 1,200": pick([r["file_tokens"] <= 1200 for r in tests], whole, part),
+            "whole up to 4,000": pick([r["file_tokens"] <= 4000 for r in tests], whole, part),
+            "share rule 0.8": pick([sum(r["call_tokens"]) >= 0.8 * r["file_tokens"] for r in tests], whole, part),
+            "break-even": pick([not e < w for e, w in zip(expected, whole)], whole, part)}
+
+
+def interval_by_hand(cost: Dict[str, List[float]], policy: str, docs: List[str], seed: int) -> List[float]:
+    """The 2.5% and 97.5% percentiles of the policy's excess over resamples of the test documents `docs`: the
+    resampled means of a stats.Bootstrap made here with the seed string of the blocks, "<seed>|predict|qasper",
+    and in each resample the policy's mean over the smallest mean of the price-blind policies, minus 1."""
+    boot = Bootstrap(len(docs), docs, RESAMPLES, seed=f"{seed}|predict|qasper")
+    low = [min(m) for m in zip(*(boot.resampled_means(cost[k]) for k in predict.PRICE_BLIND))]
+    excess = [m / b - 1 for m, b in zip(boot.resampled_means(cost[policy]), low)]
+    return [percentile(excess, 0.025), percentile(excess, 0.975)]
+
+
+def worst_by_hand(settings: List[tuple]) -> List[dict]:
+    """Each policy's largest excess over the settings, from each setting's mean costs, at the first setting where
+    it occurs (within floating-point noise)."""
+    out = []
+    for k in predict.POLICIES:
+        column = [m[k] / min(m[b] for b in predict.PRICE_BLIND) - 1 for _, m in settings]
+        n = next(i for i, e in enumerate(column) if e == pytest.approx(max(column), **NEAR))
+        out.append(dict(settings[n][0], policy=k, max_excess=column[n]))
+    return out
+
+
+def test_each_max_excess_at_the_scale_equals_a_recomputation_from_rows_scaled_here(confirmed, scaled):
+    out, result = scaled
+    bars = confirmed[1]
+    hand = scaled_here(list(read_jsonl(out / confirm.ROWS)))
+    # Each max excess and its worst setting, from the mean costs of the ledger on the rows scaled here.
+    _, settings = recomputed_report(as_dev(hand), "qasper")
+    without = [{k: v for k, v in r.items() if k not in ("ci", "single_doc")} for r in result["max_excess"]]
+    assert assert_near(without, worst_by_hand(settings)) == 7 * len(predict.POLICIES)
+    # The intervals, drawn on the rows scaled here with the passage reader chosen on them.
+    calibration, blocks, _ = predict.run_scenario(hand, predict.MAIN, bars["seed"], **SPLITS)
+    assert_near(result["max_excess"], confirm.intervals(hand, bars, calibration, confirm.max_excess(blocks)))
+    assert [r["policy"] for r in result["max_excess"] if r["ci"] is None] == [predict.ORACLE]
+    # Without their intervals, the records are those of the run's own token-scale check.
+    s, got = (json.loads((out / name).read_text(encoding="utf-8")) for name in (confirm.SUMMARY, token_scale.SUMMARY))
+    assert [{k: v for k, v in r.items() if k not in ("ci", "single_doc")} for r in got["max_excess"]] == (
+        s["token_scale"]["max_excess"])
+    assert got["max_excess"] != s["max_excess"]
+
+
+def test_with_a_scale_of_one_each_max_excess_and_its_interval_are_the_run_s_own(pilot, tmp_path):
+    setup = Setup(*pilot, tmp_path)
+    assert main(setup.argv(setup.bars_file(bars_for(setup.data, setup.pilot, token_scale=1)))) == 0
+    assert main(["token-scale", "--out", str(setup.out)]) == 0
+    s, got = (json.loads((setup.out / name).read_text(encoding="utf-8"))
+              for name in (confirm.SUMMARY, token_scale.SUMMARY))
+    assert got["max_excess"] == s["max_excess"]
+    assert any(r["ci"] and r["ci"][0] < r["ci"][1] for r in got["max_excess"])
+    # The first part is the section of confirm.md, one heading level lower.
+    report = (setup.out / token_scale.REPORT).read_text(encoding="utf-8")
+    confirm_md = (setup.out / confirm.REPORT).read_text(encoding="utf-8")
+    section = "## Max excess per policy\n" + confirm_md.split("\n## Max excess per policy\n", 1)[1].split("\n## ")[0]
+    assert "\n" + lowered(section) in report.split("\n## Session length at the token scale\n")[0]
+
+
+def test_one_interval_at_the_scale_is_an_independent_bootstrap_of_costs_on_the_ledger(confirmed, scaled):
+    out, result = scaled
+    hand = scaled_here(list(read_jsonl(out / confirm.ROWS)))
+    r = next(r for r in result["max_excess"] if r["policy"] == "break-even")
+    reader = {c["inner"]: c["reader"] for c in result["calibration"]}[r["inner"]]
+    cost = ledger_costs(hand, reader, r, miss_rate_by_hand(hand, reader))
+    docs = [x["doc_id"] for x in questions(hand, "test", "bm25-nodes@4")]
+    want = interval_by_hand(cost, "break-even", docs, confirmed[1]["seed"])
+    assert r["ci"] == pytest.approx(want, **NEAR) and want[0] < want[1]
+    # The costs behind it have the mean cost of break-even in the block of its worst setting.
+    block = next(b for b in result["blocks"] if all(b[k] == r[k] for k in confirm.SETTING))
+    assert avg(cost["break-even"]) == pytest.approx(block["cost"][predict.POLICIES.index("break-even")], **NEAR)
+
+
+def test_the_first_part_of_the_report_prints_each_max_excess_and_interval_of_the_summary(scaled):
+    s = json.loads((scaled[0] / token_scale.SUMMARY).read_text(encoding="utf-8"))
+    report = (scaled[0] / token_scale.REPORT).read_text(encoding="utf-8")
+    head, first, _ = report.split("\n## ", 2)
+    assert first.startswith("Max excess per policy at the token scale\n\nEvery cost, excess and setting count in "
+                            f"this part is computed from the sizes multiplied by {s['scale']}, the token scale")
+    assert table_rows(report, "### Max excess per policy") == [
+        [r["policy"], pct(r["max_excess"]), where(r), ci(*r["ci"], single=r["single_doc"]) if r["ci"] else "n/a"]
+        for r in s["max_excess"]]
+    assert f"from {num(s['resamples'])} resamples of the test documents, with the plan the blocks use" in first
+    assert f"{num(s['checks']['main']['values'])} values compared" in head
+
+
+def test_at_seed_7_each_interval_at_the_scale_is_drawn_for_the_passage_reader_chosen_at_the_scale(flipped):
+    out, rows, result = flipped
+    bars = json.loads((out / confirm.SUMMARY).read_text(encoding="utf-8"))["bars"]
+    hand = scaled_here(rows, three_halves)
+    calibration, blocks, _ = predict.run_scenario(hand, predict.MAIN, 7, **SPLITS)
+    reader = {c["inner"]: c["reader"] for c in calibration}["best passages"]
+    assert reader != predict.best_passages(rows, "qasper", "train")[0]  # the scale changes the passage reader
+    assert any(r["inner"] == "best passages" and r["ci"] for r in result["max_excess"])
+    assert_near(result["max_excess"], confirm.intervals(hand, bars, calibration, confirm.max_excess(blocks)))
+
+
+# ---------------------------------------------------------------- added by the second independent tester
+
+def scenario_questions(rows: List[dict], split: str, reader: str, rule: str, whole_file: bool) -> List[dict]:
+    """The reader's questions of `split` under a scenario: a hit when the row's field `rule` is true, and after a
+    miss a read of `rest` tokens, the whole file with `whole_file`, else the file text not covered."""
+    return [{"doc": r["doc_id"], "f": r["file_tokens"], "calls": list(r["call_tokens"]), "hit": bool(r[rule]),
+             "covered": r["covered"], "rest": r["file_tokens"] if whole_file else r["file_tokens"] - r["covered"]}
+            for r in questions(rows, split, reader)]
+
+
+def cut_points(values: List[float], parts: int) -> List[float]:
+    """The edges between `parts` groups of the values: of the sorted values, those at j n / parts for j = 1 to
+    parts - 1, each once."""
+    xs, out = sorted(values), []
+    for x in (xs[j * len(xs) // parts] for j in range(1, parts)):
+        if not out or x != out[-1]:
+            out.append(x)
+    return out
+
+
+def typical_of(qs: List[dict]) -> tuple:
+    """The mean tokens of each call and the mean covered tokens over the questions with the most common number of
+    calls (the smallest such number on a tie), and the miss rate of all of them."""
+    counts = Counter(len(q["calls"]) for q in qs)
+    k = min(counts, key=lambda n: (-counts[n], n))
+    same = [q for q in qs if len(q["calls"]) == k]
+    return ([avg([float(q["calls"][i]) for q in same]) for i in range(k)], avg([float(q["covered"]) for q in same]),
+            avg([0.0 if q["hit"] else 1.0 for q in qs]))
+
+
+def ten_policies_by_hand(cal: List[dict], tests: List[dict], where: dict, whole_file: bool) -> Dict[str, List[float]]:
+    """Each test question's cost under each of the ten policies at the setting `where`, every read priced on the
+    ledger, from the README's definitions of the policies, with the calibration questions `cal` of the same reader
+    under the same scenario; a bin or group of fewer than 30 calibration questions takes the reader's overall
+    values. Nothing of predict or confirm is called."""
+    g, p = costs.Regime(where["C"], where["T"], where["a"]), costs.PROFILES[where["profile"]]
+
+    def price(reads: List[float]) -> float:
+        return on_ledger(list(reads), g, p)
+
+    def inner(q: dict) -> float:
+        return price(q["calls"] + ([] if q["hit"] else [q["rest"]]))
+
+    def expected(reads: List[float], rest: float, miss: float) -> float:
+        return (1 - miss) * price(reads) + miss * price(list(reads) + [rest])
+
+    def share_of(q: dict) -> float:
+        return sum(q["calls"]) / q["f"]
+
+    def grouped(edges: List[float], key: Callable[[dict], float]) -> List[List[dict]]:
+        out: List[List[dict]] = [[] for _ in range(len(edges) + 1)]
+        for q in cal:
+            out[bisect.bisect_right(edges, key(q))].append(q)
+        return out
+
+    overall = typical_of(cal)
+    shares, sizes = cut_points([share_of(q) for q in cal], 5), cut_points([q["f"] for q in cal], 10)
+    binned = [typical_of(b)[2] if len(b) >= 30 else overall[2] for b in grouped(shares, share_of)]
+    by_size = [typical_of(b) if len(b) >= 30 else overall for b in grouped(sizes, lambda q: q["f"])]
+    total = {t: math.fsum(price([q["f"]]) if q["f"] <= t else inner(q) for q in cal)
+             for t in [0] + sorted({q["f"] for q in cal})}
+    theta = min(total, key=lambda t: (total[t], t))
+    out: Dict[str, List[float]] = {k: [] for k in predict.POLICIES}
+    for q in tests:
+        whole, part = price([q["f"]]), inner(q)
+        reads, covered, miss = by_size[bisect.bisect_right(sizes, q["f"])]
+        reads_whole = {
+            "always whole": True, "always inner": False, "whole up to 1,200": q["f"] <= 1200,
+            "whole up to 4,000": q["f"] <= 4000, "share rule 0.8": sum(q["calls"]) >= 0.8 * q["f"],
+            "tuned threshold": q["f"] <= theta,
+            "break-even": not expected(q["calls"], q["rest"], overall[2]) < whole,
+            "break-even, binned q": not expected(q["calls"], q["rest"],
+                                                 binned[bisect.bisect_right(shares, share_of(q))]) < whole,
+            "break-even, blind": not expected(reads, q["f"] if whole_file else max(q["f"] - covered, 0),
+                                              miss) < whole,
+            "hindsight oracle": not part < whole}
+        for k in out:
+            out[k].append(whole if reads_whole[k] else part)
+    return out
+
+
+def passage_by_hand(rows: List[dict]) -> str:
+    """The passage reader with the lowest mean always-inner cost on the calibration split at sonnet-5.5,
+    C = 50,000, T = 10 and a = 150, with the main scenario's hits; the first by name on a tie."""
+    g, p = costs.Regime(50000, 10, 150), costs.PROFILES["sonnet-5.5"]
+    cost = {k: avg([on_ledger(q["calls"] + ([] if q["hit"] else [q["rest"]]), g, p)
+                    for q in scenario_questions(rows, "train", k, "hit", False)])
+            for k in ("bm25-passages@4x1", "bm25-passages@4x2", "bm25-passages@4x3")}
+    return min(cost, key=lambda k: (cost[k], k))
+
+
+def test_at_each_worst_setting_at_the_scale_the_ten_policies_and_the_interval_equal_a_recomputation_on_the_ledger(
+        flipped):
+    """Each record of the stage's max excess at the scale against the README's definitions worked out here on the
+    rows scaled here, with the passage reader chosen on them: the ten policies' decisions priced on the ledger,
+    the block's mean costs, the max excess and its interval from resampled means of the test documents."""
+    out, rows, result = flipped
+    hand = scaled_here(rows, three_halves)
+    readers = {"bm25-nodes@4": "bm25-nodes@4", "best passages": passage_by_hand(hand), "grep-2call": "grep-2call"}
+    assert readers["best passages"] != passage_by_hand(rows)  # the scale changes the passage reader
+    assert [c["reader"] for c in result["calibration"]] == list(readers.values())
+    docs = [q["doc"] for q in scenario_questions(hand, "test", "bm25-nodes@4", "hit", False)]
+    assert len(set(docs)) > 1 and {r["a"] for r in result["max_excess"]} != {150}
+    for i, r in enumerate(result["max_excess"]):
+        reader = readers[r["inner"]]
+        cost = ten_policies_by_hand(scenario_questions(hand, "train", reader, "hit", False),
+                                    scenario_questions(hand, "test", reader, "hit", False), r, False)
+        means = [avg(cost[k]) for k in predict.POLICIES]
+        block = next(b for b in result["blocks"] if all(b[k] == r[k] for k in confirm.SETTING))
+        assert block["cost"] == pytest.approx(means, **NEAR), r["policy"]
+        best = min(avg(cost[k]) for k in predict.PRICE_BLIND)
+        assert r["max_excess"] == pytest.approx(means[i] / best - 1, **NEAR), r["policy"]
+        if r["policy"] == predict.ORACLE:
+            assert r["ci"] is None
+        else:
+            assert r["ci"] == pytest.approx(interval_by_hand(cost, r["policy"], docs, 7), **NEAR), r["policy"]
+        assert r["single_doc"] is False
+
+
+def plus_one(s: dict, key: str, at: tuple) -> None:
+    """Add 1 to the value of the summary `s` at `key`, then the keys and indexes `at`."""
+    parent = s[key]
+    for k in at[:-1]:
+        parent = parent[k]
+    parent[at[-1]] += 1
+
+
+@pytest.mark.parametrize("edit, problem", [
+    (lambda s: s.update(max_excess={}, session_length=[]), "{path}: max_excess: expected a list"),
+    (lambda s: (plus_one(s, "max_excess", (8, "max_excess")), plus_one(s, "session_length", ("costs", 3, "cost", 1))),
+     "max_excess: the value recomputed from confirm_rows.jsonl differs from {path} (1 of "),
+])
+def test_max_excess_is_checked_before_the_session_length_report_in_steps_1_and_3(confirmed, tmp_path, capsys, edit,
+                                                                                  problem):
+    """Step 3 compares calibration, blocks, max_excess and session_length in that order, and step 1 checks the
+    fields in the same order."""
+    out = copy_of(confirmed[0], tmp_path / "run")
+    path = edited(out, edit)
+    assert refused(capsys, out).startswith("ogbench: error: " + problem.format(path=path))

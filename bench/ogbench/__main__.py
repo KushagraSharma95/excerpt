@@ -5,12 +5,14 @@ predict, simulate and report), confirm, the preregistered confirmatory run,
 which takes --bars FILE --bars-sha256 HEX --pilot FILE, session-length, the
 confirmatory stage's session-length report on a pilot run's evaluation
 splits, share, each excess also as a share of the session's cost,
-token-scale, those two reports at a confirmatory run's token scale, and
-annotators, the number of annotators per question of each QASPER split in
---data. session-length, share and token-scale read only files in --out.
-confirm and the four stages after it refuse --limit and --seed. Result
-files are deterministic; run timestamps go only to manifest.json. A missing
-or malformed input ends the run with a one-line error and status 2.
+token-scale, each policy's max excess with its interval and those two
+reports at a confirmatory run's token scale, sensitivity, the sensitivity
+scenarios of a confirmatory run over every regime, and annotators, the
+number of annotators per question of each QASPER split in --data.
+session-length, share, token-scale and sensitivity read only files in
+--out. confirm and the five stages after it refuse --limit and --seed.
+Result files are deterministic; run timestamps go only to manifest.json. A
+missing or malformed input ends the run with a one-line error and status 2.
 """
 from __future__ import annotations
 
@@ -30,7 +32,7 @@ from .fetch import FetchError
 from .files import InputError, sha256
 
 STAGES = ("fetch", "retrieval", "predict", "simulate", "report", "pilot", "confirm", "session-length",
-          "share", "token-scale", "annotators")
+          "share", "token-scale", "sensitivity", "annotators")
 PILOT = ("retrieval", "predict", "simulate", "report")
 NEEDS_DATA = ("fetch", "retrieval", "pilot", "confirm", "annotators")
 # The stages that refuse --limit and --seed, and why.
@@ -40,11 +42,12 @@ NO_LIMIT_OR_SEED = {
                        "and a limit would make a partial run"),
     "share": "nothing in it is random or partial",
     "token-scale": "the seed is the one the bars in confirm_summary.json fix, and a limit would make a partial run",
+    "sensitivity": "the seed is the one the bars in confirm_summary.json fix, and a limit would make a partial run",
     "annotators": "nothing in it is random or partial",
 }
 # The stages whose entries record the code state, so that their outputs on real data name the commit they
 # were computed at.
-CODE_STATE = ("confirm", "token-scale", "annotators")
+CODE_STATE = ("confirm", "token-scale", "sensitivity", "annotators")
 MANIFEST = "manifest.json"
 
 
@@ -60,7 +63,7 @@ def _args(stage: str, args: argparse.Namespace, data: Optional[Path]) -> dict:
     retrieval, the seed for retrieval and predict, the data and frozen inputs
     for confirm, the data for annotators, and none for the others
     (session-length takes its seed from predict_summary.json, token-scale
-    from the bars in confirm_summary.json)."""
+    and sensitivity from the bars in confirm_summary.json)."""
     if stage == "retrieval":
         return {"data": str(data), "limit": args.limit, "seed": args.seed}
     if stage == "predict":
@@ -161,6 +164,9 @@ def run_stage(stage: str, data: Optional[Path], args: argparse.Namespace) -> Non
     elif stage == "token-scale":
         from . import token_scale
         token_scale.run(args.out)
+    elif stage == "sensitivity":
+        from . import sensitivity
+        sensitivity.run(args.out)
     elif stage == "annotators":
         from . import annotators
         annotators.run(data, args.out)
