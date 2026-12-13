@@ -4,7 +4,9 @@
  "outputs": {
   "confirm.md": "056201afb18783986fe50e02612ae58c8fb6d266a4af4b3454adf1791e2bb643",
   "confirm_rows.jsonl": "660c303b7783fff93e12f3cf32b3812baa09f24facda9b31fcfa7551c8f99521",
-  "confirm_summary.json": "fcc6332c22657a2c5be88763838bb39dfd199a5429a46ffa90bcf9cff2d1f832"
+  "confirm_summary.json": "fcc6332c22657a2c5be88763838bb39dfd199a5429a46ffa90bcf9cff2d1f832",
+  "sensitivity.md": "e0e95edfe197f656cedcefeb344aac61ccf5e44a73ec3293297671bdfc49aeb8",
+  "sensitivity_summary.json": "ba514f07c87c31e8a4018324021b28272c5d4ce266cb0c10f6ed337364b1a3cc"
  },
  "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
  "python": "3.13.18",
@@ -32,6 +34,19 @@
    "python": "3.13.18",
    "seconds": 186.02,
    "started_utc": "2026-12-13T15:59:05+00:00"
+  },
+  "sensitivity": {
+   "args": {},
+   "code": {
+    "clean": true,
+    "commit": "e0c9549022d3cdc54c38a113712699ef494222dc"
+   },
+   "objectgraph": "0.1.0",
+   "ogbench": "0.1.0",
+   "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+   "python": "3.13.18",
+   "seconds": 117.58,
+   "started_utc": "2026-12-13T22:47:30+00:00"
   }
  }
 }

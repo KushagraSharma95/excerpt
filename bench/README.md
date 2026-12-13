@@ -176,7 +176,9 @@ run and run on its saved files (`token_scale_summary.json`, `token_scale.md`,
 `sensitivity_summary.json`, `sensitivity.md`), and the manifest. Its reader rows
 (`confirm_rows.jsonl`, about 15 MB) are not committed; the manifest holds their
 SHA-256. `results/replay-dev/` holds the report and the manifest of the dev replay
-made at the same commit before the run. `results/annotators/` holds the files of
+made at the same commit before the run, and the report of `sensitivity` run on that
+replay after the run (`sensitivity.md`); the manifest holds the SHA-256 of that
+stage's summary, which is not committed. `results/annotators/` holds the files of
 `annotators` (`annotators.json`, `annotators.md`) and its manifest.
 
 ## Confirmatory run
@@ -421,6 +423,9 @@ for the two profiles with the same prices. So the rule stays within 5.00% in eve
 setting of the main scenario, for which A1 was written, and goes above it somewhere
 under either changed assumption. In the two scenarios `tuned threshold` reaches 6.78%
 and 8.44%, and every price-blind policy reaches at least 98.55% and at least 38.04%.
+On the dev split, which the pilot had seen, the same stage run on the replay
+(`results/replay-dev/sensitivity.md`) gives 1.97% and 3.23% for `break-even, blind`
+over all 324 settings.
 
 **Deviation from the preregistration.** There is one. The frozen plan says that the
 run also reports every result with all sizes multiplied by 1.15. At that scale the run
