@@ -107,7 +107,9 @@ cd /some/work/dir
 python -I -m ogbench pilot --data /path/to/benchdata --out /path/to/out --seed 0
 ```
 
-`pilot` runs four stages in order. Each can also run alone with the same options.
+`pilot` runs the first four stages below in order. Each can also run alone with the
+same options. `confirm`, the preregistered confirmatory run, runs only alone and has
+options of its own: see Confirmatory run.
 
 | Stage | Reads | Writes |
 | --- | --- | --- |
@@ -115,6 +117,7 @@ python -I -m ogbench pilot --data /path/to/benchdata --out /path/to/out --seed 0
 | `predict` | `retrieval.jsonl` | `predict_summary.json` |
 | `simulate` | nothing | `simulate_summary.json` |
 | `report` | the three summaries | `summary.md` |
+| `confirm` | the bars file, the pilot's `predict_summary.json`, then two QASPER splits | `confirm_rows.jsonl`, `confirm_summary.json`, `confirm.md` |
 
 The retrieval summary records the SHA-256 of `retrieval.jsonl`, and the predict
 summary the SHA-256 of the `retrieval.jsonl` it read. `report` refuses to run when
@@ -130,7 +133,8 @@ about 4 minutes in one process, most of it in `retrieval`.
 
 Every stage also updates `manifest.json`, which holds versions, input and output
 digests, timings and the arguments the stage uses (the data directory and limit for
-`retrieval`, the seed for `retrieval` and `predict`). It is the only file with
+`retrieval`, the seed for `retrieval` and `predict`, the data directory and frozen
+inputs for `confirm`). It is the only file with
 timestamps. The same inputs and seed give byte-identical result files whatever
 `PYTHONHASHSEED` is:
 the engine's BM25 adds query terms in sorted order, so near-equal scores rank the
@@ -138,6 +142,143 @@ same way in every run.
 
 `results/pilot/` holds the compact files of one full run: `summary.md`, the three
 JSON summaries and the manifest. Per-question lines (about 29 MB) are not committed.
+
+## Confirmatory run
+
+`confirm` is the preregistered confirmatory run. It runs the pilot's pipeline once
+on a split the pilot has not seen, the QASPER test split, with every parameter taken
+from the train split, and judges four hypotheses against bars fixed in advance in a
+bars file. Its value depends on the held-out split staying unseen until then, so the
+stage reads that split only after every other check has passed. It must run before
+any other use of the held-out split, the live study's `confirmatory` preset included,
+since that preset samples the same split.
+
+This stage has been run on synthetic data and, as a replay, on the QASPER dev split, where it reproduced the pilot's published results. No held-out split has been evaluated.
+
+```
+cd /some/work/dir
+python -I -m ogbench confirm --data /path/to/benchdata --out /path/to/confirm-out \
+    --bars bars.json --bars-sha256 HEX --pilot /path/to/pilot-out/predict_summary.json
+```
+
+`HEX` is the SHA-256 of the bars file, recorded when the bars were fixed, in either
+case. `--pilot` names the pilot's `predict_summary.json`. `--limit` and `--seed` are
+refused: the bars file fixes the seed, and a limit would make a partial run. `--data`
+defaults to `$OGBENCH_DATA`, as for the other stages. Of the data directory the stage
+reads only the two QASPER files the bars file names.
+
+**Bars file.** A JSON object with exactly these keys, where HEX is a SHA-256, N an
+integer, P a policy, R a reader and X a number:
+
+```
+{"version": 1, "dataset": "qasper", "calibration_split": "train", "test_split": "test",
+ "seed": 0,
+ "inputs": {"calibration_file_sha256": HEX, "test_file_sha256": HEX,
+            "pilot_predict_summary_sha256": HEX},
+ "expected": {"documents": N, "questions": N, "kept": N},
+ "bars": {"A1": {"policy": P, "max_excess_at_most": X},
+          "A2": {"policies": [P, ...], "max_excess_at_least": X},
+          "A3": {"reader": R, "recall_upper_below": X},
+          "A4": {"policy": P, "against": P, "max_excess_gap_at_most": X}},
+ "token_scale": 1.15}
+```
+
+- `version` is 1 and `dataset` is `qasper`. `calibration_split` must be `train`, the
+  split the pilot calibrated on: no other split could pass the calibration check, and
+  it would be read before that check could stop the run. `test_split` is `test`, or
+  `dev` for a replay (below).
+- `seed`, an integer of at least 0, seeds every bootstrap, as `--seed` does for the
+  other stages.
+- `inputs` holds the SHA-256 (64 hex digits, either case) of the calibration split's
+  file, the test split's file and the pilot's `predict_summary.json`.
+- `expected` holds the test split's documents, questions and kept questions (those
+  not excluded), each an integer of at least 1, with kept at most questions.
+- P is one of the ten policies (see Policies) and R one of the readers (see Readers).
+  A2 names at least one policy, each once, and A4's two policies differ. Each X is a
+  finite number; A3's is above 0 and at most 1. An integer too large for a
+  floating-point number is refused.
+- `token_scale`, a number of at least 0.5 and at most 2, is the factor of the
+  token-scale check (below). From 0.5 up, no size of at least one token rounds to 0.
+
+A missing or unknown key, a key given twice, a value of the wrong type (a boolean is
+not a number) or out of range is refused, and the error names the key.
+
+**Hypotheses.** The excess of a policy in a block (an inner reader, profile and regime
+of the main scenario) is its mean predicted cost over the cheapest mean cost among
+the price-blind policies 1 to 5, minus 1. Its max excess is the largest over all
+blocks. Every comparison uses unrounded values.
+
+| Hypothesis | Passes when |
+| --- | --- |
+| A1 | the max excess of P is at most X |
+| A2 | the max excess of every listed policy is at least X |
+| A3 | the upper end of the 95% document bootstrap interval of R's recall on the test split, over all questions, is below X |
+| A4 | the max excess of `policy` minus that of `against` is at most X |
+
+**Order of checks.** The stage works in a fixed order. The first refusal ends the
+run with a one-line error and exit status 2, before any output file is written.
+
+1. `--out` must not exist or must be an empty directory: any file or subdirectory
+   in it, or `--out` being a file, is refused before the bars file is read. Each run
+   needs a new directory.
+2. The bars file must have the SHA-256 given with `--bars-sha256`. Then it is
+   validated as above.
+3. The pilot's `predict_summary.json` and the calibration split's file must have the
+   SHA-256 the bars file gives.
+4. The readers run on the calibration split alone, and the calibration recomputed
+   from their rows must equal the values the pilot published, after the same
+   rounding: each inner reader's main-scenario calibration record (the reader, and
+   so the passage choice, the passage candidates, the question count, the miss rate,
+   the mean reads and covered tokens, the share bins and the size groups), the tuned
+   threshold of every inner reader, profile and regime, and the reader, question
+   count and miss rate of each sensitivity scenario's calibration. A difference, or a
+   value missing from the pilot file, is refused; the error names the first five.
+   Until this check has passed, the test split's file is not opened, hashed or
+   stat'ed.
+5. The test split's file must have the SHA-256 the bars file gives. The readers run
+   on it, and its documents, questions and kept questions must be those the bars
+   file expects.
+6. The results are computed with the pilot's own functions and the hypotheses are
+   judged. The calibration and test files are hashed again; if either differs from
+   the digest checked in its step, the run stops. Then the outputs are written.
+
+**Outputs.**
+
+| File | Holds |
+| --- | --- |
+| `confirm_rows.jsonl` | the reader rows of both splits, as in `retrieval.jsonl` |
+| `confirm_summary.json` | `bars` and `bars_sha256` (the bars file's content and digest), `inputs` (the input digests), `seed`, `policies`, `price_blind`, `resamples`, `exclusions` and `evidence_handling` per split, `test_counts` (the test split's documents, questions and kept questions), `calibration_check` (how many values were compared), `hypotheses` (id, bar, observed, passed), `calibration` (the calibration records), `blocks` (the main-scenario blocks), `regret`, `max_excess` (each policy's max excess with its worst setting and interval), `recall` (recall summaries for both splits), `comparisons` (paired comparisons for the test split), `sensitivity` (the sensitivity scenarios), `token_scale` (the token-scale check), `replay` (the replay record, on a replay only) and `rows_sha256` (the digest of the rows) |
+| `confirm.md` | what was run, the frozen inputs with their digests, the hypotheses (bar, observed, PASS or FAIL), the calibration check, max excess with its worst setting and interval, recall with intervals over all questions and by file size, the sensitivity scenarios and the token-scale check |
+
+The three files are byte-identical across runs on the same inputs. The report is
+rendered from the rounded values `confirm_summary.json` holds, so it can be rendered
+again from that file alone; the hypotheses are judged on unrounded values. A4's bar
+and gap are printed in percentage points. `manifest.json`
+also records, for this stage, the arguments (data directory, bars file, its digest,
+pilot file), the SHA-256 of the four frozen inputs, and the code state: the git
+commit and whether the work tree was clean, each null when git or a checkout is not
+available. The code state goes nowhere else.
+
+The worst setting of a policy is the first block, in the pilot's block order, where
+its max excess occurs. Its interval is the 2.5% and 97.5% percentiles of the excess
+at that setting over resamples of the test documents, drawn with the plan the blocks
+use. As everywhere in `ogbench`, costs are predictions from the cost model at list
+prices, not metered bills.
+
+**Token-scale check.** Every recorded size (file tokens, delivered tokens, covered
+tokens and each call's tokens) in both splits is multiplied by `token_scale`, taken
+as the decimal it is written as, and rounded half up. The main scenario is computed
+again, with its calibration and passage choice recomputed from the scaled rows. The
+report shows its max excess and the A1, A2 and A4 quantities beside the main ones.
+Nothing in this check has a bar. A scale of 1 reproduces the main results.
+
+**Replay.** With `"test_split": "dev"` the stage runs on the pilot's own evaluation
+split, which has been seen, to check the code path. Every value of every
+main-scenario block, and the test question and document counts of the calibration
+records, must then equal the pilot's published values; a difference stops the run.
+The summary records the replay (blocks compared, equal) and the report says that it
+is a replay, not a confirmatory result. Equality needs the bars file's seed to be the
+pilot's, since the blocks hold bootstrap intervals.
 
 ## Test
 

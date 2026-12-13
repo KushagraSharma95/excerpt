@@ -320,14 +320,15 @@ def regimes(a_values: Sequence[int] = A_VALUES) -> List[Tuple[int, int, int]]:
     return [(c, t, a) for a in a_values for c in C_VALUES for t in T_VALUES]
 
 
-def best_passages(rows: Sequence[dict], dataset: str) -> Tuple[str, Dict[str, float]]:
+def best_passages(rows: Sequence[dict], dataset: str, calibration_split: str = CALIBRATION
+                  ) -> Tuple[str, Dict[str, float]]:
     """The passage reader with the lowest mean always-inner cost on the
     calibration split, at the reference regime, in the main scenario."""
     ref = REFERENCE
     pr = Prices(costs.Regime(ref["C"], ref["T"], ref["a"]), costs.PROFILES[ref["profile"]])
     cand = {}
     for reader in PASSAGE_READERS:
-        cand[reader] = mean([pr.inner(o) for o in outcomes(rows, dataset, CALIBRATION, reader)])
+        cand[reader] = mean([pr.inner(o) for o in outcomes(rows, dataset, calibration_split, reader)])
     return min(cand, key=lambda k: (cand[k], k)), cand
 
 
@@ -345,18 +346,21 @@ def load_rows(path: Path) -> List[dict]:
 
 
 def run_scenario(rows: Sequence[dict], scenario: Scenario, seed: int,
-                 chosen: Optional[Dict[str, Tuple[str, Dict[str, float]]]] = None
+                 chosen: Optional[Dict[str, Tuple[str, Dict[str, float]]]] = None,
+                 datasets: Sequence[str] = DATASETS, calibration_split: str = CALIBRATION,
+                 test_split: str = TEST
                  ) -> Tuple[List[dict], List[dict], Dict[str, Tuple[str, Dict[str, float]]]]:
-    """Calibration records and blocks of one scenario, and the passage reader
-    chosen per dataset (taken from `chosen` when given)."""
+    """Calibration records and blocks of one scenario on `datasets`, calibrated
+    on `calibration_split` and evaluated on `test_split`, and the passage
+    reader chosen per dataset (taken from `chosen` when given)."""
     chosen = dict(chosen or {})
     blocks, calibration = [], []
-    for dataset in DATASETS:
+    for dataset in datasets:
         if dataset not in chosen:
-            chosen[dataset] = best_passages(rows, dataset)
+            chosen[dataset] = best_passages(rows, dataset, calibration_split)
         passage, cand = chosen[dataset]
         readers = {"bm25-nodes@4": "bm25-nodes@4", "best passages": passage, "grep-2call": "grep-2call"}
-        test = {k: outcomes(rows, dataset, TEST, v, scenario) for k, v in readers.items()}
+        test = {k: outcomes(rows, dataset, test_split, v, scenario) for k, v in readers.items()}
         docs = [o.doc_id for o in test["bm25-nodes@4"]]
         if not docs:
             continue
@@ -364,7 +368,7 @@ def run_scenario(rows: Sequence[dict], scenario: Scenario, seed: int,
         for inner, reader in readers.items():
             if [o.doc_id for o in test[inner]] != docs:
                 raise InputError("readers answered different questions")
-            cal = Calibration(outcomes(rows, dataset, CALIBRATION, reader, scenario), scenario.follow)
+            cal = Calibration(outcomes(rows, dataset, calibration_split, reader, scenario), scenario.follow)
             calibration.append({"dataset": dataset, "inner": inner, "reader": reader,
                                 "test_questions": len(docs), "test_docs": boot.k,
                                 "calibration_questions": len(cal.outs),

@@ -12,7 +12,7 @@ from __future__ import annotations
 import statistics
 from collections import defaultdict
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import datasets as ds
 from .files import mean, sha256, write_json, write_jsonl
@@ -38,18 +38,20 @@ def size_bin(file_tokens: int) -> str:
     return next(name for name, _, hi in BINS if file_tokens <= hi)
 
 
-def run_readers(data: Path, limit: Optional[int] = None
+def run_readers(data: Path, limit: Optional[int] = None, datasets: Sequence[str] = ds.DATASETS,
+                splits: Sequence[str] = ds.SPLITS
                 ) -> Tuple[List[dict], Dict[str, dict], Dict[str, dict]]:
-    """Rows for every included question, exclusion counts and evidence
-    handling counts per dataset and split."""
+    """Rows for every included question of `datasets` and `splits`, exclusion
+    counts and evidence handling counts per dataset and split. No other split
+    is read."""
     rows: List[dict] = []
     exclusions: Dict[str, dict] = {}
     evidence: Dict[str, dict] = {}
-    for dataset in ds.DATASETS:
+    for dataset in datasets:
         prepared: Dict[str, Prepared] = {}
         canons: Dict[str, str] = {}
         exclusions[dataset], evidence[dataset] = {}, {}
-        for split in ds.SPLITS:
+        for split in splits:
             sp = ds.load(dataset, data, split)
             questions = sp.questions[:limit] if limit else sp.questions
             reasons, items = [], []
@@ -154,7 +156,7 @@ def summarize(rows: List[dict], seed: int) -> List[dict]:
     return out
 
 
-def comparisons(rows: List[dict]) -> List[dict]:
+def comparisons(rows: List[dict], test_split: str = ds.TEST) -> List[dict]:
     """Exact McNemar tests of each reader's hits against bm25-nodes@4 on the test
     split, Holm-adjusted across all of them. Questions are treated as
     independent, which they are not within a document. grep-1call is left
@@ -162,7 +164,7 @@ def comparisons(rows: List[dict]) -> List[dict]:
     comparison twice in the Holm family."""
     out = []
     for (dataset, split, variant), by_reader in grouped(rows).items():
-        if split != ds.TEST or variant != PRIMARY:
+        if split != test_split or variant != PRIMARY:
             continue
         base = by_reader[BASELINE]
         for reader in NAMES:

@@ -1,6 +1,8 @@
 """Command line: python -m ogbench <stage> [--data DIR] [--out DIR] [--limit N] [--seed S].
 
-Stages: fetch, retrieval, predict, simulate, report, and pilot (all but fetch).
+Stages: fetch, retrieval, predict, simulate, report, pilot (all but fetch and
+confirm), and confirm, the preregistered confirmatory run, which takes
+--bars FILE --bars-sha256 HEX --pilot FILE and refuses --limit and --seed.
 Result files are deterministic; run timestamps go only to manifest.json. A
 missing or malformed input ends the run with a one-line error and status 2.
 """
@@ -10,6 +12,7 @@ import argparse
 import json
 import os
 import platform
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -20,9 +23,9 @@ from . import __version__
 from .fetch import FetchError
 from .files import InputError, sha256
 
-STAGES = ("fetch", "retrieval", "predict", "simulate", "report", "pilot")
+STAGES = ("fetch", "retrieval", "predict", "simulate", "report", "pilot", "confirm")
 PILOT = ("retrieval", "predict", "simulate", "report")
-NEEDS_DATA = ("fetch", "retrieval", "pilot")
+NEEDS_DATA = ("fetch", "retrieval", "pilot", "confirm")
 MANIFEST = "manifest.json"
 
 
@@ -35,17 +38,42 @@ def _inputs(data: Path) -> dict:
 
 def _args(stage: str, args: argparse.Namespace, data: Optional[Path]) -> dict:
     """The arguments a stage uses: the data and limit for retrieval, the seed
-    for the stages that resample."""
+    for the stages that resample, and the data and frozen inputs for confirm."""
     if stage == "retrieval":
         return {"data": str(data), "limit": args.limit, "seed": args.seed}
     if stage == "predict":
         return {"seed": args.seed}
+    if stage == "confirm":
+        return {"data": str(data), "bars": str(args.bars), "bars_sha256": args.bars_sha256,
+                "pilot": str(args.pilot)}
     return {}
+
+
+def _git(where: Path, *argv: str) -> Optional[str]:
+    """The output of a git command run in `where`, or None if it cannot run or fails."""
+    try:
+        done = subprocess.run(["git", *argv], cwd=str(where), capture_output=True, text=True,
+                              errors="replace", timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def _code_state(where: Path) -> dict:
+    """The commit of the git checkout that holds `where` and whether its work
+    tree is clean; None for each when git or a checkout is not available."""
+    head = _git(where, "rev-parse", "HEAD")
+    status = _git(where, "status", "--porcelain") if head is not None else None
+    return {"commit": None if head is None else head.strip(),
+            "clean": None if status is None else not status.strip()}
 
 
 def _record(out: Path, stage: str, started: str, seconds: float, args: argparse.Namespace,
             data: Optional[Path]) -> None:
-    """Add a stage's timing, arguments and file digests to manifest.json."""
+    """Add a stage's timing, arguments and file digests to manifest.json.
+
+    For confirm it adds the digests of the frozen inputs and the code state,
+    which differs between checkouts and so goes nowhere else."""
     from objectgraph import __version__ as og_version
     path = out / MANIFEST
     manifest = {}
@@ -56,8 +84,12 @@ def _record(out: Path, stage: str, started: str, seconds: float, args: argparse.
             raise InputError(f"{path}: not valid JSON; remove it to start a new manifest") from None
     manifest.update({"ogbench": __version__, "objectgraph": og_version,
                      "python": platform.python_version(), "platform": platform.platform()})
-    manifest.setdefault("stages", {})[stage] = {
-        "started_utc": started, "seconds": round(seconds, 2), "args": _args(stage, args, data)}
+    entry = {"started_utc": started, "seconds": round(seconds, 2), "args": _args(stage, args, data)}
+    if stage == "confirm":
+        from .confirm import input_files
+        entry["inputs"] = {str(f): sha256(f) for f in input_files(data, args.bars, args.pilot)}
+        entry["code"] = _code_state(Path(__file__).resolve().parent)
+    manifest.setdefault("stages", {})[stage] = entry
     if stage == "retrieval" and data is not None:
         manifest["inputs"] = _inputs(data)
     manifest["outputs"] = {p.name: sha256(p) for p in sorted(out.iterdir())
@@ -65,22 +97,25 @@ def _record(out: Path, stage: str, started: str, seconds: float, args: argparse.
     path.write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def run_stage(stage: str, data: Optional[Path], out: Path, limit: Optional[int], seed: int) -> None:
+def run_stage(stage: str, data: Optional[Path], args: argparse.Namespace) -> None:
     if stage == "fetch":
         from . import fetch
         fetch.run(data)
     elif stage == "retrieval":
         from . import retrieval
-        retrieval.run(data, out, limit, seed)
+        retrieval.run(data, args.out, args.limit, args.seed)
     elif stage == "predict":
         from . import predict
-        predict.run(out, seed)
+        predict.run(args.out, args.seed)
     elif stage == "simulate":
         from . import simulate
-        simulate.run(out)
+        simulate.run(args.out)
     elif stage == "report":
         from . import report
-        report.run(out)
+        report.run(args.out)
+    elif stage == "confirm":
+        from . import confirm
+        confirm.run(data, args.out, args.bars, args.bars_sha256, args.pilot)
 
 
 def _check_data(stage: str, data: Path) -> Optional[str]:
@@ -105,15 +140,28 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="dataset directory (default: $OGBENCH_DATA)")
     parser.add_argument("--out", type=Path, default=Path("ogbench-out"), help="output directory")
     parser.add_argument("--limit", type=int, default=None, help="first N questions per split")
-    parser.add_argument("--seed", type=int, default=0, help="seed for every random step")
+    parser.add_argument("--seed", type=int, default=None, help="seed for every random step (default 0)")
+    parser.add_argument("--bars", type=Path, default=None, help="confirm: the bars file")
+    parser.add_argument("--bars-sha256", default=None, help="confirm: the SHA-256 of the bars file")
+    parser.add_argument("--pilot", type=Path, default=None, help="confirm: the pilot's predict_summary.json")
     args = parser.parse_args(argv)
     data = args.data or (Path(os.environ["OGBENCH_DATA"]) if os.environ.get("OGBENCH_DATA") else None)
     if args.stage in NEEDS_DATA and data is None:
         parser.error("this stage needs --data DIR (or OGBENCH_DATA)")
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")
+    frozen = (args.bars, args.bars_sha256, args.pilot)
+    if args.stage == "confirm" and None in frozen:
+        parser.error("this stage needs --bars FILE, --bars-sha256 HEX and --pilot FILE")
+    if args.stage != "confirm" and frozen != (None, None, None):
+        parser.error("--bars, --bars-sha256 and --pilot are for the confirm stage only")
+    if args.stage != "confirm" and args.seed is None:
+        args.seed = 0
     stages = PILOT if args.stage == "pilot" else (args.stage,)
     try:
+        if args.stage == "confirm" and (args.limit is not None or args.seed is not None):
+            raise InputError("confirm refuses --limit and --seed: the bars file fixes the seed, "
+                             "and a limit would make a partial run")
         problem = _check_data(args.stage, data) if args.stage in NEEDS_DATA else None
         if problem:
             raise InputError(problem)
@@ -122,7 +170,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         for stage in stages:
             started = datetime.now(timezone.utc).isoformat(timespec="seconds")
             t0 = time.perf_counter()
-            run_stage(stage, data, args.out, args.limit, args.seed)
+            run_stage(stage, data, args)
             seconds = time.perf_counter() - t0
             print(f"{stage}: {seconds:.1f} s", file=sys.stderr)
             if stage != "fetch":
