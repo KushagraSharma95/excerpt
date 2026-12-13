@@ -4,11 +4,13 @@ Stages: fetch, retrieval, predict, simulate, report, pilot (retrieval,
 predict, simulate and report), confirm, the preregistered confirmatory run,
 which takes --bars FILE --bars-sha256 HEX --pilot FILE, session-length, the
 confirmatory stage's session-length report on a pilot run's evaluation
-splits, and share, each excess also as a share of the session's cost. The
-last two read only files in --out. confirm, session-length and share
-refuse --limit and --seed. Result files are deterministic; run timestamps
-go only to manifest.json. A missing or malformed input ends the run with a
-one-line error and status 2.
+splits, share, each excess also as a share of the session's cost,
+token-scale, those two reports at a confirmatory run's token scale, and
+annotators, the number of annotators per question of each QASPER split in
+--data. session-length, share and token-scale read only files in --out.
+confirm and the four stages after it refuse --limit and --seed. Result
+files are deterministic; run timestamps go only to manifest.json. A missing
+or malformed input ends the run with a one-line error and status 2.
 """
 from __future__ import annotations
 
@@ -28,16 +30,21 @@ from .fetch import FetchError
 from .files import InputError, sha256
 
 STAGES = ("fetch", "retrieval", "predict", "simulate", "report", "pilot", "confirm", "session-length",
-          "share")
+          "share", "token-scale", "annotators")
 PILOT = ("retrieval", "predict", "simulate", "report")
-NEEDS_DATA = ("fetch", "retrieval", "pilot", "confirm")
+NEEDS_DATA = ("fetch", "retrieval", "pilot", "confirm", "annotators")
 # The stages that refuse --limit and --seed, and why.
 NO_LIMIT_OR_SEED = {
     "confirm": "the bars file fixes the seed, and a limit would make a partial run",
     "session-length": ("the seed is the one predict_summary.json records, whose blocks it must reproduce, "
                        "and a limit would make a partial run"),
     "share": "nothing in it is random or partial",
+    "token-scale": "the seed is the one the bars in confirm_summary.json fix, and a limit would make a partial run",
+    "annotators": "nothing in it is random or partial",
 }
+# The stages whose entries record the code state, so that their outputs on real data name the commit they
+# were computed at.
+CODE_STATE = ("confirm", "token-scale", "annotators")
 MANIFEST = "manifest.json"
 
 
@@ -51,8 +58,9 @@ def _inputs(data: Path) -> dict:
 def _args(stage: str, args: argparse.Namespace, data: Optional[Path]) -> dict:
     """The arguments a stage uses beyond --out: the data and limit for
     retrieval, the seed for retrieval and predict, the data and frozen inputs
-    for confirm, and none for the others (session-length takes its seed from
-    predict_summary.json)."""
+    for confirm, the data for annotators, and none for the others
+    (session-length takes its seed from predict_summary.json, token-scale
+    from the bars in confirm_summary.json)."""
     if stage == "retrieval":
         return {"data": str(data), "limit": args.limit, "seed": args.seed}
     if stage == "predict":
@@ -60,6 +68,8 @@ def _args(stage: str, args: argparse.Namespace, data: Optional[Path]) -> dict:
     if stage == "confirm":
         return {"data": str(data), "bars": str(args.bars), "bars_sha256": args.bars_sha256,
                 "pilot": str(args.pilot)}
+    if stage == "annotators":
+        return {"data": str(data)}
     return {}
 
 
@@ -95,8 +105,9 @@ def _record(out: Path, stage: str, started: str, seconds: float, args: argparse.
 
     The stage's entry keeps the versions and platform of its own run; the
     top-level ones are those of the last stage run in the directory. For
-    confirm it adds the digests of the frozen inputs and the code state,
-    which differs between checkouts and so goes nowhere else."""
+    confirm it adds the digests of the frozen inputs, and for the stages of
+    CODE_STATE the code state, which differs between checkouts and so goes
+    nowhere else."""
     path = out / MANIFEST
     manifest = {}
     if path.exists():
@@ -104,12 +115,15 @@ def _record(out: Path, stage: str, started: str, seconds: float, args: argparse.
             manifest = json.loads(path.read_text(encoding="utf-8"))
         except ValueError:
             raise InputError(f"{path}: not valid JSON; remove it to start a new manifest") from None
+        if not isinstance(manifest, dict):
+            raise InputError(f"{path}: expected a JSON object; remove it to start a new manifest")
     versions = _versions()
     manifest.update(versions)
     entry = {"started_utc": started, "seconds": round(seconds, 2), "args": _args(stage, args, data), **versions}
     if stage == "confirm":
         from .confirm import input_files
         entry["inputs"] = {str(f): sha256(f) for f in input_files(data, args.bars, args.pilot)}
+    if stage in CODE_STATE:
         entry["code"] = _code_state(Path(__file__).resolve().parent)
     manifest.setdefault("stages", {})[stage] = entry
     if stage == "retrieval" and data is not None:
@@ -144,6 +158,12 @@ def run_stage(stage: str, data: Optional[Path], args: argparse.Namespace) -> Non
     elif stage == "share":
         from . import share
         share.run(args.out)
+    elif stage == "token-scale":
+        from . import token_scale
+        token_scale.run(args.out)
+    elif stage == "annotators":
+        from . import annotators
+        annotators.run(data, args.out)
 
 
 def _check_data(stage: str, data: Path) -> Optional[str]:

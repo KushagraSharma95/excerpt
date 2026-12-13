@@ -114,10 +114,12 @@ python -I -m ogbench pilot --data /path/to/benchdata --out /path/to/out --seed 0
 
 `pilot` runs the first four stages below in order. Each can also run alone with the
 same options. `confirm`, the preregistered confirmatory run, runs only alone and has
-options of its own: see Confirmatory run. `session-length` and `share` also run only
-alone, in the directory of a finished run, and read only files in `--out`; they
-refuse `--limit` and `--seed` and ignore `--data`, as the other stages that read no
-data do: see Session length and share of the session.
+options of its own: see Confirmatory run. `session-length`, `share` and `token-scale`
+also run only alone, in the directory of a finished run, and read only files in
+`--out`; they refuse `--limit` and `--seed` and ignore `--data`, as the other stages
+that read no data do: see Session length and share of the session, and Token scale
+and annotators. `annotators` also runs only alone; it reads the QASPER split files in
+`--data` and refuses `--limit` and `--seed`: see Token scale and annotators.
 
 | Stage | Reads | Writes |
 | --- | --- | --- |
@@ -128,6 +130,8 @@ data do: see Session length and share of the session.
 | `confirm` | the bars file, the pilot's `predict_summary.json`, then two QASPER splits | `confirm_rows.jsonl`, `confirm_summary.json`, `confirm.md` |
 | `session-length` | `retrieval.jsonl`, `predict_summary.json` | `session_length_summary.json`, `session_length.md` |
 | `share` | `session_length_summary.json` or `confirm_summary.json` | `share_summary.json`, `share.md` |
+| `token-scale` | `confirm_rows.jsonl`, `confirm_summary.json` | `token_scale_summary.json`, `token_scale.md` |
+| `annotators` | the QASPER split files in the data | `annotators.json`, `annotators.md` |
 
 The retrieval summary records the SHA-256 of `retrieval.jsonl`, and the predict
 summary the SHA-256 of the `retrieval.jsonl` it read. `report` refuses to run when
@@ -144,9 +148,12 @@ about 4 minutes in one process, most of it in `retrieval`.
 Every stage also updates `manifest.json`, which holds versions, input and output
 digests, timings and the arguments the stage uses (the data directory and limit for
 `retrieval`, the seed for `retrieval` and `predict`, the data directory and frozen
-inputs for `confirm`; none for `session-length`, which takes its seed from
-`predict_summary.json`, or for `share`). Each stage's entry also records the
-versions (`ogbench`, `objectgraph`, `python`) and the platform of its own run; the
+inputs for `confirm`, the data directory for `annotators`; none for `session-length`,
+which takes its seed from `predict_summary.json`, for `token-scale`, which takes it
+from the bars in `confirm_summary.json`, or for `share`). The entries of `confirm`,
+`token-scale` and `annotators` also record the code state: the git commit and whether
+the work tree was clean. Each stage's entry also records the versions (`ogbench`,
+`objectgraph`, `python`) and the platform of its own run; the
 top-level ones are those of the last stage run in the directory. Entries written
 before this was added, such as those of the four pilot stages in `results/pilot/`,
 do not have them. The manifest is the only file with
@@ -317,6 +324,9 @@ as the decimal it is written as, and rounded half up. The main scenario is compu
 again, with its calibration and passage choice recomputed from the scaled rows. The
 report shows its max excess and the A1, A2 and A4 quantities beside the main ones.
 Nothing in this check has a bar. A scale of 1 reproduces the main results.
+`token-scale --out` on the run's directory adds the session-length report and the
+share of the session at that scale (see Token scale and annotators), from a stage
+that was added after the confirmatory run had been made.
 
 **Session length.** The calibrated policies of the main results decide with the
 true regime, the number of later calls T included, which a harness does not know
@@ -516,6 +526,102 @@ not metered bills, and the cost of building the context is not in the shared par
 The values come from the rounded costs of the summary file, so a figure can differ in
 its last printed digit from one computed from unrounded costs. Nothing in either
 report has a bar, and `share` judges no hypothesis.
+
+## Token scale and annotators
+
+Two stages bring analyses made after the confirmatory run into the package:
+`token-scale` computes the session-length report and the share of the session at the
+token scale of a confirmatory run, and `annotators` counts how many annotators
+answered each question of each QASPER split. Both run alone and refuse `--limit` and
+`--seed`. A refusal by the stage itself ends the run with a one-line error and exit
+status 2 before the stage writes any output file. `manifest.json` is read afterwards,
+as for every stage, so a manifest that cannot be read is reported when the stage's
+files are already written.
+
+```
+cd /some/work/dir
+python -I -m ogbench token-scale --out /path/to/confirm-out
+python -I -m ogbench annotators --data /path/to/benchdata --out /path/to/annotators-out
+```
+
+**Token scale.** `token-scale` reads `confirm_summary.json` and `confirm_rows.jsonl`
+in the directory of a finished `confirm` run, the preregistered run or a replay,
+nothing else and no data, and writes `token_scale_summary.json` and `token_scale.md`
+there. It leaves the run's other files as they are; `manifest.json` gains the stage's
+entry. The token-scale check of `confirm` (see Confirmatory run) covers the main
+results only. This stage computes, with every recorded size of both splits multiplied
+by the bars file's `token_scale` and rounded half up, the session-length report of
+`confirm` and the results of `share`, by calling those stages' own functions. Before
+computing the two reports, it checks, in order:
+
+1. `confirm_summary.json` exists and is a JSON object; its `bars` pass the validation
+   of a bars file; its `policies`, `price_blind` and `resamples` are those of this
+   package; every other field the stage reads is there and of its type; it holds a
+   `replay` record exactly when the bars' test split is the pilot's evaluation split,
+   dev, as `confirm` writes it.
+2. `confirm_rows.jsonl` exists and its SHA-256 is the summary's `rows_sha256`, so the
+   summary was computed from it; each row has the fields `predict` reads, and the
+   four sizes the scale multiplies (`file_tokens`, `tokens`, `covered`, which may be
+   null, and each of `call_tokens`) are integers.
+3. The calibration records, the main-scenario blocks with every value they hold and
+   the session-length report, recomputed from the rows with the dataset, splits and
+   seed of the bars, equal those of the summary, after the same rounding, each value
+   of the same type (`1`, `1.0` and `true` differ).
+4. The main scenario recomputed from the scaled rows, as `confirm` computes its
+   token-scale check, gives the summary's `token_scale` record in the same way: the
+   scale, the regret, each policy's max excess and the quantities of A1, A2 and A4.
+
+A difference in step 3 or 4 says what differs from `confirm_summary.json` and names
+the first five values that differ. The values are compared after rounding to six
+significant digits, so, as for `session-length`, a run of `confirm` under a Python on
+the other side of 3.12 can fail the check on the same rows; the error says so. Run
+the stage with the Python that ran `confirm`, which `manifest.json` records.
+
+Then it computes the session-length report from the scaled rows, with its told check
+and with the calibration and the passage choice recomputed from the scaled calibration
+rows, and the results of `share` from the scaled blocks and that report, each value
+rounded to six significant digits first, as `share` takes it from a summary file. On
+the real run that is two scenarios and two session-length reports with 2,000
+resamples, a few minutes.
+
+**Annotators.** `annotators` reads each QASPER split whose file is in `--data`
+(`qasper/qasper-<split>-v0.3.json` for train, dev and test, in that order) with the
+loader of the other stages, and writes `annotators.json` and `annotators.md` to
+`--out`. For each question it counts the answers the file gives: every question the
+loader returns, before any exclusion, with an answer that says the question is
+unanswerable counted too. A strict hit needs every evidence unit of at least one
+annotator, so a question that more annotators answered gives a reader more ways to
+hit; the splits differ in how many annotators answered each question, which matters
+when the miss rate of one split calibrates a policy that is evaluated on another. A
+split whose file is absent is left out, and a split without questions has no mean and
+no share. A data directory with none of the three files is refused, and so is a
+malformed file, with the loader's error. The stage opens the test split's file when it
+is in the data directory, so before a confirmatory run that file must not be there,
+as for every other use of a held-out split.
+
+**Outputs.**
+
+| File | Holds |
+| --- | --- |
+| `token_scale_summary.json` | `scale` and `seed`, those of the bars in `confirm_summary.json`; `resamples`, `policies`, `price_blind`, `bars` and `bars_sha256` as that file holds them; `source` (the file read and its SHA-256, the rows file and its SHA-256, the test split and whether the run is a replay); `checks` (for the check of the main results, `main`, and of the token-scale check, `token_scale`: how many values were compared and that they are equal); at the scale, `calibration` (the calibration records), `blocks` (each main-scenario block's dataset, setting and costs, in order) and `session_length` (the report at the scale, in the shape `confirm_summary.json` holds its own); and the results of `share` at the scale, one flat list of records each: `share_settings`, `share_read_share`, `share_read_share_by_C`, `share_largest_excess`, `share_reference`, `share_session_length`, `share_workload` |
+| `token_scale.md` | the source and the kind of result, the scale and the two checks, then the section "Session length unknown" of `confirm.md` and the tables of `share.md`, both at the scale |
+| `annotators.json` | `dataset`, and in `splits` a record per split found: `split`, `file`, `sha256`, `papers`, `questions`, `by_answers` (how many questions have each number of answers that occurs), `mean_answers` and `share_more_than_one` (null for a split without questions) |
+| `annotators.md` | what is counted and why, and a table with a row per split |
+
+Each stage's files are byte-identical across runs on the same inputs, and each report
+is rendered from the rounded values of its summary file, so it can be rendered again
+from that file alone.
+
+**Limits.** Both stages were added after the preregistered confirmatory run had been
+made, so for that run the reports of `token-scale` and the count of `annotators` are
+analyses added afterwards.
+Nothing in either stage has a bar, and neither judges a hypothesis, A5 included.
+Costs are predictions from the cost model at list prices, not metered bills, and both
+yardsticks of the share describe one read with the rest of the session held fixed, so
+neither is a share of a bill. The share figures come from rounded costs, so a figure
+can differ in its last printed digit from one computed from unrounded costs.
+`annotators` counts answers; it says nothing about how much of a difference in miss
+rates they explain.
 
 ## Test
 
