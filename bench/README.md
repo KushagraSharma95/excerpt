@@ -160,6 +160,12 @@ JSON summaries, the files of `session-length` and `share` run on it
 (`session_length_summary.json`, `session_length.md`, `share_summary.json`,
 `share.md`) and the manifest. Per-question lines (about 36 MB) are not committed.
 
+`results/confirm/` holds the files of the confirmatory run: `confirm.md`,
+`confirm_summary.json`, the files of `share` run on it (`share_summary.json`,
+`share.md`) and the manifest. Its reader rows (`confirm_rows.jsonl`, about 15 MB) are
+not committed; the manifest holds their SHA-256. `results/replay-dev/` holds the
+report and the manifest of the dev replay made at the same commit before the run.
+
 ## Confirmatory run
 
 `confirm` is the preregistered confirmatory run. It runs the pilot's pipeline once
@@ -170,7 +176,12 @@ stage reads that split only after every other check has passed. It must run befo
 any other use of the held-out split, the live study's `confirmatory` preset included,
 since that preset samples the same split.
 
-This stage has been run on synthetic data and, as a replay, on the QASPER dev split, where it reproduced the pilot's published results. No held-out split has been evaluated.
+The confirmatory run was made once, on 13 December 2026, on the QASPER test split, at
+commit `79ab8f0`, the commit that froze the preregistration, with `prereg/bars.json`
+and seed 0. All four hypotheses of the bars file passed, and so did A5 (see Results of
+the confirmatory run, below). Before the run, at the same commit, a replay on the
+QASPER dev split reproduced the pilot's published results, as replays at earlier
+commits had. Apart from these replays the stage had run on synthetic data only.
 
 The preregistration was signed off and frozen on 13 December 2026. Its frozen copy is
 `prereg/preregistration.md`, beside the bars file of the confirmatory run,
@@ -345,6 +356,39 @@ records, must then equal the pilot's published values; a difference stops the ru
 The summary records the replay (blocks compared, equal) and the report says that it
 is a replay, not a confirmatory result. Equality needs the bars file's seed to be the
 pilot's, since the blocks hold bootstrap intervals.
+
+**Results of the confirmatory run.** The run of 13 December 2026 kept 1,310 of the
+1,451 questions of the QASPER test split, in 408 of its 416 documents. The calibration
+recomputed from the train split equalled the pilot's in all 613 values. The files are
+in `results/confirm/`.
+
+| Hypothesis | Bar | Observed | Result |
+| --- | --- | --- | --- |
+| A1 | max excess of `break-even, blind` at most 5.00% | 4.10% | pass |
+| A2 | max excess of each price-blind policy at least 25.00% | 62.60% to 233.91% | pass |
+| A3 | upper end of the 95% interval of the recall of `bm25-nodes@4` below 80.00% | 70.78% (recall 67.94%, interval 65.25 to 70.78) | pass |
+| A4 | max excess of `break-even, blind` minus that of `tuned threshold` at most 1.00 points | -1.89 points (4.10% minus 5.99%) | pass |
+| A5 | for each inner reader, max excess of `break-even, blind` assuming 20 later calls below that of each price-blind policy | 7.13% against 18.00% or more, 16.04% against 34.13% or more, 6.62% against 23.05% or more | pass |
+
+A1 to A4 are judged by the stage. A5 is read from `session_length`,
+`max_excess_by_inner` in `confirm_summary.json`, as the frozen copy of the
+preregistration states. The table Max excess by inner reader in `confirm.md` shows the
+same values, rounded.
+
+- A1 passed by 0.90 points. The 95% interval of the rule's excess at its worst setting
+  runs from 1.44% to 7.04%, so it reaches above the bar. The interval has no bar. On
+  the dev split the same max excess was 1.68%.
+- `tuned threshold` reached 5.99% and `break-even, binned q` 5.12%. Neither had a bar.
+- When it assumes a number of later calls, `break-even, blind` has a max excess of
+  36.38% (assuming 1), 29.21% (10), 16.04% (20) and 32.52% (50). Only the comparison of
+  A5 had a bar.
+- Every excess above is a share of the read's cost. On the session's cost
+  (`results/confirm/share.md`) the largest excess of `break-even, blind` is 1.50% when
+  it is told the session and 1.64% when it assumes 20 later calls, and that of each
+  price-blind policy is between 31.69% and 40.32%.
+- With every size multiplied by 1.15 the max excess of `break-even, blind` is 3.90%.
+- Costs are predictions from the cost model at list prices, not metered bills. No
+  model read or answered anything.
 
 ## Session length and share of the session
 

@@ -1,0 +1,37 @@
+{
+ "objectgraph": "0.1.0",
+ "ogbench": "0.1.0",
+ "outputs": {
+  "confirm.md": "056201afb18783986fe50e02612ae58c8fb6d266a4af4b3454adf1791e2bb643",
+  "confirm_rows.jsonl": "660c303b7783fff93e12f3cf32b3812baa09f24facda9b31fcfa7551c8f99521",
+  "confirm_summary.json": "fcc6332c22657a2c5be88763838bb39dfd199a5429a46ffa90bcf9cff2d1f832"
+ },
+ "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+ "python": "3.13.18",
+ "stages": {
+  "confirm": {
+   "args": {
+    "bars": "/home/user/kushagrasharma95/objectgraph-plugin/bench/prereg/replay-dev.json",
+    "bars_sha256": "1b0709c04cd23fbcda13c7b0eec8b8e1a8af26d87a6218856a96342799009acb",
+    "data": "/home/user/benchdata",
+    "pilot": "/home/user/kushagrasharma95/objectgraph-plugin/bench/results/pilot/predict_summary.json"
+   },
+   "code": {
+    "clean": true,
+    "commit": "79ab8f00bdc7a9181bf7777fb4952e9d72d0a3fa"
+   },
+   "inputs": {
+    "/home/user/benchdata/qasper/qasper-dev-v0.3.json": "2ae7ee62a65b1c4225791c70de80c2aad4e8998cf1fd4f09a53103db4f21af93",
+    "/home/user/benchdata/qasper/qasper-train-v0.3.json": "9458bfe76074a8fa8d1685af02bcc73537aa6d338ad20591dfaff1946bc88bf4",
+    "/home/user/kushagrasharma95/objectgraph-plugin/bench/prereg/replay-dev.json": "1b0709c04cd23fbcda13c7b0eec8b8e1a8af26d87a6218856a96342799009acb",
+    "/home/user/kushagrasharma95/objectgraph-plugin/bench/results/pilot/predict_summary.json": "f18c3404181a3767604c71bef0c17bde34b32489caa3b4d3f756fd7e2b3b620a"
+   },
+   "objectgraph": "0.1.0",
+   "ogbench": "0.1.0",
+   "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+   "python": "3.13.18",
+   "seconds": 186.02,
+   "started_utc": "2026-12-13T15:59:05+00:00"
+  }
+ }
+}

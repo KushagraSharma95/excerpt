@@ -1,0 +1,48 @@
+{
+ "objectgraph": "0.1.0",
+ "ogbench": "0.1.0",
+ "outputs": {
+  "confirm.md": "3b17ea48e7f05fda3cf55deade6fd061c008dda304d509cc09a29cbae2f01628",
+  "confirm_rows.jsonl": "09d322bff65cc059b2924505ef6930e447347ed7220debf16425b315b8eab14e",
+  "confirm_summary.json": "c4a731f613836a8a82951d5b102eef003b735143335468eb252f6933eca64fe1",
+  "share.md": "d7d69dbff14986dd705a9e6f42d5604bdedfb890f95ea82c24efe1e1b642764a",
+  "share_summary.json": "af03f583102138bc2a44b07ec45907a644d4470a0ae5639da9dbcf0fbde3cb68"
+ },
+ "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+ "python": "3.13.18",
+ "stages": {
+  "confirm": {
+   "args": {
+    "bars": "/home/user/kushagrasharma95/objectgraph-plugin/bench/prereg/bars.json",
+    "bars_sha256": "648581601c3eb6b9a3f2333c338cd51c913bee18989a7b4a62f4973c371838ea",
+    "data": "/home/user/benchdata",
+    "pilot": "/home/user/kushagrasharma95/objectgraph-plugin/bench/results/pilot/predict_summary.json"
+   },
+   "code": {
+    "clean": true,
+    "commit": "79ab8f00bdc7a9181bf7777fb4952e9d72d0a3fa"
+   },
+   "inputs": {
+    "/home/user/benchdata/qasper/qasper-test-v0.3.json": "6e29ad410e6e39aa1936017fb965b30a20eb2e7751997f55b97c9d281aa884e5",
+    "/home/user/benchdata/qasper/qasper-train-v0.3.json": "9458bfe76074a8fa8d1685af02bcc73537aa6d338ad20591dfaff1946bc88bf4",
+    "/home/user/kushagrasharma95/objectgraph-plugin/bench/prereg/bars.json": "648581601c3eb6b9a3f2333c338cd51c913bee18989a7b4a62f4973c371838ea",
+    "/home/user/kushagrasharma95/objectgraph-plugin/bench/results/pilot/predict_summary.json": "f18c3404181a3767604c71bef0c17bde34b32489caa3b4d3f756fd7e2b3b620a"
+   },
+   "objectgraph": "0.1.0",
+   "ogbench": "0.1.0",
+   "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+   "python": "3.13.18",
+   "seconds": 268.97,
+   "started_utc": "2026-12-13T16:02:54+00:00"
+  },
+  "share": {
+   "args": {},
+   "objectgraph": "0.1.0",
+   "ogbench": "0.1.0",
+   "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+   "python": "3.13.18",
+   "seconds": 0.06,
+   "started_utc": "2026-12-13T16:07:46+00:00"
+  }
+ }
+}
