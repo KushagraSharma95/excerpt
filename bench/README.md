@@ -78,6 +78,24 @@ name is removed, never followed), which is removed if anything fails. A second r
 skips files it has. The files land in `qasper/` and `conditionalqa/v1_0/` under the
 data directory.
 
+After these, with the same checks, fetch downloads the sets of the live study (pinned
+on 2026-12-13), so a failure there leaves the files above in place. The offline pilot
+never reads them.
+
+| Set | Source | Bytes | Lands in |
+| --- | --- | --- | --- |
+| QASPER v0.3 test split | `https://qasper-dataset.s3.us-west-2.amazonaws.com/qasper-test-and-evaluator-v0.3.tgz` | 3,865,061; extracted `qasper-test-v0.3.json` 18,078,957 | `qasper/` |
+| QuALITY v1.0.1, HTML-stripped, train and dev | `https://raw.githubusercontent.com/nyu-mll/quality/main/data/v1.0.1/` + `QuALITY.v1.0.1.htmlstripped.train` and `.dev` | 10,881,962 and 8,804,985 | `quality/` |
+| Filler: 16 source files of CPython 3.12.0 | `https://raw.githubusercontent.com/python/cpython/v3.12.0/` + `Lib/...` | 1,409,861 in all | `filler/cpython-3.12.0/` |
+
+From the test archive only `qasper-test-v0.3.json` is extracted. The archive also
+holds the official evaluator script (`qasper_evaluator.py`) and `README-test.md`;
+these two names are allowed, pass the same checks as every member and are never
+extracted, so the script is never run. Any other member makes fetch refuse the
+archive. The QuALITY URLs follow a branch, not a tag: if the files there change, they
+fail their pinned digests and fetch stops instead of using them. The filler files are
+text to be shown to a model; nothing imports or runs them.
+
 Downloaded data is untrusted. Keep it outside the repository, run every stage that
 reads it with `python -I` from a directory that is not the data directory, and
 never commit it. The loaders parse it only as JSON and check every field.
@@ -129,8 +147,8 @@ python -m pytest -q
 OGBENCH_DATA=/path/to/benchdata python -I -m pytest -q tests/test_real_data.py
 ```
 
-The tests build small synthetic fixtures and refuse network connections. The one
-real-data test skips unless `OGBENCH_DATA` is set.
+The tests build small synthetic fixtures and refuse network connections. The
+real-data tests skip unless `OGBENCH_DATA` is set.
 
 ## Datasets
 
@@ -163,6 +181,48 @@ real-data test skips unless `OGBENCH_DATA` is set.
 - Train is the calibration split and dev the test split. Calibration supplies the
   miss rates, share bins and size groups of the break-even policies, the tuned
   thresholds and the choice of passage setting. Nothing is fitted on the test split.
+
+The live study reads three more sets through `load`, which accepts the splits listed
+in `datasets.LIVE_SPLITS` and refuses any other with a clear error. The pilot's
+`DATASETS` and `SPLITS` are unchanged.
+
+- The QASPER v0.3 test split (`load("qasper", root, "test")`) is rendered and
+  matched like train and dev: 416 papers and 1,451 questions, of which `prepare`
+  keeps 1,310 (79 unanswerable, 42 with only table or figure evidence, 20 without
+  evidence). The evaluator script in its archive is not extracted. The README files
+  in the two archives state no license; the maintainer's dataset card states CC BY 4.0.
+- QuALITY v1.0.1, HTML-stripped, train and dev: multiple-choice questions with four
+  options on long articles (Project Gutenberg fiction, Slate magazine pieces from the
+  Open American National Corpus, and a few other non-fiction articles). Each line of
+  a file is one article with the questions of one writer. Lines with the same article
+  id, title and text become one document with their questions merged: every article
+  is on two lines, so train has 150 documents and 2,523 questions, dev 115 and 2,086.
+  A line whose title or text differed would become a document of its own, `<id>.2`.
+  A document is a `# title` heading, then the article's paragraphs. A paragraph ends
+  at a blank line or before a line that does not start with whitespace: some articles
+  have one paragraph per line, others wrap paragraphs over indented lines. Each
+  paragraph is collapsed to one line and escaped as above, so article text cannot
+  become a heading, fence, quote or tag line. The first paragraph usually repeats the
+  title. Where the HTML stripping put an emphasised word on a line of its own, that
+  word becomes a short paragraph. Questions and options are collapsed to one line each,
+  and the gold label becomes a 0-based index. A question without a gold label is
+  skipped and counted (none in train or dev). The questions have no evidence, so
+  `prepare` excludes them all as `no evidence`. Not fetched or not used: the HTML
+  files, the QuALITY test split, the writer label, the validation records and the
+  article metadata. The repository's README states no license for the data as
+  a whole; each record names its article's license in `license`: the Project Gutenberg
+  License, the Open American National Corpus license
+  (`https://www.anc.org/OANC/license.txt`) or CC BY 4.0.
+- The filler is 16 source files of CPython 3.12.0, listed in `datasets.FILLER`.
+  `load_filler` returns them as (name, text) in that order, decoded as UTF-8: 423,546
+  tokens by `ogbench.tokens`. They are read as text only. The LICENSE file at that tag
+  states that Python is licensed under the Python Software Foundation License Version
+  2; `logging/__init__.py` and `tarfile.py` also carry their own permissive notices in
+  their text.
+- **Held out:** the QASPER test split and the QuALITY dev split are the test sets of
+  the live study. Do not use them for retrieval or policy experiments, and do not run
+  any reader on them, before the study's predictions are committed. So far only their
+  structure (counts, eligibility, document sizes) has been looked at.
 
 ## Readers
 

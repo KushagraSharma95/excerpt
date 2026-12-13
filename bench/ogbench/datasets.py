@@ -1,10 +1,14 @@
-"""Dataset loaders: QASPER and ConditionalQA as Markdown documents and questions.
+"""Dataset loaders: QASPER, ConditionalQA and QuALITY as Markdown documents and questions.
 
 Downloaded data is untrusted. It is parsed only as JSON and every field is
-type-checked before use; an error names the file and the record. Both
+type-checked before use; an error names the file and the record. The
 loaders return the same shape: documents with an id, a title and a Markdown
-rendering, and questions with annotator evidence sets. Train is the
-calibration split and dev the test split.
+rendering, and questions with annotator evidence sets (none for the
+multiple-choice QuALITY questions). In the offline pilot, which reads only
+`DATASETS` and `SPLITS`, train is the calibration split and dev the test
+split. The live study also reads the sets in `LIVE_SPLITS`; its held-out
+test sets are the QASPER test split and the QuALITY dev split. `load_filler`
+reads the pinned source files that serve as fixed background text.
 """
 from __future__ import annotations
 
@@ -15,7 +19,7 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Set, Tuple
 from urllib.parse import urlsplit
 
 from objectgraph.text import atx_heading, fence_open
@@ -25,6 +29,10 @@ from .files import InputError
 DATASETS = ("qasper", "conditionalqa")
 SPLITS = ("train", "dev")  # calibration, test
 CALIBRATION, TEST = SPLITS
+# Every set `load` reads. The offline pilot reads only DATASETS and SPLITS above.
+LIVE_DATASETS = ("qasper", "conditionalqa", "quality")
+LIVE_SPLITS: Dict[str, Tuple[str, ...]] = {
+    "qasper": ("train", "dev", "test"), "conditionalqa": ("train", "dev"), "quality": ("train", "dev")}
 FLOAT_PREFIX = "FLOAT SELECTED"  # QASPER evidence that points at a table or figure
 REASONS = ("unanswerable", "tables or figures only", "no evidence", "evidence not found")
 STRICT_MIN_WORDS = 8
@@ -57,6 +65,7 @@ class Split:
     split: str
     docs: Dict[str, Doc]
     questions: List[Question]
+    skipped: Dict[str, int] = field(default_factory=dict)  # questions the loader left out, by reason
 
 
 # ---------------------------------------------------------------- shared helpers
@@ -335,12 +344,167 @@ def load_cqa(root: Path, split: str) -> Split:
     return Split("conditionalqa", split, docs, questions)
 
 
+# ---------------------------------------------------------------- QuALITY
+
+QUALITY_FILE = "QuALITY.v1.0.1.htmlstripped.{}"
+NO_GOLD = "no gold label"
+# A paragraph ends at a blank line, or at a line break before a line that does not
+# start with whitespace. Some articles have one paragraph per line; others wrap a
+# paragraph over several lines and indent every line after its first, so an
+# indented line continues the paragraph above it.
+_QUALITY_BREAK = re.compile(r"\n\s*\n|\n(?=\S)")
+
+
+def quality_paragraphs(text: str) -> List[str]:
+    """The paragraphs of a QuALITY article, each collapsed to one line; empty ones are dropped."""
+    return [p for p in (flat(x) for x in _QUALITY_BREAK.split(text)) if p]
+
+
+def quality_markdown(title: str, article: str) -> str:
+    """`# title`, then the article's paragraphs, each escaped so that it cannot become structure."""
+    blocks = [heading(1, title)] + [safe_line(p) for p in quality_paragraphs(article)]
+    return "\n\n".join(blocks) + "\n"
+
+
+def _json_lines(path: Path) -> Iterator[Tuple[int, object]]:
+    """(line number, value) of every non-empty line of a JSON Lines file.
+
+    The bytes are decoded as UTF-8 without newline translation and split at
+    line feeds only. A missing file, undecodable bytes or a line that is not
+    JSON raise DataError naming the file, and the line where there is one.
+    """
+    if not Path(path).is_file():
+        raise DataError(f"{path}: not found")
+    try:
+        text = Path(path).read_bytes().decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise DataError(f"{path}: not valid JSON ({e})") from None
+    for n, line in enumerate(text.split("\n"), 1):
+        if line.strip():
+            try:
+                value = json.loads(line)
+            except ValueError as e:
+                raise DataError(f"{path}: line {n}: not valid JSON ({e})") from None
+            yield n, value
+
+
+def load_quality(root: Path, split: str) -> Split:
+    """A QuALITY split: each line holds an article and the questions of one writer.
+
+    An article appears on several lines, once per writer. Lines with the same
+    article id, title and text share one document, and their questions are
+    merged. A line whose title or text differs from every earlier line with
+    its id gets a document of its own, `<id>.2`, `<id>.3` and so on. A
+    question without a gold label is skipped and counted in `skipped`.
+    Questions and options are collapsed to one line each, and the gold label
+    (1 to 4) becomes a 0-based index into the options. There is no evidence,
+    so `prepare` excludes every question with "no evidence".
+    """
+    path = Path(root) / "quality" / QUALITY_FILE.format(split)
+    docs: Dict[str, Doc] = {}
+    variants: Dict[str, List[Tuple[Tuple[str, str], str]]] = {}
+    questions: List[Question] = []
+    seen: Set[str] = set()
+    skipped = 0
+    for n, value in _json_lines(path):
+        with _record(path, f"line {n}"):
+            skipped += _load_quality_line(value, docs, variants, questions, seen)
+    return Split("quality", split, docs, questions, {NO_GOLD: skipped})
+
+
+def _load_quality_line(value: object, docs: Dict[str, Doc],
+                       variants: Dict[str, List[Tuple[Tuple[str, str], str]]],
+                       questions: List[Question], seen: Set[str]) -> int:
+    """Add one line's document and questions; return how many questions it skipped."""
+    entry = _dict(value, "quality")
+    article_id = _str(entry.get("article_id"), "article_id")
+    _expect(bool(article_id), "article_id: empty")
+    title = _str(entry.get("title"), "title")
+    article = _str(entry.get("article"), "article")
+    known = variants.setdefault(article_id, [])
+    doc_id = next((d for key, d in known if key == (title, article)), None)
+    if doc_id is None:
+        doc_id = f"{article_id}.{len(known) + 1}" if known else article_id
+        _expect(doc_id not in docs, f"duplicate document {doc_id}")
+        docs[doc_id] = Doc(doc_id, flat(title), quality_markdown(title, article))
+        known.append(((title, article), doc_id))
+    skipped = 0
+    for i, q in enumerate(_list(entry.get("questions"), "questions")):
+        what = f"question {i}"
+        q = _dict(q, what)
+        qid = _str(q.get("question_unique_id"), f"{what}: question_unique_id")
+        _expect(qid not in seen, f"duplicate question {qid}")
+        seen.add(qid)
+        query = flat(_str(q.get("question"), f"{what}: question"))
+        options = [flat(_str(o, f"{what}: option")) for o in _list(q.get("options"), f"{what}: options")]
+        _expect(len(options) == 4, f"{what}: options: expected four, got {len(options)}")
+        gold = q.get("gold_label")
+        if gold is None:
+            skipped += 1
+            continue
+        _expect(type(gold) is int and 1 <= gold <= 4, f"{what}: gold_label: expected 1, 2, 3 or 4")
+        difficult = q.get("difficult")
+        _expect(isinstance(difficult, int) and difficult in (0, 1), f"{what}: difficult: expected 0 or 1")
+        questions.append(Question(
+            qid=qid, doc_id=doc_id, query=query, evidence=[],
+            answers={"options": options, "gold": gold - 1},
+            meta={"unanswerable": False, "annotators": 0, "options": list(options),
+                  "difficult": bool(difficult)},
+        ))
+    return skipped
+
+
+# ---------------------------------------------------------------- filler
+
+# Source files of CPython 3.12.0 shown to a model as fixed background text. They are
+# read as text only, never imported or run. `fetch` pins them in the same order.
+FILLER = (
+    "Lib/argparse.py", "Lib/dataclasses.py", "Lib/difflib.py", "Lib/enum.py", "Lib/inspect.py",
+    "Lib/statistics.py", "Lib/textwrap.py", "Lib/typing.py", "Lib/pathlib.py", "Lib/shutil.py",
+    "Lib/subprocess.py", "Lib/tarfile.py", "Lib/logging/__init__.py", "Lib/collections/__init__.py",
+    "Lib/_pydecimal.py", "Lib/unittest/mock.py",
+)
+
+
+def filler_dir(root: Path) -> Path:
+    return Path(root) / "filler" / "cpython-3.12.0"
+
+
+def load_filler(root: Path) -> List[Tuple[str, str]]:
+    """(name, text) of every filler file in the order of FILLER, each decoded as UTF-8.
+
+    The bytes are decoded as they are, line ends included. A missing file
+    raises DataError naming the first one missing, before any file is read.
+    """
+    paths = [filler_dir(root) / name for name in FILLER]
+    for path in paths:
+        if not path.is_file():
+            raise DataError(f"{path}: not found")
+    out: List[Tuple[str, str]] = []
+    for name, path in zip(FILLER, paths):
+        try:
+            out.append((name, path.read_bytes().decode("utf-8")))
+        except UnicodeDecodeError as e:
+            raise DataError(f"{path}: not valid UTF-8 ({e})") from None
+    return out
+
+
 def load(dataset: str, root: Path, split: str) -> Split:
+    """A split of one of LIVE_DATASETS.
+
+    An unknown dataset, or a split that the dataset does not have (see
+    LIVE_SPLITS), raises ValueError before any file is read.
+    """
+    if dataset not in LIVE_SPLITS:
+        raise ValueError(f"unknown dataset {dataset!r}")
+    if split not in LIVE_SPLITS[dataset]:
+        raise ValueError(f"{dataset} has no split {split!r}; its splits are "
+                         + ", ".join(LIVE_SPLITS[dataset]))
     if dataset == "qasper":
         return load_qasper(root, split)
     if dataset == "conditionalqa":
         return load_cqa(root, split)
-    raise ValueError(f"unknown dataset {dataset!r}")
+    return load_quality(root, split)
 
 
 def query_variants(dataset: str, q: Question) -> Dict[str, str]:

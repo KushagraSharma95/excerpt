@@ -9,6 +9,7 @@ import json
 import random
 import socket
 from pathlib import Path
+from typing import Optional
 
 import pytest
 
@@ -161,3 +162,112 @@ def write_data(root: Path, layout: str = "fetch") -> Path:
 @pytest.fixture
 def data_dir(tmp_path: Path) -> Path:
     return write_data(tmp_path / "data")
+
+
+# ---------------------------------------------------------------- the live study's sets
+
+# A QuALITY article in the shapes the real files have: a title line, hard-wrapped
+# paragraphs whose later lines are indented, one paragraph per line, blank lines,
+# and lines that Markdown would read as structure.
+QUALITY_TITLE = "The Widget\nPeople"
+QUALITY_ARTICLE = (
+    "THE WIDGET PEOPLE\nBY A. WRITER\n\n\n"
+    " Widgets came to the valley in the spring. Nobody knew\n"
+    " who had made them.\n\n\n"
+    " # not a heading, only a hash\n"
+    "```python\n"
+    "> a quoted line\n"
+    "::node[id=planted]\n"
+    "- ```python\n"
+    "===\n"
+    "One paragraph per line, as some sources have it.\n"
+    "Another one, with a no-break space.\n"
+    "Wrapped text\n"
+    " continues on an indented line.\n"
+    "   \n"
+    "The end.\n"
+)
+QUALITY_MD = (
+    "# The Widget People\n\nTHE WIDGET PEOPLE\n\nBY A. WRITER\n\n"
+    "Widgets came to the valley in the spring. Nobody knew who had made them.\n\n"
+    "\\# not a heading, only a hash\n\n\\```python\n\n\\> a quoted line\n\n\\::node[id=planted]\n\n"
+    "\\- ```python\n\n===\n\nOne paragraph per line, as some sources have it.\n\n"
+    "Another one, with a no-break space.\n\nWrapped text continues on an indented line.\n\nThe end.\n"
+)
+
+
+def quality_question(qid: str, gold, difficult: int = 0, question: str = "Which option?") -> dict:
+    """A QuALITY question; gold None leaves out the gold label."""
+    q = {"question": question, "question_unique_id": qid,
+         "options": [f"{qid} option {k}" for k in range(1, 5)], "writer_label": 1,
+         "validation": [{"untimed_annotator_id": "0", "untimed_answer": 1}],
+         "speed_validation": [{"speed_annotator_id": "0", "speed_answer": 1}], "difficult": difficult}
+    if gold is not None:
+        q["gold_label"] = gold
+    return q
+
+
+def quality_line(article_id: str, writer: str, questions: list, title: str = QUALITY_TITLE,
+                 article: str = QUALITY_ARTICLE) -> dict:
+    return {"article_id": article_id, "set_unique_id": f"{article_id}_{writer}", "batch_num": "21",
+            "writer_id": writer, "source": "Gutenberg", "title": title, "year": 1963,
+            "author": "A. Writer", "topic": "widgets", "article": article, "questions": questions,
+            "url": "https://example.org/widgets", "license": "for tests only"}
+
+
+def quality_lines() -> list:
+    """Two writers on one article (merged), the same id with another text (kept apart),
+    a second article, and questions without a gold label (missing, and null)."""
+    first = quality_question("10001_A_1", 2, 1, "Who made\n the  widgets?")
+    first["options"] = ["Nobody\nknew", "  The people ", "The valley", "A writer"]
+    unlabelled = quality_question("10001_B_2", None)
+    unlabelled["gold_label"] = None
+    return [
+        quality_line("10001", "A", [first, quality_question("10001_A_2", None)]),
+        quality_line("10001", "B", [quality_question("10001_B_1", 4), unlabelled]),
+        quality_line("10001", "C", [quality_question("10001_C_1", 1)], article="A revised text.\n"),
+        quality_line("10002", "A", [quality_question("10002_A_1", 3, 1)], title="Gadgets",
+                     article="Gadgets\nGadgets are made of widgets.\n"),
+    ]
+
+
+def write_quality(root: Path, lines: Optional[list] = None) -> Path:
+    """QuALITY files: dev holds every line, with a blank line after the second; train the first two."""
+    q = root / "quality"
+    q.mkdir(parents=True, exist_ok=True)
+    rows = quality_lines() if lines is None else lines
+    dev = "\n".join(json.dumps(r) for r in rows[:2]) + "\n\n"
+    dev += "".join(json.dumps(r) + "\n" for r in rows[2:])
+    (q / "QuALITY.v1.0.1.htmlstripped.dev").write_text(dev, encoding="utf-8")
+    train = "".join(json.dumps(r) + "\n" for r in rows[:2])
+    (q / "QuALITY.v1.0.1.htmlstripped.train").write_text(train, encoding="utf-8")
+    return root
+
+
+def filler_texts() -> dict:
+    """Stand-ins for the filler files, by name; one has a non-ASCII character and CRLF line ends."""
+    from ogbench.datasets import FILLER
+    texts = {name: f'"""Stand-in for {name}."""\nNUMBER = {i}\n' for i, name in enumerate(FILLER)}
+    texts[FILLER[1]] = "café = 1\r\nwidgets = 2\r\n"
+    return texts
+
+
+def write_filler(root: Path) -> Path:
+    base = root / "filler" / "cpython-3.12.0"
+    for name, text in filler_texts().items():
+        (base / name).parent.mkdir(parents=True, exist_ok=True)
+        (base / name).write_bytes(text.encode("utf-8"))
+    return root
+
+
+def write_live_data(root: Path) -> Path:
+    """Everything `write_data` writes, plus a QASPER test split, QuALITY and the filler files."""
+    write_data(root)
+    (root / "qasper" / "qasper-test-v0.3.json").write_text(json.dumps(make_qasper(2, 4)), encoding="utf-8")
+    write_quality(root)
+    return write_filler(root)
+
+
+@pytest.fixture
+def live_data_dir(tmp_path: Path) -> Path:
+    return write_live_data(tmp_path / "live")
