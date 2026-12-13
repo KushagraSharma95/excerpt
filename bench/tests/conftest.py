@@ -271,3 +271,46 @@ def write_live_data(root: Path) -> Path:
 @pytest.fixture
 def live_data_dir(tmp_path: Path) -> Path:
     return write_live_data(tmp_path / "live")
+
+
+# ---------------------------------------------------------------- ogbench.live
+# The live runner's stub server test drives the real SDK over the loopback
+# interface. This fixture lets a test connect to loopback addresses and still
+# refuses every other connection.
+
+_LOOPBACK = ("127.0.0.1", "::1", "localhost")
+
+
+def _loopback_only(host: object) -> None:
+    if host not in _LOOPBACK:
+        raise RuntimeError("tests must not use the network")
+
+
+@pytest.fixture
+def loopback_only(monkeypatch):
+    import _socket
+
+    def connect(self, address):
+        _loopback_only(address[0] if isinstance(address, tuple) else address)
+        return _socket.socket.connect(self, address)
+
+    def create_connection(address, timeout=None, source_address=None, *args, **kwargs):
+        host, port = address[0], address[1]
+        _loopback_only(host)
+        last = None
+        for family, kind, proto, _, addr in socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM):
+            sock = socket.socket(family, kind, proto)
+            try:
+                if timeout is not None and timeout is not getattr(socket, "_GLOBAL_DEFAULT_TIMEOUT", None):
+                    sock.settimeout(timeout)
+                if source_address:
+                    sock.bind(source_address)
+                _socket.socket.connect(sock, addr)
+                return sock
+            except OSError as e:
+                last = e
+                sock.close()
+        raise last if last is not None else OSError(f"cannot connect to {host}:{port}")
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket, "create_connection", create_connection)

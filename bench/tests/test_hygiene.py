@@ -29,7 +29,7 @@ def test_sources_parse_as_python_3_9():
 
 
 def test_every_module_postpones_annotations():
-    for path in (BENCH / "ogbench").glob("*.py"):
+    for path in (BENCH / "ogbench").rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         if "def " in text:
             assert "from __future__ import annotations" in text, path.name
@@ -44,13 +44,39 @@ def test_no_long_dashes_or_citations():
 
 
 def test_importing_every_module_opens_no_connection():
+    # every module and subpackage (ogbench.live included), with the anthropic SDK importable
+    # (if installed) and with it made unimportable; neither needs nor loads the SDK
     code = (
-        "import socket\n"
+        "import socket, sys\n"
+        "if len(sys.argv) > 1: sys.modules['anthropic'] = None\n"
         "def deny(*a, **k): raise SystemExit('network at import')\n"
         "socket.socket.connect = deny\n"
         "socket.create_connection = deny\n"
         "import importlib, pkgutil, ogbench\n"
-        "for m in pkgutil.iter_modules(ogbench.__path__):\n"
-        "    importlib.import_module('ogbench.' + m.name)\n"
+        "names = [m.name for m in pkgutil.walk_packages(ogbench.__path__, 'ogbench.')]\n"
+        "for name in names: importlib.import_module(name)\n"
+        "assert 'ogbench.live.client' in names and 'ogbench.live.runner' in names, names\n"
+        "assert sys.modules.get('anthropic') is None, 'anthropic was imported'\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True, cwd=BENCH)
+    subprocess.run([sys.executable, "-c", code, "without-sdk"], check=True, cwd=BENCH)
+
+
+def test_only_the_live_client_builder_imports_the_sdk():
+    def sdk_imports(tree):
+        for node in ast.walk(tree):
+            names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
+                [node.module or ""] if isinstance(node, ast.ImportFrom) else []
+            if any(n.split(".")[0] == "anthropic" for n in names):
+                yield node
+
+    everywhere, in_functions = [], {}
+    for path in (BENCH / "ogbench").rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        everywhere += list(sdk_imports(tree))
+        for fn in ast.walk(tree):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for node in sdk_imports(fn):
+                    in_functions[id(node)] = (path.name, fn.name)
+    assert everywhere and all(id(n) in in_functions for n in everywhere)
+    assert set(in_functions.values()) == {("client.py", "build")}

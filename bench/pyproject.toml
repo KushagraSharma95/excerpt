@@ -14,9 +14,11 @@ dependencies = []
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
+# The real client of the live study runner (python -m ogbench live); the SDK needs Python 3.10+.
+live = ["anthropic>=2.20,<3; python_version >= '3.10'"]
 
 [tool.setuptools]
-packages = ["ogbench"]
+packages = ["ogbench", "ogbench.live"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

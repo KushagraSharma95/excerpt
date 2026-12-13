@@ -95,6 +95,10 @@ def _check_data(stage: str, data: Path) -> Optional[str]:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] == "live":  # the live study runner has its own command line
+        from .live.cli import main as live_main
+        return live_main(argv[1:])
     parser = argparse.ArgumentParser(prog="python -m ogbench", description=__doc__.split("\n")[0])
     parser.add_argument("stage", choices=STAGES)
     parser.add_argument("--data", type=Path, default=None,

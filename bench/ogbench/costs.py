@@ -85,11 +85,17 @@ MODES = ("repeat", "remainder")
 
 @dataclass(frozen=True)
 class Call:
-    """One model call. The ledger adds the previous call's output to `append`."""
+    """One model call. The ledger adds what the previous call carried to `append`.
+
+    A call carries its output into the next prompt: `carry` tokens when set,
+    otherwise `out` (the two differ when the output is billed at another size
+    than it takes when sent back, as with thinking).
+    """
 
     append: Number  # new tool results or user text sent with this call
     out: Number  # tokens this call outputs
     cold: bool = False  # cache missed: the whole prompt is written again
+    carry: Optional[Number] = None  # tokens this call's output adds to the next prompt; None: out
 
 
 @dataclass(frozen=True)
@@ -132,14 +138,15 @@ def bill(calls: Sequence[Call], p: Profile, cached: Number = 0) -> Bill:
     writes the rest; a cold call writes everything. A call whose prompt is
     over the profile's tier threshold pays the tier's factor on all of it.
     """
-    prompt, out = cached, 0
+    prompt, carried = cached, 0
     lines: List[Line] = []
     for c in calls:
-        new = out + c.append
+        new = carried + c.append
         read, write = (0, prompt + new) if c.cold else (prompt, new)
         prompt, out = prompt + new, c.out
         cost = (p.r * read + p.w * write + p.o * out) * p.factor(prompt)
         lines.append(Line(prompt, read, write, out, cost))
+        carried = out if c.carry is None else c.carry
     return Bill(tuple(lines))
 
 

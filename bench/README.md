@@ -382,3 +382,114 @@ pi rw(K) + (1 - pi) rp(K). `simulate` computes that minimum exactly: as a functi
 of pi it is convex and piecewise linear, so it is evaluated at 0, at 1 and where
 two lines cross. It also reports the online rule's ratio to the optimum, checks
 the ledger against the closed forms on a grid, and tabulates F*.
+
+## Live study runner
+
+`python -m ogbench live` runs the paid part of the study: agent sessions against the
+Anthropic Messages API with exact metering, a hard spend cap and a journal that a
+run can resume from. It is the only part of `ogbench` that can make model calls,
+and only with `--client anthropic` (the default of `prepare --counts api` and
+`run`). Everything else in this section also works with `--client fake`, a
+deterministic stand-in that simulates prompt-cache accounting and a scripted agent.
+
+Status: the runner has been exercised only with the fake client and with the real
+SDK against a local stub server. It has never been run against the real API, and
+no paid call has been made with it. Treat a first real run as a test of the runner
+itself: use the `smoke` preset and a small `--max-usd`.
+
+The real client needs the SDK (Python 3.10 or later):
+`pip install -e 'bench[live]'`. It reads the key from `$OGBENCH_ANTHROPIC_API_KEY`
+(or the variable named by `--key-env`) and talks to `https://api.anthropic.com`
+unless `--base-url` says otherwise. Before it builds the SDK client it removes every
+`ANTHROPIC_*` variable from its own environment and passes the key and the base URL
+explicitly, so no credential or setting of another tool's session can reach a
+request. It prints the base URL and the variable's name, never the key, and the key
+is never written anywhere. The SDK's own retries are off; the runner retries, so
+that every attempt is reserved against the cap and journaled.
+
+```
+python -I -m ogbench live spec --preset smoke --models haiku --out smoke.json
+python -I -m ogbench live prepare --spec smoke.json --data /path/to/benchdata --run runs/smoke
+python -I -m ogbench live plan --run runs/smoke
+python -I -m ogbench live run --run runs/smoke --max-usd 5
+python -I -m ogbench live status --run runs/smoke
+```
+
+| Stage | Does |
+| --- | --- |
+| `spec` | writes a preset run specification (`smoke`, `calibration`, `confirmatory`); the numbers live in `ogbench/live/spec.py` |
+| `prepare` | samples the questions, orders the sessions, cuts the filler for every model and context, and counts tokens: with the token counting endpoint (`--counts api`, free, needs the key) or the estimator (`--counts estimate`, for tests and dry runs; `run` then refuses the directory with a real client unless `--allow-estimates`) |
+| `plan` | a dry run from the cost model with stated assumptions: sessions, calls, tokens and USD per block and arm, warm-up and keep-alive overhead, the total and the total times 1.5, wall clock; writes `plan.md` and `plan.json` |
+| `run` | runs or resumes the sessions; `--max-usd` is required; `--workers`, `--max-seconds`, `--blocks`, `--repeats` |
+| `status` | progress and spend per block and arm, from the journal |
+
+A run directory is self-contained: `spec.json`, `assignment.json` (every session in
+run order), the sampled questions and their documents, the filler, the token counts
+and `prepared.json` with the SHA-256 of each; `run` refuses a directory whose files
+changed after `prepare`.
+
+**Sampling.** Questions are ordered by the SHA-256 of seed, dataset and question id,
+and drawn per block and corpus round-robin over the terciles of document size: the
+next question this model has not used, from a document with fewer than two
+questions in the block, preferring questions no model has used. Every arm of a
+block gets the same questions; question i runs the arms rotated by i.
+
+**Sessions.** Every request of a block and tool family has the same model, tools,
+system (instructions, then the reference material with the one explicit cache
+breakpoint), top-level `cache_control` and `output_config` (`effort`), and nothing
+else: no thinking setting, sampling parameters, tool choice, betas or streaming.
+History is append-only and the assistant content, thinking blocks included, is sent
+back exactly as received. Each session starts with a unique nonce, so sessions share
+nothing after the cached prefix. The arms are `whole` and `nodes` (tools
+`read_file`, `read_more`), `grep` (`grep`, `read_lines`) and `og` (the engine's
+`og_index`, `og_resolve`). After `tool_cap` tool-result messages a tool call gets an
+error that asks for an answer, and two more tool-calling turns end the session
+(`tool_cap`). After the answer come the later turns, short unrelated tasks that
+measure what holding the file in context costs.
+
+**Cache.** Before the first session on a prefix (model, context, family) the runner
+sends a warm-up (`max_tokens` 0, no top-level `cache_control`) whose usage gives the
+exact prefix size, and it sends the same request as a keep-alive when a prefix the
+active block still needs has been idle for `keepalive_seconds` (200 of the 300
+second lifetime). A first call that reads less than half the prefix from the cache
+ends the session as `cold_start`; the prefix is warmed again and the session runs
+again as a new attempt, at most `max_attempts` times. Every later call records the
+cache read it should get and whether it got it (`cache_ok`).
+
+**Spend.** Each call is priced from its raw usage with `costs.PROFILES` (five-minute
+and one-hour writes, reads, fresh input and output, at the tier of its own prompt),
+in exact arithmetic. Before each request the runner reserves the worst case (every
+prompt token at the dearest input price, `max_tokens` of output, at the tier of
+that bound) and sends nothing if spent plus reserved plus that would pass the cap; a
+session starts only if 1.5 times its expected cost fits too. A request that failed
+after it may have reached the server (a dropped connection, a timeout) is charged
+its whole reservation. Spend journaled by earlier invocations, and reservations a
+crash left open, count toward the cap.
+
+**Errors and exit status.** Authentication, permission and billing errors stop the
+run at once (exit 2), and so does the API's spend limit (reason `budget`, exit 3).
+Other 429 and 529 responses pause every worker with exponential backoff that honours
+`retry-after`; after 8 pauses without a success the run stops (`rate_limit`, exit
+3). A 400 ends the session as `error` (a later invocation retries it), and 5
+consecutive session errors stop the run (exit 2). 5xx responses and connection errors
+are retried 4 times in place, a timeout once. `run` exits 0 when every selected
+session is finished, 3 when it stopped early or left sessions that a later
+invocation will retry, and 2 on fatal errors or when sessions used all their
+attempts.
+
+**Journal.** `journal.jsonl` in the run directory is the contract with the analysis:
+one JSON record per line, written by one process at a time (`journal.lock`),
+flushed per line and synced at every `session_end` and `run_stop`. The record types
+are `run_start`, `prefix`, `reserve`, `session_start`, `call`, `call_error`,
+`tool`, `session_end` and `run_stop`; `ogbench/live/journal.py` lists their fields.
+Model output and tool inputs are written in full; the key, request headers and full
+prompts never are. A crash can leave a cut last line: readers ignore it, and the
+next writer moves it to `journal.tail.N` before appending. On resume a session is
+finished when it ended `ok`, `refusal`, `truncated`, `tool_cap` or
+`unexpected_stop`; other attempts, and sessions a crash cut off, run again as new
+attempts. The cost of a session truncated after t later calls is the sum of `usd`
+over its lookup calls and its first t later calls (`later_index`).
+
+The tests run everything against the fake client, and drive the real SDK against a
+stub server on the loopback interface; those tests skip when the SDK is not
+installed.
