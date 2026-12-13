@@ -239,18 +239,25 @@ run with a one-line error and exit status 2, before any output file is written.
    on it, and its documents, questions and kept questions must be those the bars
    file expects.
 6. The results are computed with the pilot's own functions and the hypotheses are
-   judged. The calibration and test files are hashed again; if either differs from
-   the digest checked in its step, the run stops. Then the outputs are written.
+   judged; the told costs of the session-length report (below) must equal those of
+   the main blocks. The calibration and test files are hashed again; if either
+   differs from the digest checked in its step, the run stops. Then the outputs are
+   written.
 
 **Outputs.**
 
 | File | Holds |
 | --- | --- |
 | `confirm_rows.jsonl` | the reader rows of both splits, as in `retrieval.jsonl` |
-| `confirm_summary.json` | `bars` and `bars_sha256` (the bars file's content and digest), `inputs` (the input digests), `seed`, `policies`, `price_blind`, `resamples`, `exclusions` and `evidence_handling` per split, `test_counts` (the test split's documents, questions and kept questions), `calibration_check` (how many values were compared), `hypotheses` (id, bar, observed, passed), `calibration` (the calibration records), `blocks` (the main-scenario blocks), `regret`, `max_excess` (each policy's max excess with its worst setting and interval), `recall` (recall summaries for both splits), `comparisons` (paired comparisons for the test split), `sensitivity` (the sensitivity scenarios), `token_scale` (the token-scale check), `replay` (the replay record, on a replay only) and `rows_sha256` (the digest of the rows) |
-| `confirm.md` | what was run, the frozen inputs with their digests, the hypotheses (bar, observed, PASS or FAIL), the calibration check, max excess with its worst setting and interval, recall with intervals over all questions and by file size, the sensitivity scenarios and the token-scale check |
+| `confirm_summary.json` | `bars` and `bars_sha256` (the bars file's content and digest), `inputs` (the input digests), `seed`, `policies`, `price_blind`, `resamples`, `exclusions` and `evidence_handling` per split, `test_counts` (the test split's documents, questions and kept questions), `calibration_check` (how many values were compared), `hypotheses` (id, bar, observed, passed), `calibration` (the calibration records), `blocks` (the main-scenario blocks), `regret`, `max_excess` (each policy's max excess with its worst setting and interval), `recall` (recall summaries for both splits), `comparisons` (paired comparisons for the test split), `sensitivity` (the sensitivity scenarios), `token_scale` (the token-scale check), `session_length` (the session-length report: the policies it covers, the assumed values and their rounded mean `mean_T`, the told check, `costs` of each setting and covered policy under each assumed value, `max_excess` per policy and assumption with its worst setting, interval, mean and count above A1's bar, `max_excess_by_inner` per inner reader, policy and assumption, null for a price-blind policy, and the mixed workload: `workload_fixed` per inner reader and profile, `workload_variants` per inner reader, profile, policy and assumption), `replay` (the replay record, on a replay only) and `rows_sha256` (the digest of the rows) |
+| `confirm.md` | what was run, the frozen inputs with their digests, the hypotheses (bar, observed, PASS or FAIL), the calibration check, max excess with its worst setting and interval, recall with intervals over all questions and by file size, the sensitivity scenarios, the token-scale check and the session-length report |
 
-The three files are byte-identical across runs on the same inputs. The report is
+The three files are byte-identical across runs on the same inputs. On the synthetic
+fixtures and on the dev replay, Python 3.9 and 3.13 also gave byte-identical files.
+That is not guaranteed for every input: the ledger adds floats with the built-in
+`sum`, which is more accurate from Python 3.12 on, so a cost priced on the ledger can
+differ in its last bits between versions, and a rounded value that sits on a rounding
+boundary can then differ. The report is
 rendered from the rounded values `confirm_summary.json` holds, so it can be rendered
 again from that file alone; the hypotheses are judged on unrounded values. A4's bar
 and gap are printed in percentage points. `manifest.json`
@@ -271,6 +278,37 @@ as the decimal it is written as, and rounded half up. The main scenario is compu
 again, with its calibration and passage choice recomputed from the scaled rows. The
 report shows its max excess and the A1, A2 and A4 quantities beside the main ones.
 Nothing in this check has a bar. A scale of 1 reproduces the main results.
+
+**Session length.** The calibrated policies of the main results decide with the
+true regime, the number of later calls T included, which a harness does not know
+when it reads a file. This report, which has no bar, covers `break-even, blind` and
+`tuned threshold` when they must assume T. A setting is a main-scenario block (inner
+reader, profile and regime C, T, a). A variant is a covered policy with one
+assumption: `told` (the true T) or an assumed value T' of 1, 10, 20 or 50, each value
+of the main scenario and their mean rounded to a whole call, since a session has a
+whole number of calls. A variant decides with the inner reader's calibration and the
+regime (C, T', a): the blind rule reads whole unless its expected inner cost there is
+below the whole cost, and the tuned threshold reads whole up to the threshold tuned
+for (C, T', a). Whatever was assumed, each test question is priced in the true
+regime, at its whole cost when the variant reads whole and its inner cost otherwise.
+A variant's cost in a setting is the mean over the test questions, and its excess
+there is that cost over the cheapest mean cost among the price-blind policies of the
+block, minus 1, unrounded. In every setting the `told` cost must equal the block's
+cost of the same policy exactly; otherwise the run stops before any output is
+written, with an error that names the first settings that differ and no cost. For
+each variant the summary gives the max excess over all settings, its worst setting
+(the first block where it occurs) with a 95% interval there drawn as for the main
+policies, the mean excess and the number of settings whose excess is above A1's bar
+value, a reference line only; and, per inner reader, each variant's and each
+price-blind policy's max excess over that reader's settings. A mixed workload, per
+inner reader and profile, asks every test question once in each of the 27 regimes,
+and a workload cost is the sum over the regimes of a mean cost. The best single fixed
+policy is the price-blind policy with the lowest workload cost, the first in order on
+ties; picking the cheapest price-blind policy in each regime, which needs to know the
+regime, is reported beside it. Each variant's workload excess is its workload cost
+over that of the best single fixed policy, minus 1, with a 95% interval that
+resamples documents with the plan of the blocks and chooses the best single fixed
+policy again in each resample.
 
 **Replay.** With `"test_split": "dev"` the stage runs on the pilot's own evaluation
 split, which has been seen, to check the code path. Every value of every

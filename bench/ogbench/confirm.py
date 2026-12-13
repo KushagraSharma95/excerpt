@@ -19,9 +19,11 @@ work comes in a fixed order:
    readers run on it, and its documents, questions and kept questions must
    be those the bars file expects.
 6. The results are computed with the pilot's own functions and the
-   hypotheses are judged on unrounded values. The calibration and test files
-   are hashed again and must be unchanged; then the outputs are written, the
-   report from the rounded values the summary file holds.
+   hypotheses are judged on unrounded values; the told costs of the
+   session-length report must equal those of the main blocks. The
+   calibration and test files are hashed again and must be unchanged; then
+   the outputs are written, the report from the rounded values the summary
+   file holds.
 
 Every refusal is an InputError. When the test split is the pilot's own
 evaluation split (replay), the results must also equal the pilot's
@@ -34,13 +36,14 @@ import hashlib
 import json
 import math
 import re
+from collections import defaultdict
 from fractions import Fraction
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from . import costs, predict, retrieval
 from . import datasets as ds
-from .files import InputError, clean, read_json, sha256, write_json, write_jsonl
+from .files import InputError, clean, mean, read_json, sha256, write_json, write_jsonl
 from .readers import NAMES
 from .report import NAMES_OF, SCENARIO_TEXT, ci, num, pct, table
 from .stats import Bootstrap, percentile
@@ -66,6 +69,14 @@ SENSITIVITY_FIELDS = ("reader", "calibration_questions", "miss_rate")
 REPLAY_FIELDS = ("test_questions", "test_docs")
 COMPACT = ("dataset", "inner", "reader", "calibration_questions", "test_questions", "miss_rate")
 SHOWN = 5  # differences named in an error
+# The session-length report covers these policies. They may assume each number of later calls of the
+# main scenario, and their mean, rounded: a session has a whole number of calls, and the ledger needs one.
+COVERED = ("break-even, blind", "tuned threshold")
+MEAN_T = round(sum(predict.T_VALUES) / len(predict.T_VALUES))
+ASSUMED = tuple(sorted(set(predict.T_VALUES) | {MEAN_T}))
+TOLD = "told"  # the variant told the true number, as in the main results
+VARIANTS = tuple((policy, t) for policy in COVERED for t in (TOLD,) + ASSUMED)
+FIXED = tuple((policy, None) for policy in predict.PRICE_BLIND)  # they assume nothing
 
 
 def data_file(data: Path, split: str) -> Path:
@@ -336,14 +347,47 @@ def max_excess(blocks: Sequence[dict]) -> List[dict]:
     return out
 
 
+def excess_intervals(cost: Dict[str, Sequence[float]], values: Sequence[Sequence[float]],
+                     boot: Bootstrap) -> List[Tuple[float, float]]:
+    """For each list of per-question costs in `values`, the 2.5% and 97.5%
+    percentiles, over the resamples of `boot`, of its resampled mean over
+    the smallest resampled mean cost of the price-blind policies, minus 1.
+    `cost` holds per-question costs by policy, the price-blind ones among
+    them; their resampled means are drawn once for all of `values`."""
+    low = [min(m) for m in zip(*(boot.resampled_means(cost[k]) for k in predict.PRICE_BLIND))]
+    out = []
+    for v in values:
+        excess = [m / b - 1 for m, b in zip(boot.resampled_means(v), low)]
+        out.append((percentile(excess, 0.025), percentile(excess, 0.975)))
+    return out
+
+
 def excess_interval(cost: Dict[str, Sequence[float]], policy: str, boot: Bootstrap) -> Tuple[float, float]:
     """The 2.5% and 97.5% percentiles, over the resamples of `boot`, of the
     policy's resampled mean cost over the smallest resampled mean cost of
     the price-blind policies, minus 1. `cost` holds per-question costs by
     policy."""
-    means = {k: boot.resampled_means(cost[k]) for k in (policy,) + predict.PRICE_BLIND}
-    excess = [m / min(means[k][j] for k in predict.PRICE_BLIND) - 1 for j, m in enumerate(means[policy])]
-    return percentile(excess, 0.025), percentile(excess, 0.975)
+    return excess_intervals(cost, [cost[policy]], boot)[0]
+
+
+def _test_split(rows: Sequence[dict], bars: dict, calibration: Sequence[dict]
+                ) -> Tuple[Dict[str, List[predict.Outcome]], Dict[str, predict.Calibration], Bootstrap]:
+    """Each inner reader's test outcomes and calibration, and the plan that
+    resamples the test documents as the main-scenario blocks do."""
+    dataset = bars["dataset"]
+    readers = {c["inner"]: c["reader"] for c in calibration}
+    test = {k: predict.outcomes(rows, dataset, bars["test_split"], v) for k, v in readers.items()}
+    cal = {k: predict.Calibration(predict.outcomes(rows, dataset, bars["calibration_split"], v))
+           for k, v in readers.items()}
+    docs = [o.doc_id for o in test[predict.INNER[0]]]
+    return test, cal, Bootstrap(len(docs), docs, predict.RESAMPLES, seed=f"{bars['seed']}|predict|{dataset}")
+
+
+def _question_costs(outs: Sequence[predict.Outcome], cal: predict.Calibration, g: costs.Regime,
+                    p: costs.Profile) -> Dict[str, List[float]]:
+    """Each policy's cost of each question in regime g at profile p."""
+    per, _, _ = predict.policy_costs(outs, cal, g, p)
+    return {k: [x[0] for x in v] for k, v in per.items()}
 
 
 def intervals(rows: Sequence[dict], bars: dict, calibration: Sequence[dict],
@@ -351,20 +395,13 @@ def intervals(rows: Sequence[dict], bars: dict, calibration: Sequence[dict],
     """The max excess records, each with a 95% bootstrap interval of the
     policy's excess at its worst setting (None for the oracle). Documents
     are resampled with the plan the main-scenario blocks use."""
-    dataset = bars["dataset"]
-    readers = {c["inner"]: c["reader"] for c in calibration}
-    test = {k: predict.outcomes(rows, dataset, bars["test_split"], v) for k, v in readers.items()}
-    cal = {k: predict.Calibration(predict.outcomes(rows, dataset, bars["calibration_split"], v))
-           for k, v in readers.items()}
-    docs = [o.doc_id for o in test[predict.INNER[0]]]
-    boot = Bootstrap(len(docs), docs, predict.RESAMPLES, seed=f"{bars['seed']}|predict|{dataset}")
+    test, cal, boot = _test_split(rows, bars, calibration)
     out = []
     for r in records:
         interval = None
         if r["policy"] != predict.ORACLE:
-            g, p = costs.Regime(r["C"], r["T"], r["a"]), costs.PROFILES[r["profile"]]
-            per, _, _ = predict.policy_costs(test[r["inner"]], cal[r["inner"]], g, p)
-            cost = {k: [x[0] for x in v] for k, v in per.items()}
+            cost = _question_costs(test[r["inner"]], cal[r["inner"]], costs.Regime(r["C"], r["T"], r["a"]),
+                                   costs.PROFILES[r["profile"]])
             interval = list(excess_interval(cost, r["policy"], boot))
         out.append(dict(r, ci=interval, single_doc=boot.k == 1))
     return out
@@ -431,11 +468,182 @@ def _sensitivity(sc: predict.Scenario, calibration: Sequence[dict], blocks: Sequ
             "ledger_questions": sum(b["ledger_questions"] for b in blocks)}
 
 
+# ---------------------------------------------------------------- session length
+
+def reads_whole(policy: str, outs: Sequence[predict.Outcome], cal: predict.Calibration, ga: costs.Regime,
+                p: costs.Profile) -> List[bool]:
+    """Whether `policy`, one of COVERED, reads each question whole when it
+    decides for regime `ga` with the calibration `cal`."""
+    if policy == "tuned threshold":
+        theta = predict.tuned_theta(cal.outs, ga, p)
+        return [o.f <= theta for o in outs]
+    pr = predict.Prices(ga, p)
+    # The blind rule sees the file size alone, so one decision serves every question on a file of that size.
+    whole = {f: not pr.decide_blind(f, cal) for f in {o.f for o in outs}}
+    return [whole[o.f] for o in outs]
+
+
+def _paid(whole: Sequence[bool], cost: Dict[str, List[float]]) -> List[float]:
+    """Each question's cost when it is read whole where `whole` says so and
+    with the inner reader elsewhere. `cost` is _question_costs in the true
+    regime, where always whole and always inner pay those two costs."""
+    return [w if d else i for d, w, i in zip(whole, cost["always whole"], cost["always inner"])]
+
+
+def assumed_costs(outs: Sequence[predict.Outcome], cal: predict.Calibration, p: costs.Profile
+                  ) -> Tuple[Dict[tuple, Dict[str, List[float]]], Dict[object, List[float]]]:
+    """One inner reader at the prices of profile p, in each regime (C, T, a)
+    of the main scenario: each covered policy's mean cost under each assumed
+    value, in ASSUMED order, by regime and policy; and each question's cost
+    summed over the regimes, by price-blind policy and by variant. A decision
+    depends on the assumed regime alone, so regimes that differ only in T
+    share it."""
+    decided: Dict[tuple, List[bool]] = {}
+    means: Dict[tuple, Dict[str, List[float]]] = {}
+    paid: Dict[object, List[List[float]]] = defaultdict(list)
+    for c, t, a in predict.regimes():
+        cost = _question_costs(outs, cal, costs.Regime(c, t, a), p)
+        for k in predict.PRICE_BLIND:
+            paid[k].append(cost[k])
+        means[(c, t, a)] = {policy: [] for policy in COVERED}
+        for policy in COVERED:
+            for assumed in ASSUMED:
+                key = (policy, c, assumed, a)
+                if key not in decided:
+                    decided[key] = reads_whole(policy, outs, cal, costs.Regime(c, assumed, a), p)
+                v = _paid(decided[key], cost)
+                means[(c, t, a)][policy].append(mean(v))
+                paid[(policy, assumed)].append(v)
+                if assumed == t:
+                    paid[(policy, TOLD)].append(v)
+    return means, {k: [math.fsum(x) for x in zip(*v)] for k, v in paid.items()}
+
+
+def _shared(b: dict) -> tuple:
+    """A block's inner reader and its profile's prices and tier: blocks that
+    agree on them have the same costs, as in predict._blocks."""
+    p = costs.PROFILES[b["profile"]]
+    return b["inner"], p.w, p.r, p.o, p.tier
+
+
+def _in_block(b: dict, means: Dict[tuple, Dict[str, List[float]]]) -> Dict[tuple, float]:
+    """Mean costs in block b by (policy, assumption), for FIXED and VARIANTS:
+    the block's own costs, those of the told variants included, and the
+    means of assumed_costs under each assumed value."""
+    out = {(k, t): b["cost"][predict.POLICIES.index(k)] for k, t in FIXED + tuple((k, TOLD) for k in COVERED)}
+    for policy, values in means[(b["C"], b["T"], b["a"])].items():
+        out.update({(policy, t): x for t, x in zip(ASSUMED, values)})
+    return out
+
+
+def told_check(blocks: Sequence[dict], per_block: Sequence[Dict[tuple, float]]) -> int:
+    """How many values were compared: in every block, each covered policy's
+    mean cost when it assumes the block's own T must equal the block's cost
+    of that policy. `per_block` holds _in_block of each block. A difference
+    is refused; the error names the first few settings and no cost, since
+    costs would show results of the test split."""
+    differ = [_label((policy,) + _setting(b)) for b, c in zip(blocks, per_block) for policy in COVERED
+              if c[(policy, b["T"])] != c[(policy, TOLD)]]
+    n = len(blocks) * len(COVERED)
+    if differ:
+        more = f"; and {len(differ) - SHOWN} more" if len(differ) > SHOWN else ""
+        raise InputError(f"the session-length report's told costs differ from the main-scenario blocks "
+                         f"({len(differ)} of {n} values): " + "; ".join(differ[:SHOWN]) + more)
+    return n
+
+
+def _worst_interval(r: dict, test: Dict[str, List[predict.Outcome]], cal: Dict[str, predict.Calibration],
+                    boot: Bootstrap) -> List[float]:
+    """The 95% bootstrap interval of a variant's excess at the setting of its
+    record r, drawn as `intervals` draws it for the main policies."""
+    outs, c, p = test[r["inner"]], cal[r["inner"]], costs.PROFILES[r["profile"]]
+    cost = _question_costs(outs, c, costs.Regime(r["C"], r["T"], r["a"]), p)
+    t = r["T"] if r["assumed"] == TOLD else r["assumed"]
+    paid = _paid(reads_whole(r["policy"], outs, c, costs.Regime(r["C"], t, r["a"]), p), cost)
+    return list(excess_intervals(cost, [paid], boot)[0])
+
+
+def _workload(blocks: Sequence[dict], per_block: Sequence[Dict[tuple, float]], low: Sequence[float],
+              cis: Dict[tuple, Dict[tuple, Tuple[float, float]]], single: bool
+              ) -> Tuple[List[dict], List[dict]]:
+    """The mixed workload of each inner reader and profile, which asks every
+    test question once in each regime; a workload cost is the sum over the
+    regimes of a mean cost. `per_block` holds _in_block of each block and
+    `low` its cheapest price-blind cost. One record per inner reader and
+    profile with the workload cost of each price-blind policy, the best
+    single one (the first on ties) and the cost of the per-regime pick; and
+    one per variant with its workload cost, its excess over the best single
+    fixed policy and the interval of that excess from `cis`, by _shared key
+    and variant."""
+    groups: Dict[Tuple[str, str], List[int]] = {}
+    for i, b in enumerate(blocks):
+        groups.setdefault((b["inner"], b["profile"]), []).append(i)
+    fixed_out, variant_out = [], []
+    for (inner, profile), idx in groups.items():
+        fixed = [math.fsum(per_block[i][k] for i in idx) for k in FIXED]
+        best = min(range(len(fixed)), key=fixed.__getitem__)
+        fixed_out.append({"inner": inner, "profile": profile, "fixed_cost": fixed,
+                          "best_fixed": predict.PRICE_BLIND[best],
+                          "per_regime_cost": math.fsum(low[i] for i in idx)})
+        for policy, t in VARIANTS:
+            cost = math.fsum(per_block[i][(policy, t)] for i in idx)
+            variant_out.append({"inner": inner, "profile": profile, "policy": policy, "assumed": t,
+                                "cost": cost, "excess": cost / fixed[best] - 1,
+                                "ci": list(cis[_shared(blocks[idx[0]])][(policy, t)]), "single_doc": single})
+    return fixed_out, variant_out
+
+
+def session_length(rows: Sequence[dict], bars: dict, calibration: Sequence[dict],
+                   blocks: Sequence[dict]) -> dict:
+    """The session-length report, which has no bar: the covered policies when
+    they must assume the number of later calls T. Each decides as if T were
+    each value of ASSUMED, with the true C and a, and every question is
+    priced in the true regime. A setting is a main-scenario block of
+    `blocks`; there a policy's excess is its mean cost over the cheapest mean
+    cost of the price-blind policies, minus 1. The told check comes first.
+    Intervals resample the test documents with the plan the blocks use."""
+    test, cal, boot = _test_split(rows, bars, calibration)
+    shared: Dict[tuple, tuple] = {}
+    for b in blocks:
+        key = _shared(b)
+        if key not in shared:
+            shared[key] = assumed_costs(test[b["inner"]], cal[b["inner"]], costs.PROFILES[b["profile"]])
+    per_block = [_in_block(b, shared[_shared(b)][0]) for b in blocks]
+    told = told_check(blocks, per_block)
+    low = [min(c[k] for k in FIXED) for c in per_block]
+    excess = {k: [c[k] / m - 1 for c, m in zip(per_block, low)] for k in FIXED + VARIANTS}
+    bar = bars["bars"]["A1"]["max_excess_at_most"]
+    worst = []
+    for policy, t in VARIANTS:
+        column = excess[(policy, t)]
+        n = column.index(max(column))
+        r = {"policy": policy, "assumed": t, "max_excess": column[n], **{k: blocks[n][k] for k in SETTING},
+             "mean_excess": mean(column), "above_a1_bar": sum(e > bar for e in column)}
+        worst.append(dict(r, ci=_worst_interval(r, test, cal, boot), single_doc=boot.k == 1))
+    by_inner = []
+    for inner in dict.fromkeys(b["inner"] for b in blocks):
+        idx = [i for i, b in enumerate(blocks) if b["inner"] == inner]
+        by_inner += [{"inner": inner, "policy": policy, "assumed": t,
+                      "max_excess": max(excess[(policy, t)][i] for i in idx)}
+                     for policy, t in VARIANTS + FIXED]
+    cis = {key: dict(zip(VARIANTS, excess_intervals(sums, [sums[v] for v in VARIANTS], boot)))
+           for key, (_, sums) in shared.items()}
+    fixed, variants = _workload(blocks, per_block, low, cis, boot.k == 1)
+    return {"policies": list(COVERED), "assumed": list(ASSUMED), "mean_T": MEAN_T,
+            "told_check": {"values": told, "equal": True},
+            "costs": [{**{k: b[k] for k in SETTING}, "policy": policy,
+                       "cost": [c[(policy, t)] for t in ASSUMED]}
+                      for b, c in zip(blocks, per_block) for policy in COVERED],
+            "max_excess": worst, "max_excess_by_inner": by_inner,
+            "workload_fixed": fixed, "workload_variants": variants}
+
+
 def results(rows: List[dict], bars: dict) -> dict:
     """Everything computed from the rows of both splits, with the pilot's own
     functions: the main scenario, the hypotheses, max excess with intervals,
     recall summaries and paired comparisons, the sensitivity scenarios (with
-    the main scenario's passage reader) and the token-scale check."""
+    the main scenario's passage reader), the token-scale check and the
+    session-length report."""
     seed, test_split = bars["seed"], bars["test_split"]
     splits = {"datasets": (bars["dataset"],), "calibration_split": bars["calibration_split"],
               "test_split": test_split}
@@ -457,6 +665,7 @@ def results(rows: List[dict], bars: dict) -> dict:
                         "max_excess": max_excess(scaled),
                         "quantities": [{"id": k, "bar": None, "observed": v}
                                        for k, v in quantities(bars, scaled).items()]},
+        "session_length": session_length(rows, bars, calibration, blocks),
     }
 
 
@@ -704,6 +913,89 @@ def _token_scale_tables(s: dict) -> List[str]:
     return out + table(["Quantity", "Main", "Scaled", "Bar"], rows)
 
 
+def _assumption(t: object) -> str:
+    """A variant's assumption as the report names it."""
+    return TOLD if t == TOLD else f"assumes {num(t)}"
+
+
+def _session_length_tables(s: dict) -> List[str]:
+    sl, bar = s["session_length"], s["bars"]["bars"]["A1"]["max_excess_at_most"]
+    assumed = [num(t) for t in sl["assumed"]]
+    main = [num(t) for t in sorted({b["T"] for b in s["blocks"]})]
+    out = ["## Session length unknown", "",
+           "The calibrated policies in the main results are told the setting, the number of later calls "
+           "T included, and a harness cannot know T when it reads a file. Here "
+           + " and ".join(f"`{p}`" for p in sl["policies"])
+           + f" decide as if T were {', '.join(assumed[:-1])} or {assumed[-1]} ({num(sl['mean_T'])} is "
+           f"the mean of {', '.join(main[:-1])} and {main[-1]}, the values of the main scenario, rounded to "
+           "a whole call), with the true context size C and tool-call size a, and every read is priced at "
+           f"the true setting. `{TOLD}` is told the true T and repeats the main result: its costs computed "
+           "here equal those of the main-scenario blocks in all "
+           f"{num(sl['told_check']['values'])} values compared. A policy's excess in a setting is its mean "
+           "cost over the cheapest mean cost among the price-blind policies of the true setting, minus 1. "
+           "Nothing here has a bar.", "",
+           f"For each policy and assumption: its max excess over the {num(len(s['blocks']))} main-scenario "
+           "settings (inner reader, profile and regime), the setting where it occurs (the first block in "
+           "order when several tie), a 95% bootstrap interval of its excess there from "
+           f"{num(s['resamples'])} resamples of the test documents, with the plan the blocks use, its mean "
+           f"excess over the settings, and how many settings have an excess above {pct(bar, 2)}, A1's bar, "
+           "here only a reference line.", ""]
+    rows = [[r["policy"], _assumption(r["assumed"]), pct(r["max_excess"]), _where(r),
+             ci(*r["ci"], single=r["single_doc"]), pct(r["mean_excess"]), num(r["above_a1_bar"])]
+            for r in sl["max_excess"]]
+    out += table(["Policy", "Assumption", "Max excess", "Worst setting", "95% CI", "Mean excess",
+                  f"Settings above {pct(bar, 2)}"], rows)
+    return out + _by_inner_table(s) + _workload_tables(s)
+
+
+def _by_inner_table(s: dict) -> List[str]:
+    sl, variants = s["session_length"], [TOLD] + s["session_length"]["assumed"]
+    by = {(r["inner"], r["policy"], r["assumed"]): r["max_excess"] for r in sl["max_excess_by_inner"]}
+    rows = []
+    for inner in dict.fromkeys(r["inner"] for r in sl["max_excess_by_inner"]):
+        fixed = {k: by[(inner, k, None)] for k in s["price_blind"]}
+        best = min(fixed, key=fixed.__getitem__)
+        rows += [[inner, p] + [pct(by[(inner, p, t)]) for t in variants] + [f"{best} ({pct(fixed[best])})"]
+                 for p in sl["policies"]]
+    out = ["### Max excess by inner reader", "",
+           "Each policy's max excess over the settings of one inner reader under each assumption, beside "
+           "the smallest max excess among the price-blind policies over the same settings, with that "
+           "policy's name (the first in order when several are equal in the rounded summary): what the best "
+           "fixed default risks with that reader.", ""]
+    return out + table(["Inner reader", "Policy"] + [_assumption(t) for t in variants]
+                       + ["Best price-blind policy"], rows)
+
+
+def _workload_tables(s: dict) -> List[str]:
+    sl, blind, variants = s["session_length"], s["price_blind"], [TOLD] + s["session_length"]["assumed"]
+    regimes = len({(b["C"], b["T"], b["a"]) for b in s["blocks"]})
+    out = ["### Mixed workload", "",
+           f"A mixed workload asks every test question once in each of the {num(regimes)} regimes, with one "
+           "inner reader and profile. A policy's workload cost is the sum over the regimes of its mean cost. "
+           "The best single fixed policy is the price-blind policy with the lowest workload cost, the first "
+           "in order on ties. This table gives each price-blind policy's workload cost over that of the best "
+           "single one, minus 1, and the same for picking the cheapest price-blind policy in each regime, "
+           "which needs to know the regime.", ""]
+    rows = []
+    for r in sl["workload_fixed"]:
+        low = r["fixed_cost"][blind.index(r["best_fixed"])]
+        rows.append([r["inner"], r["profile"], r["best_fixed"]] + [pct(c / low - 1) for c in r["fixed_cost"]]
+                    + [pct(r["per_regime_cost"] / low - 1)])
+    out += table(["Inner reader", "Profile", "Best single fixed policy"] + blind + ["Per-regime pick"], rows)
+    out += ["Each policy's excess over the best single fixed policy under each assumption: its workload "
+            "cost over that of the best single fixed policy, minus 1, with a 95% interval from "
+            f"{num(s['resamples'])} resamples of the test documents, in each of which the best single "
+            "fixed policy is chosen again.", ""]
+    by = {(r["inner"], r["profile"], r["policy"], r["assumed"]): r for r in sl["workload_variants"]}
+    rows = []
+    for r in sl["workload_fixed"]:
+        for p in sl["policies"]:
+            cells = [by[(r["inner"], r["profile"], p, t)] for t in variants]
+            rows.append([r["inner"], r["profile"], p]
+                        + [f"{pct(x['excess'])} {ci(*x['ci'], single=x['single_doc'])}" for x in cells])
+    return out + table(["Inner reader", "Profile", "Policy"] + [_assumption(t) for t in variants], rows)
+
+
 def _replay_text(s: dict) -> List[str]:
     if "replay" not in s:
         return []
@@ -719,5 +1011,5 @@ def render(summary: dict) -> str:
     `summary` is as confirm_summary.json holds it (rounded by files.clean)."""
     parts = (_head(summary) + _hypothesis_table(summary) + _calibration_text(summary)
              + _max_excess_table(summary) + _recall_tables(summary) + _sensitivity_tables(summary)
-             + _token_scale_tables(summary) + _replay_text(summary))
+             + _token_scale_tables(summary) + _session_length_tables(summary) + _replay_text(summary))
     return "\n".join(parts).rstrip("\n") + "\n"

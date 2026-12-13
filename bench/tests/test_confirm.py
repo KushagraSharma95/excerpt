@@ -201,7 +201,8 @@ def test_a_run_on_consistent_inputs_is_complete_and_deterministic(pilot, confirm
     for heading in ("## What was run", "## Frozen inputs", "## Hypotheses", "## Calibration check",
                     "## Max excess per policy", "## Evidence recall on the test split", "### By file size",
                     "## Sensitivity: lenient hits", "## Sensitivity: whole-file follow-up",
-                    "## Token-scale check"):
+                    "## Token-scale check", "## Session length unknown", "### Max excess by inner reader",
+                    "### Mixed workload"):
         assert heading in report
     assert "## Replay" not in report and "not metered" in report
     for h in s["hypotheses"]:
@@ -1130,3 +1131,626 @@ def test_validation_takes_any_policy_and_reader_and_exactly_64_hex_digits():
         bars["inputs"]["test_file_sha256"] = bad
         with pytest.raises(InputError, match=re.escape("inputs.test_file_sha256: expected 64 hex digits")):
             confirm.validate(bars)
+
+
+# ---------------------------------------------------------------- 10. session length
+
+BLIND = ("always whole", "always inner", "whole up to 1,200", "whole up to 4,000", "share rule 0.8")
+# Each covered policy told the true T, then assuming each T of the main scenario and their mean, 61 / 3 rounded.
+VARIANTS = [(p, t) for p in ("break-even, blind", "tuned threshold") for t in ("told", 1, 10, 20, 50)]
+NEAR = {"rel": 1e-9, "abs": 1e-12}  # floating-point noise: the ledger against the closed forms
+
+
+def avg(xs: List[float]) -> float:
+    return math.fsum(xs) / len(xs)
+
+
+def pick(whole: List[bool], at_whole: List[float], at_inner: List[float]) -> List[float]:
+    """Each question's whole cost where `whole` says so, its inner cost elsewhere."""
+    return [w if d else i for d, w, i in zip(whole, at_whole, at_inner)]
+
+
+@pytest.fixture(scope="module")
+def by_hand(confirmed):
+    """From the rows of the confirmed run, without the session-length code: each setting in block order with
+    each question's cost on the ledger under each price-blind policy (by name) and each variant; the test
+    documents; and the session-length report as the stage computes it, unrounded."""
+    out, bars, _ = confirmed
+    rows = list(read_jsonl(out / confirm.ROWS))
+    passage = predict.best_passages(rows, "qasper", "train")[0]
+    settings = []
+    for inner in predict.INNER:
+        reader = passage if inner == "best passages" else inner
+        tests = predict.outcomes(rows, "qasper", "test", reader)
+        cal = predict.Calibration(predict.outcomes(rows, "qasper", "train", reader))
+        for profile in costs.CACHED:
+            p = costs.PROFILES[profile]
+            for c, t, a in predict.regimes():
+                g = costs.Regime(c, t, a)
+                whole = [costs.read_cost([o.f], g, p) for o in tests]
+                part = [costs.read_cost(list(o.calls) + ([] if o.hit else [o.f - o.covered]), g, p) for o in tests]
+                cost = {"always whole": whole, "always inner": part,
+                        "whole up to 1,200": pick([o.f <= 1200 for o in tests], whole, part),
+                        "whole up to 4,000": pick([o.f <= 4000 for o in tests], whole, part),
+                        "share rule 0.8": pick([sum(o.calls) >= 0.8 * o.f for o in tests], whole, part)}
+                for policy, assumed in VARIANTS:
+                    ga = costs.Regime(c, t if assumed == "told" else assumed, a)
+                    if policy == "tuned threshold":
+                        theta = predict.tuned_theta(cal.outs, ga, p)
+                        flags = [o.f <= theta for o in tests]
+                    else:
+                        flags = [not predict.decide_blind(o.f, cal, ga, p) for o in tests]
+                    cost[(policy, assumed)] = pick(flags, whole, part)
+                settings.append(({"inner": inner, "profile": profile, "C": c, "T": t, "a": a}, cost))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(predict, "RESAMPLES", RESAMPLES)
+        calibration, blocks, _ = predict.run_scenario(rows, predict.MAIN, bars["seed"], **SPLITS)
+        got = confirm.session_length(rows, bars, calibration, blocks)
+    docs = [o.doc_id for o in predict.outcomes(rows, "qasper", "test", "bm25-nodes@4")]
+    return settings, docs, got
+
+
+def test_the_told_check_passes_and_counts_each_setting_of_each_covered_policy(confirmed):
+    s = json.loads((confirmed[0] / confirm.SUMMARY).read_text(encoding="utf-8"))
+    assert s["session_length"]["told_check"] == {"values": 2 * N_BLOCKS, "equal": True}
+
+
+def test_a_told_cost_that_differs_from_its_block_stops_the_run_naming_settings_only(setup, capsys, monkeypatch):
+    sha = setup.bars_file(bars_for(setup.data, setup.pilot))
+    real = confirm.reads_whole
+
+    def planted(policy, outs, cal, ga, p):
+        whole = real(policy, outs, cal, ga, p)
+        return [not w for w in whole] if policy == "tuned threshold" and ga.t == 10 else whole
+
+    monkeypatch.setattr(confirm, "reads_whole", planted)
+    err = refusal(capsys, setup.argv(sha))
+    assert setup.no_outputs()
+    # Every setting with T = 10, in block order, and nothing else: counts and settings, no cost.
+    named = [f"tuned threshold / {inner} / {profile} / {c} / 10 / {a}" for inner in predict.INNER
+             for profile in costs.CACHED for c, t, a in predict.regimes() if t == 10]
+    assert err == ("ogbench: error: the session-length report's told costs differ from the main-scenario blocks "
+                   f"({len(named)} of {2 * N_BLOCKS} values): " + "; ".join(named[:5])
+                   + f"; and {len(named) - 5} more")
+
+
+def test_an_assumption_equal_to_the_true_t_costs_what_told_costs(confirmed):
+    s = json.loads((confirmed[0] / confirm.SUMMARY).read_text(encoding="utf-8"))
+    sl = s["session_length"]
+    block = {tuple(b[k] for k in confirm.SETTING): b for b in s["blocks"]}
+    assert [(tuple(r[k] for k in confirm.SETTING), r["policy"]) for r in sl["costs"]] == [
+        (tuple(b[k] for k in confirm.SETTING), p) for b in s["blocks"] for p in sl["policies"]]
+    for r in sl["costs"]:
+        told = block[tuple(r[k] for k in confirm.SETTING)]["cost"][predict.POLICIES.index(r["policy"])]
+        assert r["cost"][sl["assumed"].index(r["T"])] == told
+
+
+def test_the_session_length_report_matches_a_brute_force_on_the_ledger(confirmed, by_hand):
+    settings, _, got = by_hand
+    s = json.loads((confirmed[0] / confirm.SUMMARY).read_text(encoding="utf-8"))
+    assert clean(got) == s["session_length"]  # the summary holds these values, rounded
+    assert BLIND == predict.PRICE_BLIND and got["policies"] == ["break-even, blind", "tuned threshold"]
+    assert got["assumed"] == [1, 10, 20, 50] and got["mean_T"] == 20
+    means = [{k: avg(v) for k, v in cost.items()} for _, cost in settings]
+    low = [min(m[k] for k in BLIND) for m in means]
+    excess = {k: [m[k] / b - 1 for m, b in zip(means, low)] for k in BLIND + tuple(VARIANTS)}
+
+    # The cost of each setting and covered policy under each assumed value.
+    want = [dict(where, policy=p) for where, _ in settings for p in ("break-even, blind", "tuned threshold")]
+    assert [{k: v for k, v in r.items() if k != "cost"} for r in got["costs"]] == want
+    assert [x for r in got["costs"] for x in r["cost"]] == pytest.approx(
+        [m[(p, t)] for m in means for p in ("break-even, blind", "tuned threshold") for t in (1, 10, 20, 50)], **NEAR)
+
+    # Each variant's max excess, its first worst setting, mean excess and settings above A1's bar.
+    bar = confirmed[1]["bars"]["A1"]["max_excess_at_most"]
+    assert [(r["policy"], r["assumed"]) for r in got["max_excess"]] == VARIANTS
+    for r in got["max_excess"]:
+        column = excess[(r["policy"], r["assumed"])]
+        top = max(column)
+        first = next(i for i, e in enumerate(column) if e == pytest.approx(top, **NEAR))
+        assert r["max_excess"] == pytest.approx(top, **NEAR)
+        assert {k: r[k] for k in confirm.SETTING} == settings[first][0]
+        assert r["mean_excess"] == pytest.approx(avg(column), **NEAR)
+        assert r["above_a1_bar"] == sum(e > bar for e in column)
+    assert any(r["above_a1_bar"] for r in got["max_excess"])  # the count is not trivially zero here
+
+    # Per inner reader, each variant's and each price-blind policy's max excess.
+    assert [(r["inner"], r["policy"], r["assumed"]) for r in got["max_excess_by_inner"]] == [
+        (inner, p, t) for inner in predict.INNER for p, t in VARIANTS + [(k, None) for k in BLIND]]
+    for r in got["max_excess_by_inner"]:
+        column = excess[r["policy"] if r["assumed"] is None else (r["policy"], r["assumed"])]
+        assert r["max_excess"] == pytest.approx(
+            max(e for (where, _), e in zip(settings, column) if where["inner"] == r["inner"]), **NEAR)
+
+    # The mixed workload: each inner reader and profile over its 27 regimes.
+    assert [(r["inner"], r["profile"]) for r in got["workload_fixed"]] == [
+        (inner, profile) for inner in predict.INNER for profile in costs.CACHED]
+    variant = {(r["inner"], r["profile"], r["policy"], r["assumed"]): r for r in got["workload_variants"]}
+    assert len(variant) == len(got["workload_variants"]) == len(got["workload_fixed"]) * len(VARIANTS)
+    for r in got["workload_fixed"]:
+        idx = [i for i, (where, _) in enumerate(settings)
+               if (where["inner"], where["profile"]) == (r["inner"], r["profile"])]
+        assert len(idx) == 27
+        fixed = [math.fsum(means[i][k] for i in idx) for k in BLIND]
+        best = min(range(len(BLIND)), key=fixed.__getitem__)
+        assert r["fixed_cost"] == pytest.approx(fixed, **NEAR) and r["best_fixed"] == BLIND[best]
+        assert r["per_regime_cost"] == pytest.approx(math.fsum(low[i] for i in idx), **NEAR)
+        assert r["per_regime_cost"] <= min(r["fixed_cost"])  # the per-regime pick is never dearer
+        for p, t in VARIANTS:
+            cost = math.fsum(means[i][(p, t)] for i in idx)
+            assert variant[(r["inner"], r["profile"], p, t)]["cost"] == pytest.approx(cost, **NEAR)
+            assert variant[(r["inner"], r["profile"], p, t)]["excess"] == pytest.approx(cost / fixed[best] - 1, **NEAR)
+
+
+def test_each_session_length_interval_is_an_independent_bootstrap(confirmed, by_hand):
+    settings, docs, got = by_hand
+    seed = f"{confirmed[1]['seed']}|predict|qasper"
+    s = json.loads((confirmed[0] / confirm.SUMMARY).read_text(encoding="utf-8"))
+    told = {r["policy"]: r for r in s["max_excess"]}
+    at = {tuple(where.values()): cost for where, cost in settings}
+    for r in got["max_excess"]:
+        cost = at[tuple(r[k] for k in confirm.SETTING)]
+        want = independent_interval(dict({k: cost[k] for k in BLIND}, variant=cost[(r["policy"], r["assumed"])]),
+                                    "variant", docs, RESAMPLES, seed)
+        assert r["ci"] == pytest.approx(list(want), **NEAR) and r["single_doc"] is False
+        if r["assumed"] == "told":  # the main result's own max excess, worst setting and interval
+            main = told[r["policy"]]
+            assert {k: v for k, v in clean(r).items() if k not in ("assumed", "mean_excess", "above_a1_bar")} == main
+    # The workload: each question's cost summed over the regimes, resampled by document.
+    for r in got["workload_variants"]:
+        group = [cost for where, cost in settings if (where["inner"], where["profile"]) == (r["inner"], r["profile"])]
+        summed = {k: [math.fsum(x) for x in zip(*(c[k] for c in group))]
+                  for k in BLIND + ((r["policy"], r["assumed"]),)}
+        want = independent_interval(dict({k: summed[k] for k in BLIND}, variant=summed[(r["policy"], r["assumed"])]),
+                                    "variant", docs, RESAMPLES, seed)
+        assert r["ci"] == pytest.approx(list(want), **NEAR) and r["single_doc"] is False
+    assert any(r["ci"][0] < r["ci"][1] for r in got["workload_variants"])
+
+
+def test_excess_intervals_draw_what_excess_interval_draws_for_each_policy():
+    rng = random.Random(9)
+    docs = [f"d{i % 5}" for i in range(17)]
+    cost = {k: [rng.uniform(1, 3) for _ in docs] for k in predict.POLICIES}
+    boot = Bootstrap(len(docs), docs, 300, seed="3|predict|qasper")
+    assert confirm.excess_intervals(cost, [cost[k] for k in predict.POLICIES], boot) == [
+        confirm.excess_interval(cost, k, boot) for k in predict.POLICIES]
+
+
+def test_the_assumption_changes_a_decision_in_a_hand_made_case():
+    # sonnet-5.5 (w = 1.25, r = 0.05, o = 5), C = 50,000, a = 150, h = 1.25 + 0.05 T. Every calibration
+    # question is on a file of 3,000 tokens and reads 1,000 of them in one call, and half miss: q = 0.5, and a
+    # miss reads the other 2,000. A whole read costs 3,000 h; a partial one is expected to cost
+    # 0.5 * 1,000 h + 0.5 * (3,000 h + R), where R = 0.05 * 51,200 + 5 * 150 + 150 h = 3,310 + 150 h is the
+    # extra call: 2,075 h + 1,655. So the blind rule reads partially when h > 1,655 / 925 = 1.789: whole when
+    # it assumes T = 1 (h = 1.3) or 10 (1.75), partially when it assumes 20 (2.25) or 50 (3.75). On the
+    # calibration questions whole minus partial totals 3,700 h - 6,620, so the tuned threshold agrees.
+    cal = predict.Calibration([predict.Outcome(f"c{i}", 3000, (1000,), i % 2 == 0, 1000) for i in range(4)])
+    test = [predict.Outcome("t0", 3000, (1000,), True, 1000), predict.Outcome("t1", 3000, (1000,), False, 1000)]
+    p = costs.PROFILES["sonnet-5.5"]
+    for policy in ("break-even, blind", "tuned threshold"):
+        assert [confirm.reads_whole(policy, test, cal, costs.Regime(50000, t, 150), p) for t in (1, 10, 20, 50)] == [
+            [True, True], [True, True], [False, False], [False, False]]
+    means, _ = confirm.assumed_costs(test, cal, p)
+    # Priced in the true regime. At T = 10 (h = 1.75) a whole read costs 5,250; the inner reader 1,750 on the
+    # hit and 5,250 + 3,310 + 262.5 = 8,822.5 on the miss, 5,286.25 on average. At T = 1 (h = 1.3): whole 3,900,
+    # inner 1,300 and 3,900 + 3,310 + 195 = 7,405, 4,352.5 on average, whatever was assumed.
+    for policy in ("break-even, blind", "tuned threshold"):
+        assert means[(50000, 10, 150)][policy] == pytest.approx([5250, 5250, 5286.25, 5286.25], rel=1e-12)
+        assert means[(50000, 1, 150)][policy] == pytest.approx([3900, 3900, 4352.5, 4352.5], rel=1e-12)
+
+
+def made_rows(test_docs: int, delivers_whole: bool = False) -> List[dict]:
+    """Every inner reader on 40 calibration questions in three documents and 6 test questions in `test_docs`.
+    With `delivers_whole` each reader delivers the whole file in one call and hits, so that a partial read
+    costs exactly what a whole read costs."""
+    rows = []
+    for split, n, n_docs in (("train", 40, 3), ("test", 6, test_docs)):
+        for i in range(n):
+            f = 1000 + 400 * i
+            calls, hit, covered = ([f], True, f) if delivers_whole else ([f // 4], i % 3 != 0, f // 5)
+            for reader in ("bm25-nodes@4", "grep-2call") + predict.PASSAGE_READERS:
+                rows.append({"qid": f"{split}{i}", "doc_id": f"{split}{i % n_docs}", "dataset": "qasper",
+                             "split": split, "variant": "question", "reader": reader, "file_tokens": f,
+                             "call_tokens": calls, "hit": hit, "any": True, "covered": covered})
+    return rows
+
+
+def session_report(rows: List[dict], bar: float = HYPOTHESES["A1"]["max_excess_at_most"]) -> dict:
+    calibration, blocks, _ = predict.run_scenario(rows, predict.MAIN, 0, **SPLITS)
+    bars = {"dataset": "qasper", "calibration_split": "train", "test_split": "test", "seed": 0,
+            "bars": copy.deepcopy(HYPOTHESES)}
+    bars["bars"]["A1"]["max_excess_at_most"] = bar
+    return confirm.session_length(rows, bars, calibration, blocks)
+
+
+def test_on_a_workload_tie_the_first_price_blind_policy_is_the_best_single_one():
+    # Every price-blind policy pays a whole read for every question, so all five tie: the first in order,
+    # always whole, is the best single fixed policy, not always inner (first by name) nor share rule 0.8 (last).
+    sl = session_report(made_rows(2, delivers_whole=True))
+    assert len(sl["workload_fixed"]) == len(predict.INNER) * len(costs.CACHED)
+    for r in sl["workload_fixed"]:
+        assert len(set(r["fixed_cost"])) == 1 and r["best_fixed"] == "always whole"
+        assert r["per_regime_cost"] == r["fixed_cost"][0]
+    assert all(r["excess"] == 0 for r in sl["workload_variants"])
+
+
+def test_one_test_document_collapses_every_session_length_interval_on_its_point_value():
+    sl = session_report(made_rows(1))
+    for r in sl["max_excess"]:
+        assert r["single_doc"] is True and r["ci"][0] == r["ci"][1] == pytest.approx(r["max_excess"], rel=1e-12)
+    for r in sl["workload_variants"]:
+        assert r["single_doc"] is True and r["ci"][0] == r["ci"][1] == pytest.approx(r["excess"], rel=1e-12)
+    assert any(r["excess"] != 0 for r in sl["workload_variants"])
+
+
+def test_a_setting_counts_above_the_bar_only_when_its_excess_is_strictly_above_it():
+    rows = made_rows(2)
+    top = session_report(rows)["max_excess"][-1]["max_excess"]
+    assert session_report(rows, bar=top)["max_excess"][-1]["above_a1_bar"] == 0
+    assert session_report(rows, bar=math.nextafter(top, -math.inf))["max_excess"][-1]["above_a1_bar"] >= 1
+
+
+def test_the_report_prints_the_session_length_values_of_the_summary(confirmed):
+    out, bars, _ = confirmed
+    s = json.loads((out / confirm.SUMMARY).read_text(encoding="utf-8"))
+    report = (out / confirm.REPORT).read_text(encoding="utf-8")
+    sl, variants = s["session_length"], ["told"] + s["session_length"]["assumed"]
+
+    def where(r: dict) -> str:
+        return f"{r['inner']}, {r['profile']}, C = {num(r['C'])}, T = {r['T']}, a = {r['a']}"
+
+    def label(t: object) -> str:
+        return "told" if t == "told" else f"assumes {t}"
+
+    opening = report.split("## Session length unknown\n\n", 1)[1].split("\n", 1)[0]
+    *rest, last = sl["assumed"]
+    main_t = sorted({b["T"] for b in s["blocks"]})
+    assert (f"Here `break-even, blind` and `tuned threshold` decide as if T were {', '.join(map(str, rest))} or "
+            f"{last} ({sl['mean_T']} is the mean of {', '.join(map(str, main_t[:-1]))} and {main_t[-1]}, the values "
+            "of the main scenario, rounded to a whole call)") in opening
+    assert f"in all {num(sl['told_check']['values'])} values compared" in opening
+    assert "Nothing here has a bar." in opening
+    bar = bars["bars"]["A1"]["max_excess_at_most"]
+    assert table_rows(report, "## Session length unknown") == [
+        [r["policy"], label(r["assumed"]), pct(r["max_excess"]), where(r), ci(*r["ci"], single=r["single_doc"]),
+         pct(r["mean_excess"]), num(r["above_a1_bar"])] for r in sl["max_excess"]]
+    assert f"| Settings above {pct(bar, 2)} |" in report
+    by = {(r["inner"], r["policy"], r["assumed"]): r["max_excess"] for r in sl["max_excess_by_inner"]}
+    rows = []
+    for inner in predict.INNER:
+        low, name = min(((by[(inner, k, None)], k) for k in s["price_blind"]), key=lambda x: x[0])
+        rows += [[inner, p] + [pct(by[(inner, p, t)]) for t in variants] + [f"{name} ({pct(low)})"]
+                 for p in sl["policies"]]
+    assert table_rows(report, "### Max excess by inner reader") == rows
+    rows = []
+    for r in sl["workload_fixed"]:
+        best = r["fixed_cost"][s["price_blind"].index(r["best_fixed"])]
+        rows.append([r["inner"], r["profile"], r["best_fixed"]] + [pct(c / best - 1) for c in r["fixed_cost"]]
+                    + [pct(r["per_regime_cost"] / best - 1)])
+    assert table_rows(report, "### Mixed workload") == rows
+    cells: dict = {}
+    for r in sl["workload_variants"]:
+        cells.setdefault((r["inner"], r["profile"], r["policy"]), {})[r["assumed"]] = (
+            f"{pct(r['excess'])} {ci(*r['ci'], single=r['single_doc'])}")
+    assert table_rows(report, "### Mixed workload", 1) == [list(k) + [v[t] for t in variants] for k, v in cells.items()]
+    # The numbers of the text and the headers come from the summary: relabel the assumed values and the count.
+    relabel = {1: 2, 10: 11, 20: 21, 50: 51}
+    changed = copy.deepcopy(s)
+    edit = changed["session_length"]
+    edit["assumed"], edit["mean_T"], edit["told_check"]["values"] = [relabel[t] for t in edit["assumed"]], 21, 7
+    for key in ("max_excess", "max_excess_by_inner", "workload_variants"):
+        for r in edit[key]:
+            r["assumed"] = relabel.get(r["assumed"], r["assumed"])
+    text = confirm.render(changed)
+    assert "decide as if T were 2, 11, 21 or 51 (21 is the mean" in text and "in all 7 values compared" in text
+    assert text.count("| told | assumes 2 | assumes 11 | assumes 21 | assumes 51 |") == 2
+
+
+# ---------------------------------------------------------------- 11. session length, checked independently
+
+COVERED = ("break-even, blind", "tuned threshold")
+# Each reader's smallest and largest delivery in tokens, then its hit rate on files of up to 1,200, up to
+# 4,000, up to 15,000 tokens and above.
+RICH = {"bm25-nodes@4": ((500, 1500), (0.95, 0.8, 0.6, 0.45)),
+        "bm25-passages@4x1": ((200, 500), (0.85, 0.6, 0.4, 0.3)),
+        "bm25-passages@4x2": ((400, 900), (0.9, 0.7, 0.5, 0.35)),
+        "bm25-passages@4x3": ((600, 1300), (0.92, 0.75, 0.55, 0.4)),
+        "grep-2call": ((150, 900), (0.7, 0.6, 0.5, 0.4))}
+LEDGER: dict = {}
+
+
+def rich_rows(seed: int, cal_docs: int, test_docs: int, cal_questions=(4, 5), test_questions=(2, 4)) -> List[dict]:
+    """Rows of every inner reader on files of a few hundred to 60,000 tokens (every tenth document has exactly
+    1,200, 4,000 or 60,000, and every other test document the size of a calibration document, so that a
+    tuned threshold can fall on a test file's size), with hits that get rarer as files grow and readers that
+    deliver different amounts: grep-2call in two calls, or in one empty call that misses."""
+    rng = random.Random(seed)
+    rows: List[dict] = []
+    for split, n_docs, per_doc in (("train", cal_docs, cal_questions), ("test", test_docs, test_questions)):
+        for d in range(n_docs):
+            f = (1200, 4000, 60000)[d // 10 % 3] if d % 10 == 9 else round(
+                math.exp(rng.uniform(math.log(300), math.log(60000))))
+            if split == "test" and d % 2 == 0 and d % 10 != 9:
+                f = rng.choice([r["file_tokens"] for r in rows])
+            band = sum(f > x for x in (1200, 4000, 15000))
+            for q in range(rng.randint(*per_doc)):
+                for reader, ((lo, hi), rates) in RICH.items():
+                    hit = rng.random() < rates[band]
+                    if reader == "grep-2call":
+                        calls = [0] if rng.random() < 0.1 else [rng.randint(20, 120), rng.randint(lo, hi)]
+                    else:
+                        calls = [f if f < lo else min(f, rng.randint(lo, hi))]
+                    rows.append({"qid": f"{split}{d}-{q}", "doc_id": f"{split}{d}", "dataset": "qasper",
+                                 "split": split, "variant": "question", "reader": reader, "file_tokens": f,
+                                 "call_tokens": calls, "hit": hit and calls != [0], "any": hit,
+                                 "covered": min(f, int(0.85 * calls[-1]))})
+    return rows
+
+
+def on_ledger(reads: List[int], g: costs.Regime, p: costs.Profile) -> float:
+    """costs.read_cost, kept per read, regime and prices: profiles with the same prices cost the same."""
+    key = (tuple(reads), g, p.w, p.r, p.o, p.tier)
+    if key not in LEDGER:
+        LEDGER[key] = costs.read_cost(list(reads), g, p)
+    return LEDGER[key]
+
+
+def ledger_report(rows: List[dict], bar: float, resamples: int, seed: int = 0) -> tuple:
+    """The session-length report as its specification defines it, without the stage's code: every read
+    priced on the ledger, each variant's decisions, and whole documents resampled here with the draws
+    stats.Bootstrap makes. Returns what session_length returns, unrounded, and each setting's told cost of
+    each covered policy."""
+    def of(split: str, reader: str) -> List[dict]:
+        return [r for r in rows if r["split"] == split and r["variant"] == "question" and r["reader"] == reader]
+
+    def partial(r: dict) -> List[int]:
+        return r["call_tokens"] + ([] if r["hit"] else [r["file_tokens"] - r["covered"]])
+
+    ref, sonnet = costs.Regime(50000, 10, 150), costs.PROFILES["sonnet-5.5"]
+    passage = min(predict.PASSAGE_READERS,
+                  key=lambda k: (avg([on_ledger(partial(r), ref, sonnet) for r in of("train", k)]), k))
+    reader_of = {"bm25-nodes@4": "bm25-nodes@4", "best passages": passage, "grep-2call": "grep-2call"}
+    docs = [r["doc_id"] for r in of("test", "bm25-nodes@4")]
+    labels = {d: i for i, d in enumerate(dict.fromkeys(docs))}
+    draw = random.Random(f"{seed}|predict|qasper")
+    picks = [draw.choices(range(len(labels)), k=len(labels)) for _ in range(resamples)]
+
+    def resampled(values: List[float]) -> List[float]:
+        sums, counts = [0.0] * len(labels), [0] * len(labels)
+        for d, v in zip(docs, values):
+            sums[labels[d]] += v
+            counts[labels[d]] += 1
+        return [math.fsum(sums[j] for j in p) / sum(counts[j] for j in p) for p in picks]
+
+    def interval(cost: dict, values: List[float]) -> List[float]:
+        low = [min(m) for m in zip(*(resampled(cost[k]) for k in BLIND))]
+        return [quantile([m / b - 1 for m, b in zip(resampled(values), low)], q) for q in (0.025, 0.975)]
+
+    settings, decided = [], {}
+    for inner in predict.INNER:
+        tests = of("test", reader_of[inner])
+        assert [r["doc_id"] for r in tests] == docs
+        cal = predict.Calibration(predict.outcomes(rows, "qasper", "train", reader_of[inner]))
+        for profile in costs.CACHED:
+            p = costs.PROFILES[profile]
+            for c, t, a in predict.regimes():
+                g = costs.Regime(c, t, a)
+                whole = [on_ledger([r["file_tokens"]], g, p) for r in tests]
+                part = [on_ledger(partial(r), g, p) for r in tests]
+                cost = {"always whole": whole, "always inner": part,
+                        "whole up to 1,200": pick([r["file_tokens"] <= 1200 for r in tests], whole, part),
+                        "whole up to 4,000": pick([r["file_tokens"] <= 4000 for r in tests], whole, part),
+                        "share rule 0.8": pick([sum(r["call_tokens"]) >= 0.8 * r["file_tokens"] for r in tests],
+                                               whole, part)}
+                for policy, assumed in VARIANTS:
+                    # A decision depends on the assumed regime and the prices alone; the price is the true one.
+                    ga = costs.Regime(c, t if assumed == "told" else assumed, a)
+                    key = (policy, inner, ga, p.w, p.r, p.o, p.tier)
+                    if key not in decided:
+                        if policy == "tuned threshold":
+                            theta = predict.tuned_theta(cal.outs, ga, p)
+                            decided[key] = [r["file_tokens"] <= theta for r in tests]
+                        else:
+                            prices = predict.Prices(ga, p)
+                            sizes = {r["file_tokens"] for r in tests}
+                            blind = {f: not prices.decide_blind(f, cal) for f in sizes}
+                            decided[key] = [blind[r["file_tokens"]] for r in tests]
+                    cost[(policy, assumed)] = pick(decided[key], whole, part)
+                settings.append(({"inner": inner, "profile": profile, "C": c, "T": t, "a": a}, cost))
+    means = [{k: avg(v) for k, v in cost.items()} for _, cost in settings]
+    low = [min(m[k] for k in BLIND) for m in means]
+    excess = {k: [m[k] / b - 1 for m, b in zip(means, low)] for k in BLIND + tuple(VARIANTS)}
+    single = len(labels) == 1
+    worst = []
+    for policy, assumed in VARIANTS:
+        column = excess[(policy, assumed)]
+        first = next(i for i, e in enumerate(column) if e == pytest.approx(max(column), **NEAR))
+        where, cost = settings[first]
+        worst.append(dict(policy=policy, assumed=assumed, max_excess=column[first], **where,
+                          mean_excess=avg(column), above_a1_bar=sum(e > bar for e in column),
+                          ci=interval(cost, cost[(policy, assumed)]), single_doc=single))
+    by_inner = [{"inner": inner, "policy": k if isinstance(k, str) else k[0],
+                 "assumed": None if isinstance(k, str) else k[1],
+                 "max_excess": max(e for (where, _), e in zip(settings, excess[k]) if where["inner"] == inner)}
+                for inner in predict.INNER for k in tuple(VARIANTS) + BLIND]
+    fixed_out, variant_out = [], []
+    for inner in predict.INNER:
+        for profile in costs.CACHED:
+            idx = [i for i, (where, _) in enumerate(settings)
+                   if (where["inner"], where["profile"]) == (inner, profile)]
+            fixed = [math.fsum(means[i][k] for i in idx) for k in BLIND]
+            best = min(range(len(BLIND)), key=lambda n: (fixed[n], n))
+            fixed_out.append({"inner": inner, "profile": profile, "fixed_cost": fixed, "best_fixed": BLIND[best],
+                              "per_regime_cost": math.fsum(low[i] for i in idx)})
+            # A workload asks each question once per regime: its cost of a question is the sum over the regimes.
+            summed = {k: [math.fsum(x) for x in zip(*(settings[i][1][k] for i in idx))]
+                      for k in BLIND + tuple(VARIANTS)}
+            for policy, assumed in VARIANTS:
+                cost = math.fsum(means[i][(policy, assumed)] for i in idx)
+                variant_out.append({"inner": inner, "profile": profile, "policy": policy, "assumed": assumed,
+                                    "cost": cost, "excess": cost / fixed[best] - 1,
+                                    "ci": interval(summed, summed[(policy, assumed)]), "single_doc": single})
+    report = {"policies": list(COVERED), "assumed": [1, 10, 20, 50], "mean_T": 20,
+              "told_check": {"values": 2 * len(settings), "equal": True},
+              "costs": [dict(where, policy=p, cost=[m[(p, t)] for t in (1, 10, 20, 50)])
+                        for (where, _), m in zip(settings, means) for p in COVERED],
+              "max_excess": worst, "max_excess_by_inner": by_inner,
+              "workload_fixed": fixed_out, "workload_variants": variant_out}
+    return report, [m[(p, "told")] for m in means for p in COVERED]
+
+
+def assert_near(got: object, want: object, path: str = "") -> int:
+    """How many values were compared: floats within NEAR of each other, everything else equal."""
+    if isinstance(want, dict):
+        assert isinstance(got, dict) and set(got) == set(want), path
+        return sum(assert_near(got[k], want[k], f"{path}/{k}") for k in want)
+    if isinstance(want, list):
+        assert isinstance(got, list) and len(got) == len(want), path
+        return sum(assert_near(g, w, f"{path}/{i}") for i, (g, w) in enumerate(zip(got, want)))
+    if isinstance(want, float):
+        assert got == pytest.approx(want, **NEAR), path
+    else:
+        assert got == want and type(got) is type(want), path
+    return 1
+
+
+def stage_report(rows: List[dict], bar: float) -> tuple:
+    """The calibration records and main-scenario blocks of the rows, and the session-length report the
+    stage computes from them."""
+    calibration, blocks, _ = predict.run_scenario(rows, predict.MAIN, 0, **SPLITS)
+    bars = {"dataset": "qasper", "calibration_split": "train", "test_split": "test", "seed": 0,
+            "bars": copy.deepcopy(HYPOTHESES)}
+    bars["bars"]["A1"]["max_excess_at_most"] = bar
+    return calibration, blocks, confirm.session_length(rows, bars, calibration, blocks)
+
+
+def test_the_session_length_report_equals_an_independent_ledger_computation_on_varied_rows(monkeypatch):
+    monkeypatch.setattr(predict, "RESAMPLES", 40)
+    rows = rich_rows(3, cal_docs=70, test_docs=60)
+    _, blocks, got = stage_report(rows, 0.05)
+    want, told = ledger_report(rows, 0.05, 40)
+    assert assert_near(got, want) > 7000
+    # The told costs, on the ledger, are the blocks' own costs of the same policies.
+    assert [b["cost"][predict.POLICIES.index(p)] for b in blocks for p in COVERED] == [
+        pytest.approx(x, **NEAR) for x in told]
+    # The rows are varied enough for the comparison to mean something: the thresholds and the price tier
+    # bite, assumptions change costs, and the worst settings, counts and best single policies differ.
+    sizes = [r["file_tokens"] for r in rows if r["split"] == "test" and r["reader"] == "bm25-nodes@4"]
+    assert len({r["doc_id"] for r in rows if r["split"] == "test"}) == 60 and len(sizes) > 150
+    assert min(sizes) < 1200 and any(1200 < f <= 4000 for f in sizes) and max(sizes) == 60000
+    assert sum(b["ledger_questions"] for b in blocks if b["profile"] == "haiku-5.5") > 0
+    assert any(b["tuned_theta"] in sizes for b in blocks)  # a test file at the threshold is read whole
+    assert len({tuple(r["cost"]) for r in got["costs"]}) > len(got["costs"]) // 2
+    assert len({tuple(r[k] for k in confirm.SETTING) for r in got["max_excess"]}) > 3
+    assert len({r["above_a1_bar"] for r in got["max_excess"]}) > 3
+    assert len({r["best_fixed"] for r in got["workload_fixed"]}) > 1
+    assert any(r["ci"][0] < 0 < r["ci"][1] for r in got["workload_variants"])
+
+
+@pytest.mark.parametrize("case", ["one test question", "degenerate calibration, negative bar"])
+def test_edge_cases_of_the_session_length_report_equal_the_independent_computation(monkeypatch, case):
+    monkeypatch.setattr(predict, "RESAMPLES", 30)
+    if case == "one test question":
+        rows, bar = rich_rows(4, cal_docs=40, test_docs=1, test_questions=(1, 1)), 0.0
+    else:
+        # 25 calibration questions, fewer than a size group needs; bm25-nodes@4 always hits there and
+        # grep-2call always misses. A1's bar is negative.
+        rows, bar = rich_rows(5, cal_docs=5, test_docs=12, cal_questions=(5, 5)), -0.05
+        for r in rows:
+            if r["split"] == "train" and r["reader"] in ("bm25-nodes@4", "grep-2call"):
+                r["hit"] = r["reader"] == "bm25-nodes@4"
+    calibration, _, got = stage_report(rows, bar)
+    assert assert_near(got, ledger_report(rows, bar, 30)[0]) > 4000
+    if case == "one test question":
+        assert all(r["single_doc"] and r["ci"][0] == r["ci"][1]
+                   for r in got["max_excess"] + got["workload_variants"])
+    else:
+        record = {c["inner"]: c for c in calibration}
+        assert record["bm25-nodes@4"]["miss_rate"] == 0 and record["grep-2call"]["miss_rate"] == 1
+        assert all(c["calibration_questions"] == 25 < predict.MIN_GROUP for c in calibration)
+
+
+def test_profiles_that_differ_only_in_their_tier_do_not_share_session_length_costs(monkeypatch):
+    # A profile with haiku-5.5's prices and no tier: its blocks differ from haiku-5.5's wherever a session
+    # passes 100,000 tokens, so the session-length report must not take one's costs for the other's.
+    monkeypatch.setattr(predict, "RESAMPLES", 20)
+    monkeypatch.setitem(costs.PROFILES, "haiku-flat", costs.Profile("haiku-flat", 0.10, 1.25, 0.10, 5))
+    monkeypatch.setattr(costs, "CACHED", ("haiku-5.5", "haiku-flat"))
+    _, blocks, sl = stage_report(rich_rows(6, cal_docs=20, test_docs=10), 0.05)
+    assert sl["told_check"] == {"values": 2 * len(blocks), "equal": True} and len(blocks) == 2 * 27 * 3
+    by = {(r["inner"], r["profile"], r["C"], r["T"], r["a"], r["policy"]): r["cost"] for r in sl["costs"]}
+    assert any(v != by[(k[0], "haiku-flat") + k[2:]] for k, v in by.items() if k[1] == "haiku-5.5")
+
+
+def test_a_told_cost_one_unit_in_the_last_place_off_in_one_setting_stops_the_run(setup, capsys, monkeypatch):
+    sha = setup.bars_file(bars_for(setup.data, setup.pilot))
+    real = confirm._in_block
+
+    def planted(b, means):
+        out = real(b, means)
+        if tuple(b[k] for k in confirm.SETTING) == ("grep-2call", "haiku-5.5", 150000, 50, 400):
+            out[("break-even, blind", 50)] = math.nextafter(out[("break-even, blind", 50)], math.inf)
+        return out
+
+    monkeypatch.setattr(confirm, "_in_block", planted)
+    err = refusal(capsys, setup.argv(sha))
+    assert list(setup.out.iterdir()) == []
+    assert err == ("ogbench: error: the session-length report's told costs differ from the main-scenario blocks "
+                   f"(1 of {2 * N_BLOCKS} values): break-even, blind / grep-2call / haiku-5.5 / 150000 / 50 / 400")
+
+
+@pytest.mark.parametrize("n, more", [(0, None), (1, ""), (5, ""), (6, "; and 1 more")])
+def test_the_told_check_names_five_settings_at_most_and_counts_the_others(n, more):
+    blocks = [{"inner": "grep-2call", "profile": "fable-5.2", "C": 5000, "T": t, "a": a}
+              for a in (150, 60, 400) for t in (1, 10, 50)]
+    per_block = []
+    for i, b in enumerate(blocks):
+        cost = {(p, t): 1.5 for p in COVERED for t in (b["T"], "told")}
+        if i < n:
+            cost[("tuned threshold", b["T"])] = 1.75
+        per_block.append(cost)
+    if n == 0:
+        assert confirm.told_check(blocks, per_block) == 18
+        return
+    named = [f"tuned threshold / grep-2call / fable-5.2 / 5000 / {b['T']} / {b['a']}" for b in blocks[:n]]
+    with pytest.raises(InputError) as e:
+        confirm.told_check(blocks, per_block)
+    assert str(e.value) == ("the session-length report's told costs differ from the main-scenario blocks "
+                            f"({n} of 18 values): " + "; ".join(named[:5]) + more)
+
+
+def test_every_number_of_the_session_length_text_is_read_from_the_summary(confirmed):
+    s = json.loads((confirmed[0] / confirm.SUMMARY).read_text(encoding="utf-8"))
+    changed = copy.deepcopy(s)
+    # Only the blocks with a = 150, with other values of T; other resamples and another bar for A1.
+    changed["blocks"] = [dict(b, T={1: 3, 10: 30, 50: 60}[b["T"]]) for b in s["blocks"] if b["a"] == 150]
+    changed["resamples"] = 1234
+    changed["bars"]["bars"]["A1"]["max_excess_at_most"] = -0.0125
+    section = confirm.render(changed).split("## Session length unknown\n", 1)[1].split("\n## ", 1)[0]
+    assert "decide as if T were 1, 10, 20 or 50 (20 is the mean of 3, 30 and 60, the values of the main" in section
+    assert f"its max excess over the {len(changed['blocks'])} main-scenario settings" in section
+    assert "every test question once in each of the 9 regimes" in section
+    assert section.count("from 1,234 resamples of the test documents") == 2
+    assert "an excess above -1.25%, A1's bar" in section and "| Settings above -1.25% |" in section
+    assert not any(x in section for x in ("324", "27 regimes", "2,000", "200 resamples", "5.00%"))
+
+
+def test_the_session_length_section_comes_after_the_token_scale_check_and_before_the_replay(confirmed):
+    s = json.loads((confirmed[0] / confirm.SUMMARY).read_text(encoding="utf-8"))
+    text = confirm.render(dict(s, replay={"blocks": len(s["blocks"]), "equal": True}))
+    heads = [line for line in text.splitlines() if line.startswith("#")]
+    assert heads[heads.index("## Token-scale check") + 1:] == [
+        "## Session length unknown", "### Max excess by inner reader", "### Mixed workload", "## Replay"]
+
+
+def test_a_test_split_of_one_document_marks_every_session_length_interval_in_the_report(setup):
+    confirm.data_file(setup.data, "test").write_text(json.dumps(make_qasper(2, 1)), encoding="utf-8")
+    assert main(setup.argv(setup.bars_file(bars_for(setup.data, setup.pilot)))) == 0
+    s = json.loads((setup.out / confirm.SUMMARY).read_text(encoding="utf-8"))
+    sl = s["session_length"]
+    assert s["test_counts"]["documents"] == 1
+    assert all(r["single_doc"] and r["ci"][0] == r["ci"][1] for r in sl["max_excess"] + sl["workload_variants"])
+    report = (setup.out / confirm.REPORT).read_text(encoding="utf-8")
+    assert all(row[4].endswith(" (one document)") for row in table_rows(report, "## Session length unknown"))
+    cells = [cell for row in table_rows(report, "### Mixed workload", 1) for cell in row[3:]]
+    assert len(cells) == len(sl["workload_variants"]) and all(c.endswith(" (one document)") for c in cells)
