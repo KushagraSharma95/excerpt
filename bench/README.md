@@ -171,9 +171,13 @@ JSON summaries, the files of `session-length` and `share` run on it
 
 `results/confirm/` holds the files of the confirmatory run: `confirm.md`,
 `confirm_summary.json`, the files of `share` run on it (`share_summary.json`,
-`share.md`) and the manifest. Its reader rows (`confirm_rows.jsonl`, about 15 MB) are
-not committed; the manifest holds their SHA-256. `results/replay-dev/` holds the
-report and the manifest of the dev replay made at the same commit before the run.
+`share.md`), the files of `token-scale` and `sensitivity`, two stages added after the
+run and run on its saved files (`token_scale_summary.json`, `token_scale.md`,
+`sensitivity_summary.json`, `sensitivity.md`), and the manifest. Its reader rows
+(`confirm_rows.jsonl`, about 15 MB) are not committed; the manifest holds their
+SHA-256. `results/replay-dev/` holds the report and the manifest of the dev replay
+made at the same commit before the run. `results/annotators/` holds the files of
+`annotators` (`annotators.json`, `annotators.md`) and its manifest.
 
 ## Confirmatory run
 
@@ -399,9 +403,64 @@ same values, rounded.
   (`results/confirm/share.md`) the largest excess of `break-even, blind` is 1.50% when
   it is told the session and 1.64% when it assumes 20 later calls, and that of each
   price-blind policy is between 31.69% and 40.32%.
-- With every size multiplied by 1.15 the max excess of `break-even, blind` is 3.90%.
+- With every size multiplied by 1.15 the max excess of `break-even, blind` is 3.90%,
+  that of the price-blind policies is 62.90% to 200.88%, and the difference of A4 is
+  -2.12 points.
 - Costs are predictions from the cost model at list prices, not metered bills. No
   model read or answered anything.
+
+**Sensitivity scenarios.** They had no bar. `confirm` runs the two scenarios (see
+Policies) on the regimes with a = 150 only, 108 of the 324 settings. There the max
+excess of `break-even, blind` is 4.95% with lenient hits and 5.25% with the whole-file
+follow-up, against 3.86% in the main scenario on the same regimes. Over all 324
+settings (`results/confirm/sensitivity.md`, from the stage `sensitivity`, added after
+the run) it is 5.46% with lenient hits, with a 95% interval from 1.25% to 9.75%, and
+5.25% with the whole-file follow-up, with an interval from 2.64% to 8.35%. It is above
+5.00% in 2 and in 4 of the 324 settings: one setting and two settings, each counted
+for the two profiles with the same prices. So the rule stays within 5.00% in every
+setting of the main scenario, for which A1 was written, and goes above it somewhere
+under either changed assumption. In the two scenarios `tuned threshold` reaches 6.78%
+and 8.44%, and every price-blind policy reaches at least 98.55% and at least 38.04%.
+
+**Deviation from the preregistration.** There is one. The frozen plan says that the
+run also reports every result with all sizes multiplied by 1.15. At that scale the run
+reports each policy's max excess and the quantities of A1, A2 and A4; the recall of A3
+does not depend on sizes. It does not report, at that scale, the interval of each max
+excess, the session-length report, which holds the comparison of A5, or the share of
+the session. The cause is an omission: the check at that scale was never extended
+beyond the main results. The stage `token-scale`, added after the run, computes the
+three missing reports from the reader rows the run saved. `confirm` was not run on the
+test split again. Of the modules it uses only the command line was changed, to add the
+new stages, and a replay of `confirm` on the dev split at the commit of those stages
+gives the same report, summary and rows, byte for byte, as the replay made before the
+run.
+
+**Added after the run.** These analyses were made after the test split had been
+opened. None has a bar, and none changes a verdict. `token-scale` and `sensitivity`
+read only the files the run saved. `annotators` reads the split files, that of the
+test split included, counts the answers each question has and runs no reader (see
+Token scale, sensitivity and annotators).
+
+- With every size multiplied by 1.15 (`results/confirm/token_scale.md`) the 95%
+  interval of the max excess of `break-even, blind` runs from 1.37% to 6.82%, so it
+  reaches above 5.00% at that scale as well.
+- At that scale `break-even, blind` assuming 20 later calls has a max excess of 5.51%,
+  13.30% and 6.80% with the three inner readers, against 12.29%, 27.94% and 23.69% or
+  more for each price-blind policy, so the comparison of A5 holds there too. Assuming
+  1, 10 and 50 later calls its max excess is 36.79%, 28.57% and 28.41%.
+- At that scale, on the session's cost, the largest excess of `break-even, blind` is
+  1.57% when it is told the session and 1.70% when it assumes 20 later calls, and that
+  of each price-blind policy is between 30.49% and 42.51%.
+- The splits differ in how many annotators answered each question
+  (`results/annotators/annotators.md`): more than one answered 3.2% of the 2,593 train
+  questions, 74.0% of the 1,005 dev questions and 98.3% of the 1,451 test questions. A
+  strict hit needs every evidence unit of at least one annotator, so a question that
+  more annotators answered gives a reader more ways to hit, and the train split
+  calibrates every policy. How much of the difference between the dev and the test
+  results this explains has not been measured.
+- The profiles sonnet-5.5 and opus-5.5 have the same price ratios and no price tier,
+  so they give the same excess in every setting. Every count of settings above, the
+  324 included, counts their settings twice.
 
 ## Session length and share of the session
 

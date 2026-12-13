@@ -1,0 +1,27 @@
+{
+ "objectgraph": "0.1.0",
+ "ogbench": "0.1.0",
+ "outputs": {
+  "annotators.json": "f4f3b3b532ff53303cc6e789acb9911bc34c7800e1694e7c8cc2eb05a50a3e98",
+  "annotators.md": "562031cb5aad09ec00161d08815427a7734cf36660e886dd41e451bd8e4f8da4"
+ },
+ "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+ "python": "3.13.18",
+ "stages": {
+  "annotators": {
+   "args": {
+    "data": "/home/user/annot-data"
+   },
+   "code": {
+    "clean": true,
+    "commit": "0f430f1e47c04b5707cf27cf87eca5dfbd7d0b54"
+   },
+   "objectgraph": "0.1.0",
+   "ogbench": "0.1.0",
+   "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+   "python": "3.13.18",
+   "seconds": 0.99,
+   "started_utc": "2026-12-13T19:15:32+00:00"
+  }
+ }
+}

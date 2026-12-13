@@ -1,0 +1,8 @@
+{
+ "dataset": "qasper",
+ "splits": [
+  {"by_answers": [{"answers": 1, "questions": 2511}, {"answers": 2, "questions": 82}], "file": "qasper/qasper-train-v0.3.json", "mean_answers": 1.03162, "papers": 888, "questions": 2593, "sha256": "9458bfe76074a8fa8d1685af02bcc73537aa6d338ad20591dfaff1946bc88bf4", "share_more_than_one": 0.0316236, "split": "train"},
+  {"by_answers": [{"answers": 1, "questions": 261}, {"answers": 2, "questions": 729}, {"answers": 3, "questions": 15}], "file": "qasper/qasper-dev-v0.3.json", "mean_answers": 1.75522, "papers": 281, "questions": 1005, "sha256": "2ae7ee62a65b1c4225791c70de80c2aad4e8998cf1fd4f09a53103db4f21af93", "share_more_than_one": 0.740299, "split": "dev"},
+  {"by_answers": [{"answers": 1, "questions": 24}, {"answers": 2, "questions": 837}, {"answers": 3, "questions": 516}, {"answers": 4, "questions": 65}, {"answers": 5, "questions": 6}, {"answers": 6, "questions": 3}], "file": "qasper/qasper-test-v0.3.json", "mean_answers": 2.44935, "papers": 416, "questions": 1451, "sha256": "6e29ad410e6e39aa1936017fb965b30a20eb2e7751997f55b97c9d281aa884e5", "share_more_than_one": 0.98346, "split": "test"}
+ ]
+}
