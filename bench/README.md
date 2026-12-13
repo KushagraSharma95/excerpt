@@ -172,6 +172,12 @@ since that preset samples the same split.
 
 This stage has been run on synthetic data and, as a replay, on the QASPER dev split, where it reproduced the pilot's published results. No held-out split has been evaluated.
 
+The preregistration was signed off and frozen on 13 December 2026. Its frozen copy is
+`prereg/preregistration.md`, beside the bars file of the confirmatory run,
+`prereg/bars.json`, and the bars file of the dev replay, `prereg/replay-dev.json`. The
+frozen copy states a fifth hypothesis, A5, that the bars file does not hold: the stage
+reports its numbers in the session-length report and prints no verdict on it.
+
 ```
 cd /some/work/dir
 python -I -m ogbench confirm --data /path/to/benchdata --out /path/to/confirm-out \

@@ -1,0 +1,20 @@
+{
+ "version": 1,
+ "dataset": "qasper",
+ "calibration_split": "train",
+ "test_split": "test",
+ "seed": 0,
+ "inputs": {
+  "calibration_file_sha256": "9458bfe76074a8fa8d1685af02bcc73537aa6d338ad20591dfaff1946bc88bf4",
+  "test_file_sha256": "6e29ad410e6e39aa1936017fb965b30a20eb2e7751997f55b97c9d281aa884e5",
+  "pilot_predict_summary_sha256": "f18c3404181a3767604c71bef0c17bde34b32489caa3b4d3f756fd7e2b3b620a"
+ },
+ "expected": {"documents": 416, "questions": 1451, "kept": 1310},
+ "bars": {
+  "A1": {"policy": "break-even, blind", "max_excess_at_most": 0.05},
+  "A2": {"policies": ["always whole", "always inner", "whole up to 1,200", "whole up to 4,000", "share rule 0.8"], "max_excess_at_least": 0.25},
+  "A3": {"reader": "bm25-nodes@4", "recall_upper_below": 0.8},
+  "A4": {"policy": "break-even, blind", "against": "tuned threshold", "max_excess_gap_at_most": 0.01}
+ },
+ "token_scale": 1.15
+}
