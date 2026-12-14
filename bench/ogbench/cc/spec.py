@@ -1,0 +1,220 @@
+"""Fixed names of the agent sessions, the instruction text, and the run configuration.
+
+The configuration is data: a frozen dataclass with a JSON round trip that
+rejects unknown keys, a `validate` function that names the first problem,
+and a SHA-256 of its canonical JSON that the journal records.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import sys
+from dataclasses import MISSING, dataclass, fields
+from typing import Dict, Tuple
+
+from .. import costs
+from ..live import prompts as live_prompts
+from ..live.tools import READ_TOOLS
+
+PROTOCOL = "cc-1"
+ARMS = ("whole", "nodes")
+SERVER = "workspace"
+# The names under which the agent lists the two tools of the workspace server.
+TOOL_NAMES = tuple(f"mcp__{SERVER}__{t['name']}" for t in READ_TOOLS)
+# A tool the agent may list even with every built-in tool removed.
+TOLERATED_TOOLS = ("EndConversation",)
+# Short name to the full model id passed to `--model`.
+MODELS: Dict[str, str] = {
+    "haiku": "claude-haiku-5-5",
+    "sonnet": "claude-sonnet-5-5",
+    "opus": "claude-opus-5-5",
+    "fable": "claude-fable-5-2",
+}
+# Full model id to its price profile in `ogbench.costs.PROFILES`; matched by prefix, so a dated id matches too.
+PROFILE_OF: Dict[str, str] = {
+    "claude-haiku-5-5": "haiku-5.5",
+    "claude-sonnet-5-5": "sonnet-5.5",
+    "claude-opus-5-5": "opus-5.5",
+    "claude-fable-5-2": "fable-5.2",
+}
+CACHE_TTLS = ("5m", "1h", "default")
+ISOLATIONS = ("sources", "safe", "both")
+
+OPENING = "You are answering questions about documents in a workspace."
+
+
+def _paragraph(opening: str) -> str:
+    """The one paragraph of the live study's instructions that starts with `opening`.
+
+    Raises RuntimeError when there is not exactly one, so that an edit of
+    `ogbench.live.prompts.INSTRUCTIONS` cannot change these instructions
+    without notice.
+    """
+    found = [p for p in live_prompts.INSTRUCTIONS.split("\n\n") if p.startswith(opening)]
+    if len(found) != 1:
+        raise RuntimeError(f"ogbench.live.prompts.INSTRUCTIONS has no single paragraph starting with "
+                           f"{opening!r}; the agent's instructions cannot be built")
+    return found[0]
+
+
+# The text passed to `--append-system-prompt`.
+INSTRUCTIONS = "\n\n".join((OPENING, _paragraph("When the user asks a question about a file"),
+                            _paragraph("Answer briefly.")))
+
+
+class ConfigError(ValueError):
+    """A run configuration is malformed."""
+
+
+class PriceError(ValueError):
+    """A model has no price profile."""
+
+
+def profile(model: object) -> costs.Profile:
+    """The price profile of a model id that starts with a key of PROFILE_OF (the longest that fits).
+
+    Raises PriceError for any other model; its calls keep their tokens and
+    get no price.
+    """
+    found = [m for m in PROFILE_OF if isinstance(model, str) and model.startswith(m)]
+    if not found:
+        raise PriceError("the model has no price profile")
+    return costs.PROFILES[PROFILE_OF[max(found, key=len)]]
+
+
+@dataclass(frozen=True)
+class Config:
+    """How every session of a run is started. See `validate` for the rules of each field."""
+
+    claude_cmd: Tuple[str, ...]  # command prefix; the first element is the agent's absolute path
+    model: str  # full model id, a value of MODELS
+    session_cwd: str  # absolute directory every session runs in
+    python_cmd: Tuple[str, ...] = (sys.executable,)  # interpreter that starts the tool server
+    cache_ttl: str = "5m"
+    max_turns: int = 8
+    max_budget_usd: float = 0.25
+    timeout_s: int = 300
+    isolation: str = "sources"
+    tolerated_tools: Tuple[str, ...] = TOLERATED_TOOLS
+    max_file_tokens: int = 1000000
+    sleep_s: float = 0.0
+    retries: int = 1  # extra attempts after an `error` or `timeout` session
+    exit_grace_s: float = 10  # how long the agent may take to exit after its result line
+    helper_models: Tuple[str, ...] = ()  # models besides `model` that the result's modelUsage may name
+
+    def to_dict(self) -> dict:
+        """A JSON-ready dict: tuples become lists."""
+        return {f.name: list(getattr(self, f.name)) if isinstance(getattr(self, f.name), tuple)
+                else getattr(self, f.name) for f in fields(self)}
+
+    def to_json(self) -> str:
+        return json.dumps(self.to_dict(), indent=1, sort_keys=True, ensure_ascii=False)
+
+    @classmethod
+    def from_json(cls, data: object) -> "Config":
+        """A validated Config from JSON text or a parsed object.
+
+        Unknown keys, missing required keys and bad values raise ConfigError.
+        """
+        if isinstance(data, (str, bytes)):
+            try:
+                data = json.loads(data)
+            except ValueError as e:
+                raise ConfigError(f"config is not valid JSON ({e})") from None
+        if not isinstance(data, dict):
+            raise ConfigError("config: expected a JSON object")
+        known = {f.name: f for f in fields(cls)}
+        unknown = sorted(set(data) - set(known))
+        if unknown:
+            raise ConfigError(f"config: unknown keys {unknown}")
+        missing = sorted(n for n, f in known.items() if n not in data and f.default is MISSING)
+        if missing:
+            raise ConfigError(f"config: missing keys {missing}")
+        values = dict(data)
+        for name in ("claude_cmd", "python_cmd", "tolerated_tools", "helper_models"):
+            if name in values:
+                if not isinstance(values[name], list):
+                    raise ConfigError(f"config: {name} must be a list of strings")
+                values[name] = tuple(values[name])
+        config = cls(**values)
+        validate(config)
+        return config
+
+
+def _command(value: object, what: str) -> None:
+    if not isinstance(value, tuple) or not value or \
+            not all(isinstance(x, str) and x and "\0" not in x for x in value):
+        raise ConfigError(f"{what} must be a non-empty list of non-empty strings")
+    if not os.path.isabs(value[0]):
+        raise ConfigError(f"{what}: the first element must be an absolute path, not {value[0]!r}")
+    if not os.path.isfile(value[0]):
+        raise ConfigError(f"{what}: {value[0]} is not an existing file")
+
+
+def _int(value: object, what: str, low: int, high: int) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise ConfigError(f"{what} must be an integer from {low} to {high}")
+
+
+def _number(value: object, what: str, positive: bool) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+            or value < 0 or (positive and value == 0):
+        raise ConfigError(f"{what} must be a finite number {'above' if positive else 'at least'} 0")
+
+
+def validate(config: Config) -> None:
+    """Check every field of a Config; raise ConfigError naming the first problem.
+
+    claude_cmd and python_cmd start with the absolute path of an existing
+    file (so a bare `claude` can never be started), and claude_cmd has one
+    of the two shapes of `command.agent_kind`; model is a value of
+    MODELS; cache_ttl, isolation come from their lists; max_turns 1..50,
+    max_budget_usd > 0, timeout_s 10..3600, retries 0..5, max_file_tokens
+    at least 1, sleep_s at least 0, exit_grace_s 0..600; session_cwd is
+    absolute; tolerated tools are names without commas; helper models are
+    non-empty names.
+    """
+    from .command import CommandError, agent_kind  # command imports this module
+    _command(config.claude_cmd, "claude_cmd")
+    try:
+        agent_kind(config.claude_cmd)
+    except CommandError as e:
+        raise ConfigError(f"claude_cmd: {e}") from None
+    _command(config.python_cmd, "python_cmd")
+    if config.model not in MODELS.values():
+        raise ConfigError(f"model must be one of {sorted(MODELS.values())}, not {config.model!r}")
+    if config.cache_ttl not in CACHE_TTLS:
+        raise ConfigError(f"cache_ttl must be one of {CACHE_TTLS}")
+    _int(config.max_turns, "max_turns", 1, 50)
+    _number(config.max_budget_usd, "max_budget_usd", positive=True)
+    _int(config.timeout_s, "timeout_s", 10, 3600)
+    if config.isolation not in ISOLATIONS:
+        raise ConfigError(f"isolation must be one of {ISOLATIONS}")
+    tolerated = config.tolerated_tools
+    if not isinstance(tolerated, tuple) or not all(isinstance(t, str) and t and "," not in t
+                                                   for t in tolerated):
+        raise ConfigError("tolerated_tools must be a list of tool names without commas")
+    if not isinstance(config.session_cwd, str) or not os.path.isabs(config.session_cwd) \
+            or "\0" in config.session_cwd:
+        raise ConfigError("session_cwd must be an absolute path")
+    _int(config.max_file_tokens, "max_file_tokens", 1, 10 ** 9)
+    _number(config.sleep_s, "sleep_s", positive=False)
+    _int(config.retries, "retries", 0, 5)
+    _number(config.exit_grace_s, "exit_grace_s", positive=False)
+    if config.exit_grace_s > 600:
+        raise ConfigError("exit_grace_s must be at most 600")
+    if not isinstance(config.helper_models, tuple) or not all(isinstance(m, str) and m.strip()
+                                                              for m in config.helper_models):
+        raise ConfigError("helper_models must be a list of model ids")
+
+
+def canonical(obj: object) -> str:
+    """Canonical JSON: sorted keys, no spaces, non-ASCII kept."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def config_hash(config: Config) -> str:
+    """SHA-256 of the canonical JSON of a Config."""
+    return hashlib.sha256(canonical(config.to_dict()).encode("utf-8")).hexdigest()

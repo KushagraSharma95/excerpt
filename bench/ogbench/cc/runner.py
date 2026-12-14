@@ -1,0 +1,777 @@
+"""Runs a plan: one agent process per session, guarded, journaled and resumable.
+
+For each planned session that the journal does not show as finished, the
+runner writes the session's files, starts the agent with the locked-down
+command line and the clean environment, reads its output stream line by
+line (keeping every line, redacted, in a raw file), and stops the whole run
+at once when the parser reports a guard decision. However a session ends,
+the agent's whole process group is reaped. The runner then reads the tool
+server's log, checks that the agent showed the model exactly what the
+server returned, judges what was delivered against the question's
+evidence, scores the answer, prices the calls, and journals one `session`
+record.
+
+A run that ends on a guard decision during a session, on a version change
+or on a record that could not be written needs an answer: the next run
+refuses to start until `ack` names that stop.
+
+Exit codes: 0 when the plan is complete or the limit was reached, 3 on a
+guard stop (preflight included), 4 on two final errors in a row, 5 when the
+agent's version changed, 6 when a session record could not be written, 130
+on Ctrl-C, 143 on SIGTERM, 129 on SIGHUP.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import platform
+import re
+import select
+import signal
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+from fractions import Fraction
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+
+from .. import datasets
+from ..datasets import Doc, Question, Split
+from ..files import InputError
+from ..live import meter
+from ..live import prompts as live_prompts
+from ..live.tools import Workspace
+from ..readers import Prepared
+from . import command, guard, journal, score, stream
+from . import plan as plans
+from .spec import TOOL_NAMES, Config, PriceError, canonical, config_hash, profile, validate
+
+SERVE = Path(__file__).resolve().parent / "serve.py"
+FINAL = ("ok", "no_final_line", "max_turns", "budget")  # never run again
+RETRIED = ("error", "timeout")  # run again up to `retries` more times, then final as they are
+GRACE_S = 5.0
+EMPTY_WAIT_S = 0.5
+KILL_WAIT_S = 2.0
+DRAIN_S = 1.0
+POLL_S = 0.05
+STDERR_CHARS = 4000
+STDERR_BUFFER = 65536
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+# run_stop reason and exit code of each signal.
+SIGNAL_STOPS = {signal.SIGINT: ("interrupted", 130), signal.SIGTERM: ("signal:TERM", 143),
+                signal.SIGHUP: ("signal:HUP", 129)}
+_VERSION = re.compile(r"^\s*(\d+(?:\.\d+)+)")
+
+
+class PrepareError(InputError):
+    """The run directory or the inputs do not fit the plan."""
+
+
+class StopNotAcknowledged(InputError):
+    """The last run ended on a stop that needs an answer, and `ack` does not name it."""
+
+
+class Interrupted(KeyboardInterrupt):
+    """SIGINT, SIGTERM or SIGHUP reached the runner."""
+
+    def __init__(self, signum: int):
+        super().__init__(signum)
+        self.signum = signum
+
+
+@dataclass(frozen=True)
+class Timing:
+    """The time limit of one session, and the wait between escalating signals."""
+
+    timeout_s: float
+    grace_s: float = GRACE_S
+
+
+@dataclass
+class Inputs:
+    """What the sessions of a plan need: questions, documents, prepared documents, evidence items."""
+
+    questions: Dict[str, Question]
+    docs: Dict[str, Doc]
+    prepared: Dict[str, Prepared]
+    items: Dict[str, Optional[datasets.Item]]
+
+
+@dataclass
+class AgentRun:
+    """How one agent process ended."""
+
+    exit_code: Optional[int]
+    timed_out: bool
+    interrupted: bool
+    stderr: str
+    lingered: bool = False  # the result came, then the agent did not exit in time
+    survivors: bool = False  # a process of the agent's group outlived the reaping
+    signum: Optional[int] = None  # the signal that interrupted the session
+
+
+# ---------------------------------------------------------------- preparing the run directory
+
+def _put(path: Path, text: str) -> None:
+    """Write a file once; on later invocations its content must be the same (PrepareError otherwise)."""
+    data = text.encode("utf-8")
+    if path.exists():
+        if path.read_bytes() != data:
+            raise PrepareError(f"{path} differs from this invocation's; use a new run directory")
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def prepare_run(run_dir: Path, config: Config, plan: Dict[str, Any], split: Split) -> Inputs:
+    """Write (or check) `config.json`, `plan.json` and `docs/<path>`; build what judging and scoring need.
+
+    Idempotent and content-checked: a file written by an earlier invocation
+    must be byte for byte what this one would write.
+    """
+    if (split.dataset, split.split) != (plan["dataset"], plan["split"]):
+        raise PrepareError(f"the plan is for {plan['dataset']} {plan['split']}, the data is {split.dataset} "
+                           f"{split.split}")
+    if plan["model"] != config.model:
+        raise PrepareError(f"the plan is for {plan['model']}, the config runs {config.model}")
+    questions = {q.qid: q for q in split.questions}
+    for s in plan["sessions"]:
+        q = questions.get(s["qid"])
+        if q is None or q.doc_id != s["doc_id"] or s["doc_id"] not in split.docs:
+            raise PrepareError(f"question {s['qid']} with document {s['doc_id']} is not in the data")
+        if isinstance(s["file_tokens"], int) and s["file_tokens"] > config.max_file_tokens:
+            raise PrepareError(f"document {s['doc_id']} has {s['file_tokens']} tokens, over max_file_tokens")
+    _put(run_dir / "config.json", config.to_json() + "\n")
+    _put(run_dir / "plan.json", plans.dumps(plan))
+    docs: Dict[str, Doc] = {}
+    prepared: Dict[str, Prepared] = {}
+    items: Dict[str, Optional[datasets.Item]] = {}
+    for s in plan["sessions"]:
+        doc = split.docs[s["doc_id"]]
+        if doc.doc_id not in docs:
+            docs[doc.doc_id] = doc
+            _put(run_dir / "docs" / live_prompts.doc_path(plan["dataset"], doc.doc_id), doc.markdown)
+            prepared[doc.doc_id] = Prepared(doc)
+        if s["qid"] not in items:
+            items[s["qid"]] = datasets.prepare(questions[s["qid"]], datasets.canon(doc.markdown))[0]
+    return Inputs({s["qid"]: questions[s["qid"]] for s in plan["sessions"]}, docs, prepared, items)
+
+
+# ---------------------------------------------------------------- one agent process
+
+def _group_empty(pgid: int) -> bool:
+    """Whether no process is left in a process group (a group we may not signal counts as empty)."""
+    try:
+        os.killpg(pgid, 0)
+    except (ProcessLookupError, PermissionError):
+        return True
+    return False
+
+
+def _signal_group(pgid: int, sig: int) -> None:
+    try:
+        os.killpg(pgid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _wait_empty(proc: subprocess.Popen, seconds: float) -> bool:
+    """Wait up to `seconds` for the agent's group to empty, collecting the agent's exit status on the way."""
+    deadline = time.monotonic() + seconds
+    while True:
+        proc.poll()
+        if _group_empty(proc.pid):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
+
+
+def reap(proc: subprocess.Popen, grace_s: float, first: Optional[int] = None) -> bool:
+    """Leave no process of the agent's group alive; True when the group is empty at the end.
+
+    Without `first`: wait up to EMPTY_WAIT_S for the group to empty on its
+    own. With `first` SIGINT (the time limit): send it and wait `grace_s`.
+    Then SIGTERM to the group, wait `grace_s`, SIGKILL, wait KILL_WAIT_S.
+    Each step is skipped once the group is empty, and the steps go on
+    whether or not the group's leader has exited. SIGINT, SIGTERM and SIGHUP
+    are blocked meanwhile, so an interrupt cannot cut it short.
+    """
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+    try:
+        steps: List[Tuple[Optional[int], float]] = [(None, EMPTY_WAIT_S)] if first is None else []
+        if first == signal.SIGINT:
+            steps.append((signal.SIGINT, grace_s))
+        steps += [(signal.SIGTERM, grace_s), (signal.SIGKILL, KILL_WAIT_S)]
+        for sig, wait in steps:
+            if _wait_empty(proc, 0):
+                return True
+            if sig is not None:
+                _signal_group(proc.pid, sig)
+            if _wait_empty(proc, wait):
+                return True
+        return False
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
+
+
+def pending_signal() -> Optional[int]:
+    """A blocked SIGINT, SIGTERM or SIGHUP that is waiting, taken off the queue; None when there is none."""
+    waiting = signal.sigpending() & set(STOP_SIGNALS)
+    return int(signal.sigwait(waiting)) if waiting else None
+
+
+def _unblock() -> None:
+    """In the agent's process, before it starts: the runner's blocked signals reach the agent normally."""
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)
+
+
+class _Pipes:
+    """The agent's stdout, split into lines, and its stderr (the last STDERR_BUFFER bytes), read without blocking."""
+
+    def __init__(self, proc: subprocess.Popen):
+        self.out = proc.stdout.fileno()
+        self.err_fd = proc.stderr.fileno()
+        self.open = [self.out, self.err_fd]
+        self.buf = b""
+        self.err = bytearray()
+
+    def lines(self, wait: float) -> List[bytes]:
+        """The complete stdout lines that arrive within `wait` seconds (at the end, the rest of the last one)."""
+        if not self.open:
+            time.sleep(wait)
+            return []
+        out: List[bytes] = []
+        for fd in select.select(self.open, [], [], wait)[0]:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                self.open.remove(fd)
+                if fd == self.out and self.buf:
+                    out.append(self.buf)
+                    self.buf = b""
+            elif fd == self.err_fd:
+                self.err += chunk
+                del self.err[:-STDERR_BUFFER]
+            else:
+                parts = (self.buf + chunk).split(b"\n")
+                self.buf = parts.pop()
+                out += parts
+        return out
+
+
+def _line(data: bytes, parser: stream.Parser, raw: Any) -> bool:
+    """Keep one line in the raw file and feed it to the parser; True on a guard decision."""
+    line = data.decode("utf-8", errors="replace").rstrip("\r")
+    if not line.strip():
+        return False
+    raw.write(stream.raw_line(line) + "\n")
+    raw.flush()
+    return parser.feed(line) is not None
+
+
+def _follow(proc: subprocess.Popen, pipes: _Pipes, parser: stream.Parser, raw: Any, timing: Timing,
+            exit_grace_s: float) -> Tuple[str, Optional[int]]:
+    """Read the agent's output until something ends the session; returns (how, signal number).
+
+    `stop`: a guard decision. `signal`: SIGINT, SIGTERM or SIGHUP reached the
+    runner. `exited`: the agent exited and its output ended (or a straggler
+    kept it open for `grace_s` more). `lingered`: a result line was read and
+    the agent did not exit within `exit_grace_s`. `timeout`: no result line
+    within the time limit.
+    """
+    start = time.monotonic()
+    result_at: Optional[float] = None
+    exited_at: Optional[float] = None
+    while True:
+        signum = pending_signal()
+        if signum is not None:
+            return "signal", signum
+        now = time.monotonic()
+        if exited_at is None and proc.poll() is not None:
+            exited_at = now
+        if exited_at is not None and (pipes.out not in pipes.open or now - exited_at >= timing.grace_s):
+            return "exited", None
+        if result_at is not None and now - result_at >= exit_grace_s:
+            return "lingered", None
+        if result_at is None and now - start >= timing.timeout_s:
+            return "timeout", None
+        for data in pipes.lines(POLL_S):
+            if _line(data, parser, raw):
+                return "stop", None
+            if result_at is None and parser.result is not None:
+                result_at = time.monotonic()
+
+
+def run_agent(argv: List[str], env: Dict[str, str], cwd: str, parser: stream.Parser, raw_path: Path,
+              timing: Timing, exit_grace_s: float = 10.0, pgid_path: Optional[Path] = None) -> AgentRun:
+    """Start the agent, read its stream into the parser and the raw file, and leave none of its processes alive.
+
+    The agent runs in a new session (its own process group) with stdin from
+    /dev/null. SIGINT, SIGTERM and SIGHUP are blocked in the runner from here
+    on and looked for between reads; the caller restores them. Every way the
+    session can end goes through `reap`: at once with SIGTERM on a guard
+    decision or a signal, with SIGINT first at the time limit, after a short
+    wait otherwise. While the agent runs, `pgid_path` holds its group id; the
+    file is removed once the group is empty.
+    """
+    signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, start_new_session=True, preexec_fn=_unblock)
+    pipes = _Pipes(proc)
+    empty = False
+    try:
+        if pgid_path is not None:
+            pgid_path.write_text(f"{proc.pid}\n", encoding="ascii")
+        with open(raw_path, "w", encoding="utf-8") as raw:
+            how, signum = _follow(proc, pipes, parser, raw, timing, exit_grace_s)
+            first = {"stop": signal.SIGTERM, "signal": signal.SIGTERM, "timeout": signal.SIGINT}.get(how)
+            empty = reap(proc, timing.grace_s, first)
+            deadline = time.monotonic() + DRAIN_S
+            while pipes.open and time.monotonic() < deadline:  # what was written before the end
+                for data in pipes.lines(POLL_S):
+                    if how not in ("stop", "signal"):
+                        _line(data, parser, raw)
+    except BaseException:
+        empty = reap(proc, timing.grace_s, signal.SIGTERM)
+        raise
+    finally:
+        proc.stdout.close()
+        proc.stderr.close()
+        if pgid_path is not None and empty:
+            pgid_path.unlink(missing_ok=True)
+    return AgentRun(proc.returncode, how == "timeout", how == "signal",
+                    bytes(pipes.err).decode("utf-8", errors="replace"), lingered=how == "lingered",
+                    survivors=not empty, signum=signum)
+
+
+def stderr_text(text: str) -> str:
+    """What is kept of the agent's stderr: scrubbed (see `stream.scrub`), then the last STDERR_CHARS characters."""
+    return stream.scrub(text)[-STDERR_CHARS:]
+
+
+# ---------------------------------------------------------------- reading what happened
+
+def read_tool_log(path: Path, flags: set) -> List[Dict[str, Any]]:
+    """The tool server's log entries in order; unreadable lines are skipped with the flag `tool_log_unreadable`."""
+    if not path.exists():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            entry = None
+        if isinstance(entry, dict):
+            out.append(entry)
+        elif line.strip():
+            flags.add("tool_log_unreadable")
+    return out
+
+
+def _judgement(item: Optional[datasets.Item], text: str) -> Optional[Dict[str, Any]]:
+    if item is None:
+        return None
+    j = datasets.judge(item, text)
+    return {"hit": j.hit, "strict": j.strict, "any": j.any, "coverage": j.coverage}
+
+
+def deliveries(entries: List[Dict[str, Any]], parsed: stream.Parsed, arm: str, path: str, prepared: Prepared,
+               item: Optional[datasets.Item], flags: set) -> Dict[str, Any]:
+    """Tool calls, first and all reads with their judgements, and the fallback, from the server's log.
+
+    The tool calls keep numbers, booleans and node ids only (the query stays
+    in the tool log).
+
+    The texts the server delivered are recomputed by replaying the logged
+    successful calls on a fresh workspace (the tools are deterministic); a
+    replayed text whose SHA-256 differs from the log sets `replay_mismatch`.
+    The i-th workspace tool result in the stream must have the server's
+    chars and SHA-256 (`tool_result_altered` otherwise; `tool_log_mismatch`
+    when the counts differ).
+    """
+    workspace_ids = {u["id"] for u in parsed.tool_uses if u["name"] in TOOL_NAMES}
+    shown = [r for r in parsed.tool_results if r["tool_use_id"] in workspace_ids]
+    if len(shown) != len(entries):
+        flags.add("tool_log_mismatch")
+    ws = Workspace(arm, path, prepared)
+    calls, texts = [], []
+    for i, e in enumerate(entries):
+        text = None
+        if e.get("error") is False:
+            args = {"path": path, "query": e.get("query")} if e.get("tool") == "read_file" else {"path": path}
+            text = ws.call(e.get("tool"), args).text
+            if stream.digest(text) != e.get("sha256"):
+                flags.add("replay_mismatch")
+        texts.append(text)
+        match = None
+        if i < len(shown):
+            match = shown[i]["chars"] == e.get("chars") and shown[i]["sha256"] == e.get("sha256")
+            if not match:
+                flags.add("tool_result_altered")
+        meta = e.get("meta") if isinstance(e.get("meta"), dict) else {}
+        calls.append({"tool": stream.safe_name(e.get("tool")), "chars": _int_or_none(e.get("chars")),
+                      "tokens": _int_or_none(e.get("tokens")), "error": e.get("error") is True, "match": match,
+                      "whole": meta.get("whole") if isinstance(meta.get("whole"), bool) else None,
+                      "delivered": _ids(meta.get("delivered"))})
+    delivered = [t for t in texts if t is not None]
+    whole_by_end = ws.whole_delivered if arm == "whole" else all(n.id in ws.known for n in ws.og.view(None))
+    all_reads = {"whole": whole_by_end, "judgement": _judgement(item, "\n".join(delivered))} if delivered else None
+    first = next((i for i, e in enumerate(entries) if e.get("tool") == "read_file" and texts[i] is not None), None)
+    if first is None:
+        return {"tool_calls": calls, "first_read": None, "all_reads": all_reads, "fallback": None}
+    later = entries[first + 1:]
+    if arm == "nodes":
+        fallback = any(e.get("tool") in ("read_more", "read_file") for e in later)
+    else:
+        fallback = bool(later)
+    return {"tool_calls": calls,
+            "first_read": {"whole": calls[first]["whole"] is True, "judgement": _judgement(item, texts[first])},
+            "all_reads": all_reads, "fallback": fallback}
+
+
+def _int_or_none(value: object) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _ids(value: object) -> Optional[List[Any]]:
+    """Node ids the server reported as delivered: numbers kept, names through `stream.safe_name`."""
+    if not isinstance(value, list):
+        return None
+    return [v if isinstance(v, int) and not isinstance(v, bool) else stream.safe_name(v) for v in value]
+
+
+def status_of(parsed: stream.Parsed, agent: AgentRun) -> str:
+    """The session's status, in this order: guard, interrupted, timeout, error without an init line,
+    max_turns, budget, error, no_final_line, ok. After a result line, a lingering agent's exit code
+    does not count."""
+    if parsed.stop is not None:
+        return "guard"
+    if agent.interrupted:
+        return "interrupted"
+    if agent.timed_out:
+        return "timeout"
+    r = parsed.result
+    if parsed.init is None or r is None:
+        return "error"
+    if r["subtype"] == "error_max_turns":
+        return "max_turns"
+    if r["subtype"] == "error_max_budget_usd":
+        return "budget"
+    if r["is_error"] is True or r["subtype"] != "success" or (agent.exit_code != 0 and not agent.lingered) \
+            or "server_not_connected" in parsed.flags:
+        return "error"
+    if score.final_answer(parsed.answer_text) is None:
+        return "no_final_line"
+    return "ok"
+
+
+def price(calls: List[Dict[str, Any]], side: List[Dict[str, Any]], model: str, flags: set) -> Dict[str, Any]:
+    """Every call priced by `live.meter.price`: main-loop calls with the configured model's profile, side
+    calls with their own model's. A call without a profile gets none and sets `unpriced_call`.
+
+    `units` adds up the main-loop calls (units of different profiles do not
+    add up); `usd` adds up every priced call.
+    """
+    def one(call: Dict[str, Any], name: Optional[str]) -> Tuple[Optional[Any], Optional[meter.Metered]]:
+        try:
+            prof = profile(name)
+        except PriceError:
+            flags.add("unpriced_call")
+            return None, None
+        return prof, meter.price(stream.usage_of(call), prof)
+
+    main = [one(c, model) for c in calls]
+    units = sum((m.units for _, m in main if m is not None), Fraction(0))
+    prof = profile(model) if main and main[0][0] is not None else None
+    usd = prof.usd(units) if prof is not None else 0.0
+    side_out = []
+    for c in side:
+        p, m = one(c, c.get("model"))
+        side_out.append({"model": c.get("model"), "profile": p.name if p else None,
+                         "units": float(m.units) if m else None, "usd": p.usd(m.units) if p and m else None})
+        usd += p.usd(m.units) if p and m else 0.0
+    return {"profile": prof.name if prof else None, "units": float(units), "usd": usd,
+            "calls": [{"units": float(m.units), "usd": m.usd, "flags": list(m.flags)} if m else None
+                      for _, m in main], "side": side_out}
+
+
+def version_number(text: object) -> Optional[str]:
+    """The leading version number of a version string, or None."""
+    m = _VERSION.match(text) if isinstance(text, str) else None
+    return m.group(1) if m else None
+
+
+def needs_ack(reason: str) -> bool:
+    """Whether a run_stop reason needs an answer before the next run: a guard decision during a session,
+    a version change, or a record that could not be written."""
+    return (reason.startswith("stop:") and reason != "stop:login") or reason in ("version_changed", "record_error")
+
+
+# ---------------------------------------------------------------- the run
+
+@contextlib.contextmanager
+def _signals() -> Iterator[None]:
+    """SIGTERM and SIGHUP raise Interrupted like Ctrl-C while the run lasts (main thread only).
+
+    On the way out, signals that came in while blocked are dropped and the
+    handlers and the signal mask are put back as they were.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def handler(signum: int, _frame: object) -> None:
+        raise Interrupted(signum)
+
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+    old = {s: signal.signal(s, handler) for s in STOP_SIGNALS}
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+        for s in STOP_SIGNALS:
+            signal.signal(s, signal.SIG_IGN)  # drops a signal that is waiting
+            signal.signal(s, old[s] if old[s] is not None else signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
+def run(config: Config, plan: Dict[str, Any], split: Split, run_dir: Path, limit: Optional[int] = None,
+        log: Callable[[str], None] = print, *, ack: Optional[str] = None, _timing: Optional[Timing] = None) -> int:
+    """Run (or resume) a plan in `run_dir`; returns the exit code (see the module).
+
+    When the journal's last stop needs an answer, `ack` must name its
+    reason (StopNotAcknowledged otherwise, and nothing is written); `ack`
+    without such a stop is refused too. `_timing` is for tests only: it
+    replaces the session time limit, which the configuration keeps at 10 s
+    or more, and the grace between signals.
+    """
+    validate(config)
+    plans.validate(plan)
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
+        raise ValueError("the limit must be a positive integer")
+    run_dir = Path(run_dir).resolve()
+    run_dir.mkdir(parents=True, exist_ok=True)
+    with _signals():
+        jr = journal.Journal.open(run_dir)
+        try:
+            pending = journal.pending_stop(journal.read(run_dir)[0])
+            if pending is not None and ack != pending["reason"]:
+                raise StopNotAcknowledged(
+                    f"the last run stopped on {pending['reason']} at {pending['ts']}; once the cause is dealt with, "
+                    f"repeat the command with --ack-stop {pending['reason']}")
+            if pending is None and ack is not None:
+                raise StopNotAcknowledged(f"there is no stop to acknowledge in {run_dir}; leave out --ack-stop")
+            return _Run(config, plan, split, run_dir, limit, log, _timing or Timing(config.timeout_s), jr,
+                        ack).main()
+        finally:
+            jr.close()
+
+
+class _Run:
+    """One invocation of `run`: its state, its journal, its sessions."""
+
+    def __init__(self, config: Config, plan: Dict[str, Any], split: Split, run_dir: Path, limit: Optional[int],
+                 log: Callable[[str], None], timing: Timing, jr: journal.Journal, ack: Optional[str]):
+        self.config = config
+        self.plan = plan
+        self.split = split
+        self.run_dir = run_dir
+        self.limit = limit
+        self.log = log
+        self.timing = timing
+        self.jr = jr
+        self.ack = ack
+        self.this_run = 0
+        self.version: Optional[str] = None
+        self.env: Dict[str, str] = {}
+        self.inputs: Optional[Inputs] = None
+
+    def stop(self, reason: str, detail: str = "", code: int = 0) -> int:
+        """Write `run_stop` with the counts, print one line, and return `code`."""
+        st = journal.state(journal.read(self.run_dir)[0])
+        keys = [(s["qid"], s["arm"]) for s in self.plan["sessions"]]
+        done = sum(1 for k in keys if st.get(k, {}).get("final"))
+        record = {"type": "run_stop", "reason": reason, "detail": detail, "needs_ack": needs_ack(reason),
+                  "counts": {"this_run": self.this_run, "done": done, "left": len(keys) - done}}
+        if self.ack is not None:
+            record["acked"] = self.ack
+        self.jr.write(record)
+        self.log(stream.scrub(f"stopped: {reason}" + (f" ({detail})" if detail else "")
+                              + f"; sessions done {done} of {len(keys)}, this run {self.this_run}"))
+        return code
+
+    def main(self) -> int:
+        try:
+            try:
+                guard.ensure_session_cwd(self.config.session_cwd)
+                pre = guard.preflight(self.config)
+                self.env = command.clean_env(self.config, *guard.host_env())
+            except guard.GuardError as e:
+                return self.stop("preflight", str(e), 3)
+            try:
+                self.inputs = prepare_run(self.run_dir, self.config, self.plan, self.split)
+            except InputError as e:  # PrepareError, or a document the readers refuse
+                return self.stop("prepare", str(e), 2)
+            self.version = pre["version"]
+            start = {"type": "run_start", "protocol": self.plan["protocol"], "agent": pre["agent"],
+                     "config": self.config.to_dict(), "config_hash": config_hash(self.config),
+                     "plan_hash": plans.plan_hash(self.plan), "preflight": pre, "python": platform.python_version(),
+                     "platform": platform.platform(), "started": journal.now()}
+            if self.ack is not None:
+                start["acked"] = self.ack
+            self.jr.write(start)
+            self.log(f"preflight: agent {pre['agent']} {pre['version']}, login {pre['auth']['auth_method']}, "
+                     f"plan {pre['auth']['subscription_type']}")
+            return self._sessions()
+        except Interrupted as e:
+            return self.stop(SIGNAL_STOPS[e.signum][0], "", SIGNAL_STOPS[e.signum][1])
+        except KeyboardInterrupt:
+            return self.stop("interrupted", "", 130)
+        except Exception as e:
+            with contextlib.suppress(Exception):
+                self.stop("crash", type(e).__name__, 1)
+            raise
+
+    def _sessions(self) -> int:
+        st = journal.state(journal.read(self.run_dir)[0])
+        errors_in_a_row = 0
+        started_one = False
+        for s in self.plan["sessions"]:
+            info = st.get((s["qid"], s["arm"]), {})
+            if info.get("final"):
+                continue
+            if self.limit is not None and self.this_run >= self.limit:
+                return self.stop("limit")
+            failures = info.get("failures", 0)
+            attempt = self._next_attempt(s, info.get("last_attempt", 0))
+            while True:
+                if started_one:
+                    time.sleep(self.config.sleep_s)
+                started_one = True
+                rec = self._session(s, attempt, failures)
+                if rec["status"] == "guard":
+                    return self.stop(f"stop:{rec['stop']['reason']}", rec["stop"]["detail"], 3)
+                if rec["status"] == "interrupted":
+                    reason, code = SIGNAL_STOPS.get(rec.get("signal"), SIGNAL_STOPS[signal.SIGINT])
+                    return self.stop(reason, "", code)
+                if rec["status"] == "record_error":
+                    return self.stop("record_error", rec["error"], 6)
+                seen = version_number((rec["init"] or {}).get("version"))
+                if seen is not None and seen != self.version:
+                    return self.stop("version_changed", f"preflight {self.version}, session {seen}", 5)
+                if rec["status"] in RETRIED:
+                    failures += 1
+                    try:
+                        guard.require_subscription(guard.read_auth(self.config, self.env))
+                    except guard.GuardError as e:
+                        return self.stop("stop:login", str(e), 3)
+                if rec["final"]:
+                    break
+                attempt += 1
+            self.this_run += 1
+            errors_in_a_row = errors_in_a_row + 1 if rec["status"] in RETRIED else 0
+            if errors_in_a_row >= 2:
+                return self.stop("errors", "two sessions in a row ended as error or timeout", 4)
+        return self.stop("done")
+
+    def _next_attempt(self, s: Dict[str, Any], last: int) -> int:
+        """One more than the highest attempt in the journal or among the session directories."""
+        pattern = re.compile(rf"^{s['n']}-{s['arm']}-a(\d+)$")
+        sessions = self.run_dir / "sessions"
+        on_disk = [int(m.group(1)) for m in (pattern.match(p.name) for p in sessions.iterdir()) if m] \
+            if sessions.is_dir() else []
+        return max([last] + on_disk) + 1
+
+    def _session(self, s: Dict[str, Any], attempt: int, failures: int) -> Dict[str, Any]:
+        """Run one attempt of a planned session, write its files and its journal record, and return the record.
+
+        SIGINT, SIGTERM and SIGHUP stay blocked from the start of the agent
+        until the record is written, and for the rest of the run when one of
+        them ended the session. If the record cannot be built or written, a
+        minimal one with status `record_error` is written instead.
+        """
+        config, plan, inputs = self.config, self.plan, self.inputs
+        qid, arm, n = s["qid"], s["arm"], s["n"]
+        path = live_prompts.doc_path(plan["dataset"], s["doc_id"])
+        key = {"model": config.model, "dataset": plan["dataset"], "split": plan["split"], "qid": qid, "arm": arm}
+        nonce = live_prompts.nonce(self.run_dir.name, canonical([config.model, plan["dataset"], plan["split"],
+                                                                 qid, arm]), attempt)
+        prompt = live_prompts.question_turn(nonce, path, inputs.questions[qid])
+        sdir = self.run_dir / "sessions" / f"{n}-{arm}-a{attempt}"
+        sdir.mkdir(parents=True)
+        doc = inputs.docs[s["doc_id"]]
+        (sdir / "session.json").write_text(json.dumps({
+            "arm": arm, "path": path, "doc_id": doc.doc_id, "title": doc.title,
+            "markdown_file": str(self.run_dir / "docs" / path), "log": str(sdir / "tool-log.jsonl")},
+            indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
+        (sdir / "mcp.json").write_text(json.dumps(command.mcp_config(config, str(SERVE), str(sdir / "session.json")),
+                                                  indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
+        argv = command.argv(config, prompt, str(sdir / "mcp.json"))
+        parser = stream.Parser(config.model, config.tolerated_tools, config.helper_models)
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+        started, t0 = journal.now(), time.monotonic()
+        agent = run_agent(argv, self.env, config.session_cwd, parser, sdir / "stream.jsonl", self.timing,
+                          config.exit_grace_s, self.run_dir / journal.PGID)
+        wall = time.monotonic() - t0
+        try:
+            record = self._record(s, attempt, failures, key, nonce, sdir, parser.finish(), agent, started, wall)
+            self.jr.write(record)
+        except Exception as e:
+            record = {"type": "session", "n": n, "key": key, "doc_id": doc.doc_id, "stratum": s["stratum"],
+                      "attempt": attempt, "nonce": nonce, "status": "record_error", "final": False,
+                      "error": type(e).__name__, "started": started, "ended": journal.now()}
+            self.jr.write(record)
+        finally:
+            if not agent.interrupted:
+                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        self.log(f"session {n} {arm} attempt {attempt}: {record['status']}, {len(record.get('calls') or [])} calls, "
+                 f"{record.get('tokens_in', 0)} tokens in, {record.get('tokens_out', 0)} out, {wall:.1f} s")
+        return record
+
+    def _record(self, s: Dict[str, Any], attempt: int, failures: int, key: Dict[str, Any], nonce: str, sdir: Path,
+                 parsed: stream.Parsed, agent: AgentRun, started: str, wall: float) -> Dict[str, Any]:
+        """The session record, after writing `stderr.txt` and `answer.txt` (scrubbed)."""
+        config, inputs, qid, arm = self.config, self.inputs, s["qid"], s["arm"]
+        path = live_prompts.doc_path(self.plan["dataset"], s["doc_id"])
+        doc = inputs.docs[s["doc_id"]]
+        flags = set(parsed.flags)
+        _text_file(sdir / "stderr.txt", stderr_text(agent.stderr))
+        answer_text = stream.scrub(parsed.answer_text)
+        _text_file(sdir / "answer.txt", answer_text)
+        if answer_text != parsed.answer_text:
+            flags.add("answer_scrubbed")
+        for flag in ("lingered", "survivors"):
+            if getattr(agent, flag):
+                flags.add(flag)
+        entries = read_tool_log(sdir / "tool-log.jsonl", flags)
+        reads = deliveries(entries, parsed, arm, path, inputs.prepared[doc.doc_id], inputs.items[qid], flags)
+        status = status_of(parsed, agent)
+        if parsed.init is not None and version_number(parsed.init.get("version")) is None:
+            flags.add("no_version_in_init")
+        scored = score.score(parsed.answer_text, inputs.questions[qid].answers)
+        answer = {k: v for k, v in scored.items() if k != "final"}
+        answer.update(has_final=scored["final"] is not None, chars=len(parsed.answer_text))
+        cost = price(parsed.calls, parsed.side, config.model, flags)
+        record = {
+            "type": "session", "n": s["n"], "key": key, "doc_id": doc.doc_id, "stratum": s["stratum"],
+            "attempt": attempt, "nonce": nonce, "status": status,
+            "final": status in FINAL or (status in RETRIED and failures + 1 > config.retries),
+            "flags": sorted(flags), "started": started, "ended": journal.now(), "wall_s": round(wall, 3),
+            "exit_code": agent.exit_code, "signal": agent.signum,
+            "stop": {"reason": parsed.stop.reason, "detail": parsed.stop.detail} if parsed.stop else None,
+            "init": parsed.init, "calls": parsed.calls, "side": parsed.side, "identity": parsed.identity, **reads,
+            "answer": answer, "result": parsed.result, "price": cost,
+            "rate_limits": parsed.rate_limits, "retries": parsed.retries, "other": parsed.other,
+            "events": parsed.events, "unparsed": parsed.unparsed, "side_calls": parsed.side_calls,
+            "tokens_in": sum(c["input"] + c["write"] + c["read"] for c in parsed.calls),
+            "tokens_out": sum(c["output"] for c in parsed.calls), "shape": parsed.shape,
+        }
+        return record
+
+
+def _text_file(path: Path, text: str) -> None:
+    """Write a plain-text file; characters UTF-8 cannot hold (a lone surrogate) are written as escapes."""
+    with open(path, "w", encoding="utf-8", errors="backslashreplace") as f:
+        f.write(text)

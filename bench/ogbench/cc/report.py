@@ -1,0 +1,221 @@
+"""Reports on a run directory: status, a compact export, and a calibration summary.
+
+All three read the journal (and `plan.json`, which the runner writes) and
+build their output from whitelisted fields: numbers, booleans, the runner's
+own names, document and question ids, and names that passed
+`stream.safe_name`. None of them prints free text from a session; export
+and calibrate print no path.
+"""
+from __future__ import annotations
+
+import json
+import statistics
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from . import journal
+from .spec import ARMS, TOOL_NAMES
+
+KINDS = ("input", "write_5m", "write_1h", "read", "output")
+
+
+class ReportError(ValueError):
+    """The run directory holds nothing to report on."""
+
+
+def _read(run_dir: Path) -> Tuple[List[Dict[str, Any]], List[str]]:
+    run_dir = Path(run_dir)
+    if not (run_dir / journal.JOURNAL).exists():
+        raise ReportError(f"no journal in {run_dir}")
+    return journal.read(run_dir)
+
+
+def _plan(run_dir: Path) -> Optional[Dict[str, Any]]:
+    """The plan the runner wrote, or None when the run stopped before writing it."""
+    path = Path(run_dir) / "plan.json"
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        raise ReportError(f"{path} is not valid JSON") from None
+
+
+def _sessions(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [r for r in records if r.get("type") == "session" and isinstance(r.get("key"), dict)]
+
+
+def final_sessions(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The final record of every planned session (the first one marked final, as `journal.state` reads it), by n."""
+    out: Dict[Tuple[Any, Any], Dict[str, Any]] = {}
+    for r in _sessions(records):
+        if r.get("final") is True:
+            out.setdefault((r["key"].get("qid"), r["key"].get("arm")), r)
+    return sorted(out.values(), key=lambda r: r.get("n", 0))
+
+
+def _calls(r: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [c for c in r.get("calls") or [] if isinstance(c, dict)]
+
+
+def _kind(start: Dict[str, Any]) -> Optional[str]:
+    """The kind of agent of a run_start record; journals without the field are read from the command's shape."""
+    if start.get("agent") in ("claude", "stand-in"):
+        return start["agent"]
+    cmd = (start.get("config") or {}).get("claude_cmd")
+    return None if not isinstance(cmd, list) else "stand-in" if len(cmd) == 5 else "claude"
+
+
+def agents(records: List[Dict[str, Any]]) -> List[Optional[str]]:
+    """The kind of agent of every run_start record, in order."""
+    return [_kind(r) for r in records if r.get("type") == "run_start"]
+
+
+def status(run_dir: Path) -> Dict[str, Any]:
+    """Progress of a run: counts by status and arm, tokens by kind, price, the last rate-limit reading.
+
+    Final sessions are counted by status and arm; tokens and price add up
+    every attempt, since every attempt was spent. `complete` is true when
+    every planned session is final.
+    """
+    records, notes = _read(run_dir)
+    plan = _plan(run_dir)
+    attempts = _sessions(records)
+    finals = final_sessions(records)
+    by_status: Dict[str, Dict[str, int]] = {}
+    for r in finals:
+        arms = by_status.setdefault(str(r.get("status")), {})
+        arms[str(r["key"].get("arm"))] = arms.get(str(r["key"].get("arm")), 0) + 1
+    attempt_status: Dict[str, int] = {}
+    for r in attempts:
+        attempt_status[str(r.get("status"))] = attempt_status.get(str(r.get("status")), 0) + 1
+    tokens = {k: sum(int(c.get(k) or 0) for r in attempts for c in _calls(r)) for k in KINDS}
+    priced = [r["price"] for r in attempts if isinstance(r.get("price"), dict)]
+    rate = next((r["rate_limits"][-1] for r in reversed(attempts) if r.get("rate_limits")), None)
+    stops = [r for r in records if r.get("type") == "run_stop"]
+    planned = len(plan["sessions"]) if plan else None
+    pending = journal.pending_stop(records)
+    kinds = agents(records)
+    return {
+        "agent": kinds[-1] if kinds else None,
+        "planned": planned, "final": len(finals), "complete": planned is not None and len(finals) == planned,
+        "by_status": by_status, "attempts": attempt_status, "tokens": tokens,
+        "price": {"usd": sum(p.get("usd") or 0 for p in priced), "units": sum(p.get("units") or 0 for p in priced),
+                  "attempts_without_price": len(attempts) - len(priced)},
+        "last_rate_limit": rate,
+        "last_stop": {k: stops[-1].get(k) for k in ("reason", "detail", "ts", "needs_ack")} if stops else None,
+        "needs_ack": pending["reason"] if pending else None,
+        "agent_group": journal.agent_group(run_dir),
+        "notes": notes,
+    }
+
+
+def _round(value: object, digits: int) -> object:
+    return round(value, digits) if isinstance(value, float) else value
+
+
+def export_record(r: Dict[str, Any], agent: Optional[str] = None) -> Dict[str, Any]:
+    """The compact form of one final session (see the README for the fields)."""
+    first = r.get("first_read")
+    judged = (first or {}).get("judgement") or {}
+    tool_calls = [t for t in r.get("tool_calls") or [] if isinstance(t, dict)]
+    result = r.get("result") or {}
+    answer = r.get("answer") or {}
+    price = r.get("price") or {}
+    return {
+        "n": r.get("n"), "agent": agent, "qid": r["key"].get("qid"), "arm": r["key"].get("arm"),
+        "stratum": r.get("stratum"),
+        "status": r.get("status"), "flags": r.get("flags") or [],
+        "calls": [[c.get(k) for k in KINDS] for c in _calls(r)], "identity": r.get("identity") or [],
+        "tools": [t.get("tool") for t in tool_calls],
+        "first_read": None if first is None else {
+            "whole": first.get("whole"), "hit": judged.get("hit"), "strict": judged.get("strict"),
+            "any": judged.get("any"), "coverage": _round(judged.get("coverage"), 4)},
+        "fallback": r.get("fallback"), "tool_tokens": [t.get("tokens") for t in tool_calls],
+        "f1_final": _round(answer.get("f1_final"), 4), "f1_full": _round(answer.get("f1_full"), 4),
+        "has_final": answer.get("has_final"), "num_turns": result.get("num_turns"),
+        "total_cost_usd": result.get("total_cost_usd"), "usd": _round(price.get("usd"), 8),
+        "wall_s": r.get("wall_s"),
+    }
+
+
+def export_lines(run_dir: Path) -> List[str]:
+    """One compact JSON line per final session, in plan order."""
+    records, _ = _read(run_dir)
+    kinds = agents(records)
+    agent = kinds[-1] if kinds else None
+    return [json.dumps(export_record(r, agent), ensure_ascii=True, separators=(",", ":"))
+            for r in final_sessions(records)]
+
+
+def _spread(values: List[float]) -> Optional[Dict[str, Any]]:
+    """Count, median and range of a list of numbers; None for an empty list."""
+    if not values:
+        return None
+    return {"n": len(values), "median": _round(float(statistics.median(values)), 4),
+            "min": _round(min(values), 4), "max": _round(max(values), 4)}
+
+
+def tool_ratios(r: Dict[str, Any]) -> List[float]:
+    """Real tokens of each tool result over the server's estimate, where the record allows it.
+
+    The real count is approximate: the next call's cache write minus the
+    output of the call that asked for the tool (the write also holds the
+    tool call's framing). Only calls that asked for exactly one workspace
+    tool, and are followed by another call, count; a session whose tool log
+    and stream disagree gives nothing.
+    """
+    if "tool_log_mismatch" in (r.get("flags") or []):
+        return []
+    calls = _calls(r)
+    tools = [t for t in r.get("tool_calls") or [] if isinstance(t, dict)]
+    out, j = [], 0
+    for i, c in enumerate(calls):
+        asked = [t for t in c.get("tools") or [] if t in TOOL_NAMES]
+        if len(asked) == 1 and i + 1 < len(calls) and j < len(tools) and tools[j].get("tokens"):
+            out.append((calls[i + 1]["write"] - c["output"]) / tools[j]["tokens"])
+        j += len(asked)
+    return out
+
+
+def _summary(records: List[Dict[str, Any]]) -> Dict[str, Any]:
+    with_calls = [r for r in records if _calls(r)]
+    checks = [ok for r in with_calls for ok in r.get("identity") or []]
+    first = [_calls(r)[0] for r in with_calls]
+    return {
+        "sessions": len(with_calls),
+        "calls": _spread([len(_calls(r)) for r in with_calls]),
+        "call1_prompt": _spread([c["input"] + c["write"] + c["read"] for c in first]),
+        "written": _spread([sum(c["write"] for c in _calls(r)) for r in with_calls]),
+        "read": _spread([sum(c["read"] for c in _calls(r)) for r in with_calls]),
+        "output": _spread([sum(c["output"] for c in _calls(r)) for r in with_calls]),
+        "tool_result_ratio": _spread([x for r in with_calls for x in tool_ratios(r)]),
+        "cache_rule": {"calls": len(checks), "share": _round(sum(checks) / len(checks), 4) if checks else None},
+        "first_call_cached": {"sessions": len(first),
+                              "share": _round(sum(1 for c in first if c["read"] > 0) / len(first), 4)
+                              if first else None},
+    }
+
+
+def calibrate(run_dir: Path, allow_stand_in: bool = False) -> Dict[str, Any]:
+    """A summary for sizing a study, per arm and over all final sessions that made model calls.
+
+    A run made (in any invocation) with the stand-in agent is refused with
+    ReportError unless `allow_stand_in`, since its numbers are made up.
+
+    Medians and ranges of calls, call 1's prompt tokens, tokens written,
+    read and output per session; the ratio of real tool-result tokens to the
+    server's estimate (approximate, see `tool_ratios`); the share of calls
+    that satisfy the cache rule; how often call 1 read the prefix from the
+    cache.
+    """
+    records, _ = _read(run_dir)
+    kinds = agents(records)
+    if "claude" not in kinds or any(k != "claude" for k in kinds):
+        if not allow_stand_in:
+            raise ReportError("this run was not made with the real agent throughout (the stand-in's numbers are "
+                              "made up); calibrate refuses it unless --allow-stand-in is given")
+    finals = final_sessions(records)
+    return {"agent": sorted({str(k) for k in kinds}),
+            "arms": {arm: _summary([r for r in finals if r["key"].get("arm") == arm]) for arm in ARMS},
+            "all": _summary(finals)}

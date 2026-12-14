@@ -1099,3 +1099,271 @@ over its lookup calls and its first t later calls (`later_index`).
 The tests run everything against the fake client, and drive the real SDK against a
 stub server on the loopback interface; those tests skip when the SDK is not
 installed.
+
+## Sessions with the command-line agent
+
+`python -m ogbench cc` runs real sessions of a command-line coding agent (Claude
+Code, `claude -p`) on a subscription login and records what every session cost in
+tokens. Each question is asked twice, in two fresh sessions, once per arm. Both arms
+give the agent the same instructions, the same question turn and the same two
+tools, `read_file` and `read_more`, served by a small MCP server in this package
+(`ogbench/cc/server.py`) through the live study's workspace
+(`ogbench/live/tools.py`). Only the server behaves differently: in `whole` the first
+read delivers the whole file; in `nodes` it delivers the four sections that best
+match the agent's query, and `read_more` delivers the rest.
+
+Status: the runner has only been tested against a stand-in for the agent
+(`ogbench/cc/fake_claude.py`). It has never started the real agent. Run `check` and
+`smoke` first, and compare what they print with the assumptions at the end of this
+section.
+
+It needs Python 3.9 or later and nothing else: no package has to be installed. From
+the repository root:
+
+```
+PYTHONPATH=bench:src python3 -m ogbench cc <command> ...
+```
+
+**What it measures.** For every model call of a session: fresh input tokens, cache
+writes (5-minute and 1-hour), cache reads and output tokens, as the agent reports
+them in its output stream. Which tools the agent called and with which queries. What
+the server delivered, judged against the question's evidence as in the live study.
+Whether the agent fell back to `read_more` or to a second read. The final answer and
+its F1 against the QASPER references.
+
+**What it cannot measure.** Prices are estimates: the bench's list prices
+(`costs.PROFILES` through `live.meter.price`) times the recorded tokens. A
+subscription is not billed per token, and the agent's `total_cost_usd` is its own
+estimate. The agent's built-in system prompt and tool definitions are not visible;
+only their size shows, as the cache read or write of the first call. Calls the agent
+makes on its own (a helper model, for example) show up in `modelUsage` and in the
+agent's cost, not in the per-call records; model calls the stream shows on behalf
+of a tool call (side calls) are priced with their own model's profile. Every model of
+`init-config` has a price profile (`PROFILE_OF` in `ogbench/cc/spec.py`, matched by
+prefix, so a dated model id matches too); a call whose model has none keeps its
+tokens, gets no price and sets the flag `unpriced_call`.
+
+**Safety rules.** The person who runs the study must never be billed.
+
+- Subscription login only. Before any session, `claude auth status` must report a
+  login with `authMethod` `claude.ai`, the vendor's own API (`apiProvider` missing or
+  `firstParty`) and a plan (`subscriptionType`). The check runs again after every
+  session that ended as `error` or `timeout`. The identifying fields of that output
+  are never kept, printed or written.
+- A clean environment. The agent gets exactly `HOME`, `USER`, `LOGNAME`, `SHELL`,
+  `TERM`, `TMPDIR`, `LANG`, `PATH` (the agent's own directory and the system
+  directories) and the study variables `CLAUDE_CODE_DISABLE_CLAUDE_MDS`,
+  `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, `ENABLE_TOOL_SEARCH`,
+  `ENABLE_CLAUDEAI_MCP_SERVERS`, `MAX_MCP_OUTPUT_TOKENS`, `DISABLE_AUTOUPDATER` and,
+  unless the configuration says `default`, `CLAUDE_CODE_PROMPT_CACHE_TTL`. Nothing
+  else is inherited. Names that start with `ANTHROPIC_`, `CLAUDE_CODE_USE_`,
+  `CLAUDE_CODE_OAUTH`, `AWS_`, `GOOGLE_`, `VERTEX` or `AZURE_`, and a few more, are
+  refused even if they get in.
+- A locked command line. The agent's path must be absolute, so a bare `claude` is
+  never looked up, and the configured command is either that path alone (`claude`)
+  or the stand-in (`<python> -I <abs>/fake_claude.py --fake-scenario <file>`). Every
+  session runs with `--tools ""`, our server only (`--mcp-config` with
+  `--strict-mcp-config`), the two tools allowed, `--permission-mode dontAsk`,
+  `--max-turns`, `--max-budget-usd`, `--no-session-persistence`,
+  `--disable-slash-commands` and `--setting-sources ""` (or `--safe-mode`, or both).
+  The command line is checked against a closed list of flags before every start: an
+  unknown argument, a repeated flag, a flag without its value or with a bad value is
+  refused, and so are `--bare`, `--dangerously-skip-permissions`,
+  `--allow-dangerously-skip-permissions`, `--fallback-model`, `--settings`,
+  `--add-dir`, `--plugin-dir`, `--agents`, `--continue`, `--resume`, `-c`, `-r`,
+  `--system-prompt` and `--betas`, in any spelling (`--flag=value` included). No shell
+  is involved anywhere.
+- Stops. The run stops at once, and the agent's whole process group is killed, when
+  its stream shows an API key (`apiKeySource` other than `none`), a tool other than
+  the two and the configured `tolerated_tools` (in the init line, or as a tool call of
+  any kind, main loop or side call: `foreign_tool_call`), a missing tool, another MCP
+  server, a plugin, another model (in the init line, a main-loop message, or
+  `modelUsage` beyond `<synthetic>` and the configured `helper_models`), usage beyond
+  the plan (`overage`), extra usage switched on for the account (`overage_enabled`), a
+  reached usage limit, a line of the agent's output before its init line (`no_init`),
+  or something a guard needs in a shape the runner does not understand (`shape`: for
+  example an init line whose tools are not a list, a repeated JSON key, or an
+  unreadable line that mentions overage). Rate-limit information is looked for on
+  every line, whatever its type. A guard stop needs an answer before the run goes on
+  (see below); the stopped session then runs again with the next attempt number.
+  Every session runs in `session_cwd`, an empty directory outside any git checkout
+  (a `.DS_Store` file does not count; the preflight notes it). `check`, `smoke` and
+  `run` create that directory when it is missing.
+
+**Commands.**
+
+| Command | Does |
+| --- | --- |
+| `init-config` | writes a configuration: the agent's absolute path, the session directory, the model (`haiku`, `sonnet`, `opus`, `fable`), the cache lifetime (`5m`, `1h`, `default`) and the isolation (`sources`, `safe`, `both`) |
+| `check` | the preflight alone: the kind of agent (`claude` or `stand-in`), version, login, environment names, the command line of a session; exit 3 when it fails; `--keys` adds the key names of the login check's JSON with the type of each value, never a value, even when the login check refuses |
+| `smoke` | one session on a built-in document of six short sections (`--big N` pads it to about N tokens), then a JSON summary with a `shape` object; `--tolerate NAME ...` adds tool names to `tolerated_tools` for this session only |
+| `plan-trial` | a trial plan from QASPER train: questions round-robin over three size strata, one document each, both arms adjacent in an order fixed by the seed; `--max-file-tokens N` (default 1000000) leaves out documents above N tokens |
+| `run` | runs or resumes a plan; `--limit N` finishes at most N sessions; `--break-lock` removes a stale lock; `--ack-stop REASON` answers a stop that needs one |
+| `status` | the kind of agent, counts by status and arm, tokens by kind, price, the last rate-limit reading, the last stop, a stop waiting for `--ack-stop`, the agent's process group if one was left behind, whether the plan is complete |
+| `export` | one compact JSON line per final session |
+| `calibrate` | medians and ranges per arm for sizing a study (see below); refuses (exit 2) a run made with the stand-in unless `--allow-stand-in` is given |
+
+```
+PYTHONPATH=bench:src python3 -m ogbench cc init-config --claude /opt/homebrew/bin/claude --session-cwd ~/cc-sessions --model haiku --out cc.json
+PYTHONPATH=bench:src python3 -m ogbench cc check --config cc.json
+PYTHONPATH=bench:src python3 -m ogbench cc smoke --config cc.json --run-dir runs/smoke-nodes --arm nodes
+PYTHONPATH=bench:src python3 -m ogbench cc plan-trial --data /path/to/data --seed 1 --questions 10 --out trial.json
+PYTHONPATH=bench:src python3 -m ogbench cc run --config cc.json --plan trial.json --data /path/to/data --run-dir runs/trial --limit 4
+PYTHONPATH=bench:src python3 -m ogbench cc status --run-dir runs/trial
+PYTHONPATH=bench:src python3 -m ogbench cc export --run-dir runs/trial > trial.jsonl
+PYTHONPATH=bench:src python3 -m ogbench cc calibrate --run-dir runs/trial
+```
+
+Every command exits 2 with one line on stderr on a usage error or a refusal (a
+locked run directory, a stop that needs an answer). `run` and `smoke` exit 0 when
+the plan is complete or the limit is reached, 3 on a stop (the preflight included),
+4 when two sessions in a row ended as `error` or `timeout` after their retries, 5
+when the agent's version changed during the run, 6 when a session record could not
+be built or written, 130 on Ctrl-C, 143 on SIGTERM and 129 on SIGHUP. An unexpected
+exception writes a `run_stop` with reason `crash` and the exception's class name
+before the traceback. The configuration also sets `max_turns` (8), `max_budget_usd`
+(0.25), `timeout_s` (300, the limit for a session without a result line),
+`exit_grace_s` (10, how long the agent may stay after its result line), `retries`
+(1 more attempt after an `error` or `timeout`), `sleep_s` between sessions,
+`max_file_tokens`, `tolerated_tools`, `helper_models` (model ids that may appear in
+`modelUsage` besides the configured one) and `python_cmd`, the interpreter that
+starts the server (`python -I -B ogbench/cc/serve.py`, which finds the checkout from
+its own path and writes no bytecode into it).
+
+**Processes and signals.** The agent runs in its own process group with its
+standard input at end of file. However a session ends (exit, error, guard stop,
+time limit, signal, exception), one helper reaps the whole group: it waits up to
+0.5 s for the group to empty, then sends SIGTERM to the group, waits up to 5 s,
+sends SIGKILL and waits up to 2 s more; at the time limit SIGINT comes first, and on
+a guard stop or a signal SIGTERM is sent at once. A group that is still not empty
+sets the flag `survivors`. SIGINT, SIGTERM and SIGHUP are blocked while a session
+runs and while the helper works, so a second Ctrl-C cannot cut the cleanup short;
+`run` and `smoke` treat SIGTERM and SIGHUP like Ctrl-C (run_stop reason
+`signal:TERM`, `signal:HUP` or `interrupted`), close the journal and remove the
+lock, so the run resumes without `--break-lock`. Once the result line has been read
+the result settles the session: an agent that does not exit within `exit_grace_s`
+is reaped and gets the flag `lingered`, and its status is what the result says.
+
+**A stop that needs an answer.** A run that ended on a guard stop during a session,
+on a change of the agent's version, or on a session record that could not be written
+(`record_error`) writes `"needs_ack": true` in its `run_stop`. The next `run` refuses
+to start (exit 2, one line naming the reason and its time) until it is repeated with
+`--ack-stop <reason>` naming exactly that reason, for example
+`--ack-stop stop:foreign_tool_call`; the new `run_start` records it as `acked`. Deal
+with the cause first. Stops before any session (preflight, login check, prepare)
+and signals need no answer.
+
+**Session status.** `ok`; `no_final_line` (the answer has no `Final answer:` line);
+`max_turns`; `budget` (the agent's `--max-budget-usd`); `error` (no result line, an
+error result, a non-zero exit, or the server not connected); `timeout`; `guard` (a
+stop); `interrupted`; `record_error` (the record could not be built; a minimal one
+is written instead). The first four are final. `error` and `timeout` run again up
+to `retries` more times, each attempt with its own nonce, directory and record.
+`interrupted` sessions run again when the run is resumed, and `guard` and
+`record_error` sessions once the stop has been answered with `--ack-stop`.
+
+**Run directory.**
+
+- `config.json`, `plan.json`: written by the first invocation; a later invocation
+  must bring the same ones.
+- `docs/<dataset>/<document>.md`: the files the server reads.
+- `journal.jsonl`: `run_start` (kind of agent, configuration, hashes, preflight, and
+  `acked` after an answered stop), one `session` record per attempt, `run_stop`
+  (reason, detail, counts, `needs_ack`). Every line is ASCII JSON, redacted and
+  synced. `journal.lock` keeps a second runner out: it holds the runner's pid and
+  that process's start time (from `/bin/ps -o lstart=`), so a lock whose pid now
+  belongs to another process counts as stale and `--break-lock` removes it. Every
+  lock message ends by naming the lock file, which can be removed by hand as the
+  last resort. If the journal ends in a torn line, the next runner moves that tail
+  to `journal.tail.<N>` (the first free N) before it appends.
+- `agent.pgid`: the agent's process group id while a session runs; removed once the
+  group has been reaped. A runner killed with SIGKILL cannot clean up: it leaves
+  `journal.lock`, `agent.pgid`, the agent and its server running, and the session
+  without a record. `status` and the stale-lock message then say whether that group
+  still has a live process and print the command that stops it,
+  `kill -TERM -- -<pgid>`; they never send it themselves. After that, `run
+  --break-lock` resumes and the session runs again with the next attempt number.
+- `sessions/<n>-<arm>-a<attempt>/`: `session.json` (what the server serves),
+  `mcp.json` (how the agent starts the server), `tool-log.jsonl` (one line per tool
+  call, written by the server), `stream.jsonl` (every line of the agent's output,
+  redacted; a line that is not JSON is kept as its length only), `stderr.txt` (the
+  last 4000 characters) and `answer.txt` (the answer, scored before it was
+  scrubbed; the flag `answer_scrubbed` says that the stored text differs). The
+  stand-in also writes `observed.json`.
+
+**Identifiers, in three layers.** First, what can leave the machine: the console
+output of every command and what `status`, `export` and `calibrate` print. It is
+built from whitelists only (numbers, booleans, the runner's own words, document and
+question ids, and names that pass the name test below); the home directory at the
+start of a path is printed as `~`, and `export` and `calibrate` print no path at all.
+Second, the journal: records are built field by field from known fields, then every
+value whose key is identifying is replaced by `[redacted]` and every string is
+scrubbed. A key is identifying when, split into words at `_`, `-`, `.`, spaces and
+case changes, it holds one of `email`, `account`, `organization`, `organisation`,
+`org`, `user`, `username`, `login`, `password`, `passwd`, `secret`, `authorization`,
+`cookie`, `credential`, `credentials`, `token`, `jwt` or `scope`, or both words of
+(api, key), (session, key), (display, name), (full, name), (config, directory) or
+(config, dir); `apiKeySource` and keys with the plural `tokens` are kept. A tool,
+server, plugin or model name is shown only when it is 1 to 80 characters of
+`[A-Za-z0-9_.:-]` with no e-mail address, no UUID, no run of 20 letters and digits
+and none of those words; otherwise it is shown as `[withheld]`. Unknown keys of
+`usage` and `modelUsage` are dropped and counted. Third, the raw files (`stream.jsonl`,
+`stderr.txt`, `answer.txt`): the same key rule, and a scrub of free text that
+replaces e-mail addresses, `sk-` and `eyJ` tokens and `Bearer ...` with `[scrubbed]`
+and the home directory with `~`. That third layer is best effort: other identifiers,
+such as a name in an error message, can pass. These files stay on the machine; do
+not share a run directory, only what the commands print.
+
+The runner checks that the agent showed the model exactly what the server returned:
+the i-th tool result in the stream must have the length and SHA-256 of the i-th line
+of the tool log (flags `tool_result_altered`, `tool_log_mismatch`).
+
+**Export fields.** `n`, `agent` (`claude` or `stand-in`), `qid`, `arm`, `stratum`, `status`, `flags`; `calls`, one
+array per model call of fresh input, 5-minute writes, 1-hour writes, cache reads and
+output; `identity`, for calls 2 onwards whether the call read what the calls before
+it read and wrote; `tools`, the tool names in order; `first_read` (`whole`, `hit`,
+`strict`, `any`, `coverage`); `fallback`; `tool_tokens`, the server's estimate per
+tool result; `f1_final`, `f1_full`, `has_final` (whether the answer had a
+`Final answer:` line; the text itself stays in `answer.txt`); `num_turns` and `total_cost_usd` from
+the agent; `usd`, the bench's price; `wall_s`.
+
+**Calibration.** Only for a run made with the real agent throughout (the stand-in's
+numbers are made up; `--allow-stand-in` overrides this for testing). Per arm and
+over the final sessions that made at least one model call: the median and range of the
+number of calls, of call 1's prompt tokens, and of the tokens written, read and
+output per session; the ratio of real tool-result tokens to the server's estimate;
+the share of calls that satisfy the cache rule; how often call 1 read the prefix
+from the cache. The ratio is approximate: the real count is the next call's cache
+write minus the output of the call that asked for the tool, and that write also
+holds the tool call's own framing.
+
+**Assumptions to confirm with a smoke run.** These details of the agent are not
+documented or could not be checked here. The code reads them leniently and guards
+strictly, and each one is marked UNVERIFIED in the code.
+
+- The output stream: assistant lines arrive one per completed content block,
+  several per model call with one `message.id`; `message_start` carries the
+  input-side usage and the last `message_delta` the final output count.
+- `apiKeySource` is `none` on a subscription login, and the init line lists
+  `claude_code_version`, `tools`, `mcp_servers` with a `status`, and `plugins`.
+- `claude auth status` has the fields `loggedIn`, `apiProvider` and
+  `subscriptionType`, and the login is found with the clean environment alone.
+- The rate-limit line has the shape seen once on a subscription account
+  (`rate_limit_info` with `status`, `isUsingOverage`, `overageStatus` `rejected`,
+  `unifiedWindows` and `usageScopes`); the runner reads any object under a key that
+  contains `ratelimit`, or that has `isUsingOverage` or `overageStatus`, on any line.
+  The `shape` object of `smoke` shows what the real agent prints: line counts by
+  type, key names and value types of the init line, the result, `usage` and each
+  rate-limit object, and the values the guards look at.
+- `ENABLE_TOOL_SEARCH=false` loads the MCP tools up front;
+  `ENABLE_CLAUDEAI_MCP_SERVERS=false` keeps account connectors away;
+  `MAX_MCP_OUTPUT_TOKENS=1000000` lets a whole file through in one tool result
+  (otherwise `tool_result_altered` shows it); the `_meta` hint
+  `anthropic/maxResultSizeChars` is harmless if ignored.
+- With `--tools ""` the agent lists no built-in tool other than, perhaps,
+  `EndConversation`.
+- `--safe-mode` may also disable the MCP server given on the command line, which
+  would end every session with a `missing_tool` stop; the default isolation is
+  `sources` for that reason.
+- The agent's directory on `PATH` is enough for it to start (for example, `node`
+  sits next to `claude`).

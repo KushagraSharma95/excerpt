@@ -1,0 +1,994 @@
+"""The agent's output stream: identifier rules, a lenient parser and fail-closed guard decisions.
+
+The stream is one JSON object per line (`--output-format stream-json
+--verbose --include-partial-messages`). The parser never raises on odd
+input: unknown lines are counted, and the runner keeps every line, redacted
+and scrubbed, in a raw file. Accounting is lenient (a missing count is 0 and
+sets a flag). Guarding is strict: a field that a guard needs, in a shape the
+parser does not understand, is a stop, never a pass.
+
+What the parser keeps is built field by field from whitelists: numbers,
+booleans, fixed texts of its own, and names that pass `safe_name`.
+
+Assumptions about the stream that a smoke run on the real tool should
+confirm are marked UNVERIFIED.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import re
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+from .spec import SERVER, TOLERATED_TOOLS, TOOL_NAMES
+
+REDACTED = "[redacted]"
+WITHHELD = "[withheld]"
+SCRUBBED = "[scrubbed]"
+SYNTHETIC = "<synthetic>"  # the model name of a message the agent made up locally (an error text, say)
+STOP_REASONS = ("api_key", "foreign_tool", "missing_tool", "foreign_server", "plugins_loaded", "wrong_model",
+                "foreign_tool_call", "model_changed", "overage", "overage_enabled", "limit_reached", "no_init",
+                "shape")
+LIMIT_ORDER = ("overage", "overage_enabled", "limit_reached", "shape")  # the first that applies is the stop
+MAX_NESTING = 100
+
+# Key rule: a key whose words match is redacted, whatever its value.
+SENSITIVE_WORDS = frozenset(("email", "account", "organization", "organisation", "org", "user", "username", "login",
+                             "password", "passwd", "secret", "authorization", "cookie", "credential", "credentials",
+                             "token", "jwt", "scope"))
+SENSITIVE_PAIRS = (("api", "key"), ("session", "key"), ("display", "name"), ("full", "name"), ("config", "directory"),
+                   ("config", "dir"))
+SENSITIVE_JOINED = frozenset(("emailaddress", "displayname", "fullname", "apikey", "accesstoken", "refreshtoken",
+                              "sessionkey", "configdirectory"))
+_SEPARATORS = re.compile(r"[_\-.\s]+")
+_WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,80}")
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+_UUID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
+_LONG_RUN = re.compile(r"[A-Za-z0-9]{20,}")
+_SLUG = re.compile(r"[a-z_]{1,40}")
+_SCRUB = re.compile(_EMAIL.pattern + r"|\bsk-[A-Za-z0-9_-]{5,}|\beyJ[A-Za-z0-9_.+/=-]{5,}|(?i:\bbearer\s+\S+)")
+
+# Usage fields kept from the stream (numbers only); anything else is dropped and counted.
+USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+USAGE_NESTED = {"cache_creation": ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"),
+                "server_tool_use": ("web_search_requests", "web_fetch_requests")}
+MODEL_USAGE_FIELDS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens",
+                      "webSearchRequests", "webFetchRequests", "costUSD", "contextWindow", "maxOutputTokens")
+SPLIT_KEYS = USAGE_NESTED["cache_creation"]
+# Rate-limit fields kept, by normalised name; the same for each window of `unifiedWindows`.
+LIMIT_FIELDS = {"status": "status", "ratelimittype": "rateLimitType", "resetsat": "resetsAt",
+                "utilization": "utilization", "isusingoverage": "isUsingOverage", "overagestatus": "overageStatus",
+                "overagedisabledreason": "overageDisabledReason", "surpassedthreshold": "surpassedThreshold"}
+
+
+# ---------------------------------------------------------------- identifiers
+
+def words(key: str) -> List[str]:
+    """A key split into lower-case words at `_`, `-`, `.`, white space and case changes."""
+    out: List[str] = []
+    for part in _SEPARATORS.split(key):
+        out += [w.lower() for w in _WORDS.findall(part)]
+    return out
+
+
+def sensitive(key: str) -> bool:
+    """Whether the key rule redacts the value of `key` (see the module's word lists)."""
+    ws = words(key)
+    joined = "".join(ws)
+    if joined == "apikeysource" or "tokens" in ws:
+        return False
+    if any(w in SENSITIVE_WORDS for w in ws) or any(a in ws and b in ws for a, b in SENSITIVE_PAIRS):
+        return True
+    return _SEPARATORS.sub("", key).lower() in SENSITIVE_JOINED or joined in SENSITIVE_JOINED
+
+
+def safe_name(text: object, key: bool = False) -> str:
+    """`text` itself when it is a plain short name that cannot be an identifier, else "[withheld]".
+
+    A plain short name: a string of 1 to 80 characters from `[A-Za-z0-9_.:-]`
+    with no e-mail address, no UUID, no run of 20 or more letters and digits,
+    and (unless `key`: the name of a JSON key, whose value is never shown) no
+    word of the key rule.
+    """
+    if isinstance(text, str) and _NAME.fullmatch(text) and not _EMAIL.search(text) and not _UUID.search(text) \
+            and not _LONG_RUN.search(text) and (key or not sensitive(text)):
+        return text
+    return WITHHELD
+
+
+def home_dir() -> str:
+    """The home directory as `~` stands for it, or "" when there is none worth replacing."""
+    home = os.path.expanduser("~")
+    return home.rstrip("/") if os.path.isabs(home) and home.rstrip("/") else ""
+
+
+def scrub(text: str) -> str:
+    """Free text with e-mail addresses, `sk-` and `eyJ` tokens and `Bearer ...` replaced by "[scrubbed]",
+    and the home directory replaced by `~`. Best effort: other identifiers can pass."""
+    out = _SCRUB.sub(SCRUBBED, text)
+    home = home_dir()
+    if home:
+        out = re.sub(re.escape(home) + r"(?![A-Za-z0-9._-])", "~", out)
+    return out
+
+
+def redact(obj: Any) -> Any:
+    """A deep copy of `obj` with the key rule and the value scrub applied.
+
+    The value of a key that `sensitive` matches becomes "[redacted]",
+    whatever its type, at any depth and inside lists; every other string,
+    keys included, goes through `scrub`.
+    """
+    if isinstance(obj, dict):
+        return {(scrub(k) if isinstance(k, str) else k): (REDACTED if isinstance(k, str) and sensitive(k)
+                                                          else redact(v)) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [redact(v) for v in obj]
+    if isinstance(obj, str):
+        return scrub(obj)
+    return obj
+
+
+def slug(value: object) -> Optional[str]:
+    """A short lower-case word made of letters and `_` as it is; any other value present is "other"."""
+    if value is None:
+        return None
+    return value if isinstance(value, str) and _SLUG.fullmatch(value) else "other"
+
+
+def _shown(value: object) -> str:
+    """A value for a stop's detail: missing, a quoted safe name, or withheld."""
+    if value is None:
+        return "missing"
+    return repr(safe_name(value)) if isinstance(value, str) else "a withheld value"
+
+
+# ---------------------------------------------------------------- reading lines
+
+def _nesting(obj: Any) -> int:
+    """How deeply lists and objects nest in a parsed JSON value (iteratively, so any depth is safe)."""
+    deepest, stack = 0, [(obj, 1)]
+    while stack:
+        value, depth = stack.pop()
+        if isinstance(value, (dict, list)):
+            deepest = max(deepest, depth)
+            stack.extend((v, depth + 1) for v in (value.values() if isinstance(value, dict) else value))
+    return deepest
+
+
+def load(text: str) -> Tuple[Optional[dict], Set[str]]:
+    """(the JSON object in `text` or None, marks).
+
+    Numbers that are not finite (NaN, Infinity, an overflowing literal) are
+    read as null with the mark `nonfinite_number`; an object that repeats a
+    key gets the mark `duplicate_key`. Text that is not a JSON object, or
+    nests deeper than MAX_NESTING, gives None.
+    """
+    marks: Set[str] = set()
+
+    def constant(_name: str) -> None:
+        marks.add("nonfinite_number")
+
+    def number(literal: str) -> Optional[float]:
+        value = float(literal)
+        if math.isfinite(value):
+            return value
+        marks.add("nonfinite_number")
+        return None
+
+    def pairs(items: List[Tuple[str, Any]]) -> dict:
+        obj = dict(items)
+        if len(obj) != len(items):
+            marks.add("duplicate_key")
+        return obj
+
+    try:
+        obj = json.loads(text, parse_constant=constant, parse_float=number, object_pairs_hook=pairs)
+    except (ValueError, RecursionError):
+        return None, marks
+    if not isinstance(obj, dict) or _nesting(obj) > MAX_NESTING:
+        return None, marks
+    return obj, marks
+
+
+def raw_line(line: str) -> str:
+    """The line to keep in the raw stream file: the object with `redact` applied, as ASCII JSON.
+
+    A line that is not a JSON object is kept only as its length,
+    `{"type":"_unparsed","chars":N}`, since its text could hold anything.
+    """
+    obj, _ = load(line)
+    if obj is None:
+        return json.dumps({"type": "_unparsed", "chars": len(line)})
+    return json.dumps(redact(obj), ensure_ascii=True, separators=(",", ":"))
+
+
+def json_type(value: object) -> str:
+    """The JSON type of a value: str, int, float, bool, null, list or object."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "bool"
+    return {int: "int", float: "float", str: "str", list: "list", dict: "object"}.get(type(value), "other")
+
+
+def key_types(obj: object, nested: bool, prefix: str = "", depth: int = 0) -> Dict[str, str]:
+    """Key names of an object with the type of each value; with `nested`, names inside objects as `a.b`.
+
+    Every name goes through `safe_name`; values are never kept.
+    """
+    out: Dict[str, str] = {}
+    if not isinstance(obj, dict) or depth > MAX_NESTING:
+        return out
+    for k, v in obj.items():
+        name = prefix + safe_name(k, key=True)
+        out[name] = json_type(v)
+        if nested and isinstance(v, dict):
+            out.update(key_types(v, True, name + ".", depth + 1))
+    return dict(sorted(out.items()))
+
+
+# ---------------------------------------------------------------- rate limits
+
+def _norm(key: object) -> str:
+    return key.lower().replace("_", "").replace("-", "") if isinstance(key, str) else ""
+
+
+def _as_object(value: object) -> Optional[dict]:
+    """An object, or a string that holds a JSON object, as that object."""
+    if isinstance(value, dict):
+        return value
+    return load(value)[0] if isinstance(value, str) else None
+
+
+def _limit_objects(line: dict) -> Tuple[List[dict], bool]:
+    """(the rate-limit objects of a line, whether a value under a rate-limit key could not be read).
+
+    A rate-limit object is an object under a key whose normalised name
+    contains `ratelimit` (a string holding a JSON object counts as that
+    object), or an object with a key that normalises to `isusingoverage` or
+    `overagestatus`. A null under such a key is absent.
+    """
+    found: List[dict] = []
+    bad = False
+    stack: List[Tuple[Any, int]] = [(line, 0)]
+    while stack:
+        value, depth = stack.pop()
+        if depth > 2 * MAX_NESTING:
+            bad = True
+        elif isinstance(value, list):
+            stack.extend((v, depth + 1) for v in value)
+        elif isinstance(value, dict):
+            if any(_norm(k) in ("isusingoverage", "overagestatus") for k in value):
+                found.append(value)
+                continue
+            for k, v in value.items():
+                if "ratelimit" not in _norm(k):
+                    stack.append((v, depth + 1))
+                    continue
+                for item in (v if isinstance(v, list) else [v]):
+                    obj = _as_object(item)
+                    if obj is not None:
+                        found.append(obj)
+                    elif item is not None:
+                        bad = True
+    return found, bad
+
+
+def _truth(value: object) -> Optional[bool]:
+    """True or False for a yes/no value (booleans, numbers, true/yes/1, false/no/0); None when not understood."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        v = value.strip().lower()
+        if v in ("true", "yes", "1"):
+            return True
+        if v in ("false", "no", "0"):
+            return False
+    return None
+
+
+def _limit_problems(info: dict) -> Set[str]:
+    """The stop reasons a rate-limit object calls for, reading it at any depth (see LIMIT_ORDER)."""
+    out: Set[str] = set()
+    stack: List[Tuple[Any, int]] = [(info, 0)]
+    while stack:
+        value, depth = stack.pop()
+        if depth > 2 * MAX_NESTING:
+            out.add("shape")
+        elif isinstance(value, list):
+            stack.extend((v, depth + 1) for v in value)
+        elif isinstance(value, dict):
+            for k, v in value.items():
+                n = _norm(k)
+                if n in ("isusingoverage", "atlimit"):
+                    truth = _truth(v)
+                    if truth is None:
+                        out.add("shape")
+                    elif truth:
+                        out.add("overage" if n == "isusingoverage" else "limit_reached")
+                elif n == "overagestatus":
+                    if not isinstance(v, str):
+                        out.add("shape")
+                    elif v.lower() != "rejected":
+                        out.add("overage_enabled")
+                elif n == "status":
+                    if not isinstance(v, str):
+                        out.add("shape")
+                    elif not v.lower().startswith("allowed"):
+                        out.add("limit_reached")
+                inner = _as_object(v) if "ratelimit" in n and isinstance(v, str) else None
+                stack.append((inner if inner is not None else v, depth + 1))
+    return out
+
+
+def _limit_fields(obj: dict) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for k, v in obj.items():
+        name = LIMIT_FIELDS.get(_norm(k))
+        if name == "overageDisabledReason":
+            out[name] = slug(v)
+        elif name is not None and (v is None or isinstance(v, bool) or
+                                   (isinstance(v, (int, float)) and math.isfinite(v))):
+            out[name] = v
+        elif name is not None and isinstance(v, str):
+            out[name] = safe_name(v)
+    return dict(sorted(out.items()))
+
+
+def limit_record(info: dict) -> Dict[str, Any]:
+    """The whitelisted fields of a rate-limit object and of each of its `unifiedWindows`."""
+    out = _limit_fields(info)
+    for k, v in info.items():
+        if _norm(k) == "unifiedwindows" and isinstance(v, dict):
+            out["unifiedWindows"] = {safe_name(name): _limit_fields(w) for name, w in v.items()
+                                     if isinstance(w, dict)}
+    return out
+
+
+# ---------------------------------------------------------------- usage
+
+def _number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _kept(obj: object, names: Sequence[str], nested: Dict[str, Sequence[str]]) -> Tuple[Dict[str, Any], int]:
+    """(the numeric fields of `names` and of `nested` objects, how many other keys were dropped)."""
+    if not isinstance(obj, dict):
+        return {}, 0
+    out: Dict[str, Any] = {}
+    dropped = 0
+    for k, v in obj.items():
+        if k in names and _number(v):
+            out[k] = v
+        elif k in nested and isinstance(v, dict):
+            out[k], n = _kept(v, nested[k], {})
+            dropped += n
+        else:
+            dropped += 1
+    return out, dropped
+
+
+def _count(usage: dict, key: str, flags: Set[str]) -> int:
+    """A usage count; a missing count is 0, an unreadable one is 0 with the flag `usage_unreadable`."""
+    value = usage.get(key)
+    if value is None:
+        return 0
+    if not _is_count(value):
+        flags.add("usage_unreadable")
+        return 0
+    return value
+
+
+def _is_count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _input_side(usage: dict, flags: Set[str]) -> Tuple[int, int, int]:
+    """(input, cache writes, cache reads) of a usage block."""
+    return (_count(usage, "input_tokens", flags), _count(usage, "cache_creation_input_tokens", flags),
+            _count(usage, "cache_read_input_tokens", flags))
+
+
+def _split(usage: dict, write: int, flags: Set[str]) -> Tuple[int, int]:
+    """(5-minute writes, 1-hour writes), with the convention of `live.meter.price`.
+
+    Without a `cache_creation` split every write counts as a 5-minute write
+    (flag `no_breakdown`); a split that does not add up to the total is
+    flagged `creation_breakdown_mismatch` and the larger reading is kept.
+    """
+    split = usage.get("cache_creation")
+    if not isinstance(split, dict):
+        if write:
+            flags.add("no_breakdown")
+        return write, 0
+    w5, w1 = (_count(split, k, flags) for k in SPLIT_KEYS)
+    if w5 + w1 != write:
+        flags.add("creation_breakdown_mismatch")
+        w5 = max(w5, write - w1)
+    return w5, w1
+
+
+def _merged(start: dict, delta: dict, flags: Set[str]) -> dict:
+    """The message_start usage with the input-side counts that message_delta repeats.
+
+    Newer API versions repeat the input-side counts in message_delta. Of each
+    pair the larger is kept, and the flag `delta_input_differs` is set when
+    a pair differs.
+    """
+    merged = dict(start)
+    for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
+        if key in delta:
+            a, b = _count(start, key, flags), _count(delta, key, flags)
+            if a != b:
+                flags.add("delta_input_differs")
+            merged[key] = max(a, b)
+    if isinstance(delta.get("cache_creation"), dict):
+        old = start.get("cache_creation") if isinstance(start.get("cache_creation"), dict) else {}
+        new = delta["cache_creation"]
+        if any(_count(old, k, flags) != _count(new, k, flags) for k in SPLIT_KEYS):
+            flags.add("delta_input_differs")
+        merged["cache_creation"] = {k: max(_count(old, k, flags), _count(new, k, flags)) for k in SPLIT_KEYS}
+    return merged
+
+
+def usage_of(call: Dict[str, Any]) -> Dict[str, Any]:
+    """A call's usage in the API's shape, for `live.meter.price`; no split when the call had none."""
+    usage: Dict[str, Any] = {"input_tokens": call["input"], "output_tokens": call["output"],
+                             "cache_creation_input_tokens": call["write"],
+                             "cache_read_input_tokens": call["read"]}
+    if "no_breakdown" not in call["flags"]:
+        usage["cache_creation"] = dict(zip(SPLIT_KEYS, (call["write_5m"], call["write_1h"])))
+    return usage
+
+
+def _text_of(content: object) -> str:
+    """The text of a tool result: a plain string, or every text part joined with a newline."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(str(p.get("text") or "") for p in content
+                         if isinstance(p, dict) and p.get("type") == "text")
+    return ""
+
+
+def digest(text: str) -> str:
+    """SHA-256 of a text's UTF-8 bytes (a lone surrogate is encoded as it stands, not refused)."""
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+# ---------------------------------------------------------------- the parser
+
+@dataclass(frozen=True)
+class Stop:
+    """A guard decision: the runner kills the agent and ends the run."""
+
+    reason: str
+    detail: str
+
+
+@dataclass
+class Parsed:
+    """Everything the parser read from one session's stream, as whitelisted records."""
+
+    init: Optional[Dict[str, Any]]
+    calls: List[Dict[str, Any]]
+    side: List[Dict[str, Any]]
+    tool_uses: List[Dict[str, Any]]
+    tool_results: List[Dict[str, Any]]
+    answer_text: str
+    result: Optional[Dict[str, Any]]
+    retries: List[Dict[str, Any]]
+    rate_limits: List[Dict[str, Any]]
+    other: Dict[str, int]
+    events: Dict[str, int]
+    unparsed: int
+    side_calls: int
+    flags: List[str]
+    identity: List[bool]
+    stop: Optional[Stop]
+    shape: Dict[str, Any]
+
+
+@dataclass
+class _Call:
+    """What the stream said about one model call."""
+
+    start_usage: Optional[dict] = None  # from message_start
+    delta_usage: dict = field(default_factory=dict)  # merged from every message_delta
+    stop_reason: Optional[str] = None
+    model: Optional[str] = None
+    assistant_usages: List[dict] = field(default_factory=list)
+    assistant_lines: int = 0
+    tools: List[str] = field(default_factory=list)  # from assistant lines
+    texts: Dict[Tuple[int, str], str] = field(default_factory=dict)  # (position, text): a block sent again is kept once
+    thinking: int = 0
+    stream_tools: List[str] = field(default_factory=list)  # from content_block_start events
+    stream_texts: Dict[int, List[str]] = field(default_factory=dict)  # block index: pieces
+    stream_thinking: int = 0
+
+
+Key = Tuple[Optional[str], object]  # (parent tool use id or None, message id or the number of an id-less call)
+
+
+class Parser:
+    """Reads one session's stream line by line.
+
+    `feed(line)` returns a Stop the first time a guard decision is made and
+    None otherwise; `finish()` returns the Parsed record. Neither raises on
+    odd input.
+    """
+
+    def __init__(self, model: str, tolerated: Sequence[str] = TOLERATED_TOOLS, helper_models: Sequence[str] = ()):
+        self.model = model
+        self.tolerated = tuple(tolerated)
+        self.helper_models = tuple(helper_models)
+        self.init: Optional[Dict[str, Any]] = None
+        self.stop: Optional[Stop] = None
+        self.flags: Set[str] = set()
+        self.other: Dict[str, int] = {}
+        self.events: Dict[str, int] = {}
+        self.unparsed = 0
+        self.result: Optional[Dict[str, Any]] = None
+        self.result_text: Optional[str] = None
+        self.retries: List[Dict[str, Any]] = []
+        self.rate_limits: List[Dict[str, Any]] = []
+        self.tool_uses: List[Dict[str, Any]] = []
+        self.tool_results: List[Dict[str, Any]] = []
+        self._calls: Dict[Key, _Call] = {}
+        self._order: List[Key] = []
+        self._open: Dict[Optional[str], Key] = {}  # parent -> the call whose stream events are open
+        self._alias: Dict[Key, Key] = {}
+        self._started: Set[Tuple[Optional[str], str]] = set()  # (parent, message id) of every message_start
+        self._uses: Set[str] = set()
+        self._uuids: Set[str] = set()
+        self._anonymous = 0
+        self._ids_matched: Optional[bool] = None
+        self._shape: Dict[str, Any] = {"lines": {}, "init_keys": None, "result_keys": None, "usage_keys": {},
+                                       "rate_limit_keys": [], "init": None, "model_usage_models": []}
+
+    # -- feeding
+
+    def feed(self, line: str) -> Optional[Stop]:
+        """Read one line. Returns a Stop the first time a guard decision is made, else None."""
+        if not line.strip():
+            return None
+        obj, marks = load(line)
+        found: Optional[Stop] = None
+        if obj is None:
+            self.unparsed += 1
+            self._tally("_unreadable")
+            if "overage" in line.lower():
+                found = Stop("shape", "a line that is not a readable JSON object mentions overage")
+        else:
+            self.flags.update(marks - {"duplicate_key"})
+            found = self._read(obj)
+            if "duplicate_key" in marks:
+                found = found or Stop("shape", "a line repeats a key")
+        if found is not None and self.stop is None:
+            self.stop = found
+            return found
+        return None
+
+    def _tally(self, name: str) -> None:
+        lines = self._shape["lines"]
+        lines[name] = lines.get(name, 0) + 1
+
+    def _read(self, obj: dict) -> Optional[Stop]:
+        kind = obj.get("type")
+        subtype = obj.get("subtype")
+        # Line types are names of the stream's own vocabulary (`user` among them), so the word rule is off.
+        name = f"{safe_name(kind, True)}/{safe_name(subtype, True)}" if isinstance(subtype, str) \
+            else safe_name(str(kind), True)
+        self._tally(name)
+        found = self._rate_limits(obj)
+        if kind in ("result", "assistant", "user", "stream_event") and self.init is None:
+            found = found or Stop("no_init", f"a {kind} line came before the init line")
+        if kind == "system" and subtype == "init":
+            found = found or self._init(obj)
+        elif kind == "assistant":
+            found = found or self._assistant(obj)
+        elif kind == "stream_event":
+            found = found or self._event(obj)
+        elif kind == "user":
+            self._user(obj)
+        elif kind == "result":
+            found = found or self._result(obj)
+        else:
+            self.other[name] = self.other.get(name, 0) + 1
+            if kind == "system" and subtype == "api_retry":
+                status = obj.get("error_status")
+                self.retries.append({"attempt": obj.get("attempt") if _is_count(obj.get("attempt")) else None,
+                                     "error_status": status if _is_count(status) else None,
+                                     "error": slug(obj.get("error"))})
+        return found
+
+    def _rate_limits(self, obj: dict) -> Optional[Stop]:
+        infos, bad = _limit_objects(obj)
+        problems = {"shape"} if bad else set()
+        for info in infos:
+            self.rate_limits.append(limit_record(info))
+            self._shape["rate_limit_keys"].append(key_types(info, True))
+            problems |= _limit_problems(info)
+        reason = next((r for r in LIMIT_ORDER if r in problems), None)
+        details = {"overage": "the agent reports usage beyond the plan (isUsingOverage)",
+                   "overage_enabled": "extra usage is switched on for the account (overageStatus is not rejected)",
+                   "limit_reached": "the plan's usage limit is reached",
+                   "shape": "rate-limit information in a shape the runner does not understand"}
+        return Stop(reason, details[reason]) if reason else None
+
+    # -- init
+
+    def _init(self, obj: dict) -> Optional[Stop]:
+        if self.init is not None:
+            self.flags.add("init_repeated")
+        tools = obj.get("tools")
+        tools_ok = isinstance(tools, list) and all(isinstance(t, str) for t in tools)
+        servers, servers_ok = _servers(obj.get("mcp_servers"))
+        plugins = obj.get("plugins")
+        errors = obj.get("mcp_server_errors")
+        init = {
+            "model": safe_name(obj.get("model")),
+            "tools": [safe_name(t) for t in tools] if isinstance(tools, list) else [],
+            "mcp_servers": [{"name": safe_name(n), "status": None if s is None else safe_name(s)} for n, s in servers],
+            "plugins": [_plugin(p) for p in plugins] if isinstance(plugins, list) else [],
+            "plugin_errors": _length(obj.get("plugin_errors")) or 0,
+            "mcp_server_errors": [{"name": safe_name(e.get("name")), "type": safe_name(e.get("type"))}
+                                  for e in (errors if isinstance(errors, list) else []) if isinstance(e, dict)],
+            "permission_mode": safe_name(obj.get("permissionMode")),
+            "api_key_source": safe_name(obj.get("apiKeySource")),
+            "version": safe_name(obj.get("claude_code_version")),
+            "slash_commands": _length(obj.get("slash_commands")),
+            "skills": _length(obj.get("skills")),
+            "agents": _length(obj.get("agents")),
+        }
+        if self.init is None:
+            self.init = init
+            self._shape["init_keys"] = key_types(obj, False)
+            self._shape["init"] = {
+                "model": init["model"], "apiKeySource": init["api_key_source"],
+                "permissionMode": init["permission_mode"], "tools": init["tools"],
+                "servers": [[s["name"], s["status"]] for s in init["mcp_servers"]],
+                "plugins": _length(plugins), "agents": init["agents"], "skills": init["skills"],
+                "slash_commands": init["slash_commands"], "version": init["version"]}
+        workspace = [s for n, s in servers if n == SERVER]
+        if not workspace or any(s != "connected" for s in workspace):
+            self.flags.add("server_not_connected")
+        if obj.get("permissionMode") != "dontAsk":
+            self.flags.add("permission_mode_differs")
+        source = obj.get("apiKeySource")
+        if source != "none":
+            return Stop("api_key", f"apiKeySource is {_shown(source)}, not 'none'")
+        if not tools_ok:
+            return Stop("shape", "the init line's tools are not a list of names")
+        allowed = set(TOOL_NAMES) | set(self.tolerated)
+        foreign = sorted({safe_name(t) for t in tools if t not in allowed})
+        if foreign:
+            return Stop("foreign_tool", "tools outside the workspace: " + ", ".join(foreign))
+        missing = sorted(t for t in TOOL_NAMES if t not in tools)
+        if missing:
+            return Stop("missing_tool", "workspace tools not listed: " + ", ".join(missing))
+        other = sorted({safe_name(n) for n, _ in servers if isinstance(n, str) and n != SERVER})
+        if other:
+            return Stop("foreign_server", "MCP servers other than the workspace: " + ", ".join(other))
+        if not servers_ok:
+            return Stop("shape", "the init line's MCP servers are in a shape the runner does not understand")
+        if not isinstance(plugins, list):
+            return Stop("shape", "the init line's plugins are not a list")
+        if plugins:
+            return Stop("plugins_loaded", "plugins: " + ", ".join(sorted(init["plugins"])))
+        model = obj.get("model")
+        if not isinstance(model, str) or not model.startswith(self.model):
+            return Stop("wrong_model", f"the session runs model {_shown(model)}, not {self.model}")
+        return None
+
+    # -- calls
+
+    def _tool_blocks(self, blocks: object) -> Optional[Stop]:
+        """The guard on tool calls: every block whose type ends in `tool_use` names a workspace tool."""
+        for b in blocks if isinstance(blocks, list) else []:
+            if not isinstance(b, dict) or not isinstance(b.get("type"), str) or not b["type"].endswith("tool_use"):
+                continue
+            name = b.get("name")
+            if name in TOOL_NAMES:
+                continue
+            if name in self.tolerated:
+                self.flags.add("tolerated_tool_called")
+                continue
+            return Stop("foreign_tool_call", "the model called a tool outside the workspace: "
+                        + (safe_name(name) if isinstance(name, str) and name else "a tool without a name"))
+        return None
+
+    def _model_stop(self, model: object) -> Optional[Stop]:
+        if isinstance(model, str) and model.startswith(self.model):
+            return None
+        return Stop("model_changed", f"a call of the main loop ran on model {_shown(model)}, not {self.model}")
+
+    def _key(self, parent: Optional[str], mid: object, assistant: bool) -> Key:
+        """The key of a call, opening it in order on first sight.
+
+        An assistant line without an id, or with an id never seen, that comes
+        while a call opened by an id-less message_start is open belongs to
+        that call.
+        """
+        open_key = self._open.get(parent)
+        if not isinstance(mid, str) or not mid:
+            self.flags.add("message_without_id")
+            if assistant and open_key is not None:
+                return open_key
+            self._anonymous += 1
+            key: Key = (parent, self._anonymous)
+        else:
+            key = self._alias.get((parent, mid), (parent, mid))
+            if key not in self._calls and assistant and open_key is not None and isinstance(open_key[1], int):
+                self._alias[key] = open_key
+                return open_key
+        if key not in self._calls:
+            self._calls[key] = _Call()
+            self._order.append(key)
+        return key
+
+    def _event(self, obj: dict) -> Optional[Stop]:
+        event = obj.get("event")
+        if not isinstance(event, dict):
+            self.other["stream_event/?"] = self.other.get("stream_event/?", 0) + 1
+            return None
+        etype = event.get("type")
+        name = safe_name(etype)
+        self.events[name] = self.events.get(name, 0) + 1
+        parent = obj.get("parent_tool_use_id")
+        parent = None if parent is None else str(parent)
+        block = event.get("content_block") if etype == "content_block_start" else None
+        found = self._tool_blocks([block])
+        if etype == "message_start":
+            message = event.get("message") if isinstance(event.get("message"), dict) else {}
+            model = message.get("model")
+            if model == SYNTHETIC:
+                self.flags.add("synthetic_message")
+                return found
+            if parent is None:
+                found = found or self._model_stop(model)
+            key = self._key(parent, message.get("id"), False)
+            if isinstance(message.get("id"), str):
+                self._started.add((parent, message["id"]))
+            self._open[parent] = key
+            c = self._calls[key]
+            c.start_usage = message.get("usage") if isinstance(message.get("usage"), dict) else {}
+            c.model = model if isinstance(model, str) else c.model
+            return found
+        key = self._open.get(parent)
+        if key is None:
+            return found
+        c = self._calls[key]
+        index = event.get("index") if _is_count(event.get("index")) else -1
+        if etype == "message_delta":
+            usage = event.get("usage") if isinstance(event.get("usage"), dict) else {}
+            if "output_tokens" in usage and not _is_count(usage["output_tokens"]):
+                self.flags.add("usage_unreadable")
+            c.delta_usage.update({k: v for k, v in usage.items() if k != "output_tokens" or _is_count(v)})
+            delta = event.get("delta")
+            if isinstance(delta, dict) and isinstance(delta.get("stop_reason"), str):
+                c.stop_reason = delta["stop_reason"]
+        elif etype == "content_block_start" and isinstance(block, dict):
+            if isinstance(block.get("type"), str) and block["type"].endswith("tool_use"):
+                c.stream_tools.append(safe_name(block.get("name")))
+            elif block.get("type") in ("thinking", "redacted_thinking"):
+                c.stream_thinking += 1
+            elif block.get("type") == "text":
+                c.stream_texts[index] = [str(block.get("text") or "")]
+        elif etype == "content_block_delta":
+            delta = event.get("delta")
+            if isinstance(delta, dict) and delta.get("type") == "text_delta":
+                c.stream_texts.setdefault(index, []).append(str(delta.get("text") or ""))
+        elif etype == "message_stop":
+            self._open.pop(parent, None)
+        return found
+
+    def _assistant(self, obj: dict) -> Optional[Stop]:
+        message = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+        content = message.get("content")
+        found = self._tool_blocks(content)
+        uuid = obj.get("uuid")
+        if isinstance(uuid, str):
+            if uuid in self._uuids:
+                return found  # the same line twice
+            self._uuids.add(uuid)
+        model = message.get("model")
+        if model == SYNTHETIC:
+            self.flags.add("synthetic_message")
+            return found
+        parent = obj.get("parent_tool_use_id")
+        parent = None if parent is None else str(parent)
+        if parent is None:
+            found = found or self._model_stop(model)
+        key = self._key(parent, message.get("id"), True)
+        self._ids_matched = self._ids_matched is not False and (parent, message.get("id")) in self._started
+        c = self._calls[key]
+        c.assistant_lines += 1
+        if isinstance(message.get("usage"), dict):
+            c.assistant_usages.append(message["usage"])
+        if c.model is None and isinstance(model, str):
+            c.model = model
+        if c.stop_reason is None and isinstance(message.get("stop_reason"), str):
+            c.stop_reason = message["stop_reason"]
+        for position, block in enumerate(content if isinstance(content, list) else []):
+            if not isinstance(block, dict):
+                continue
+            btype = block.get("type")
+            if btype == "text":
+                text = str(block.get("text") or "")
+                c.texts[(position, text)] = text
+            elif isinstance(btype, str) and btype.endswith("tool_use"):
+                tid = block.get("id")
+                if isinstance(tid, str):
+                    if tid in self._uses:
+                        continue  # the same block sent again
+                    self._uses.add(tid)
+                name = block.get("name")
+                c.tools.append(safe_name(name))
+                if parent is None:
+                    self.tool_uses.append({"id": tid, "name": name if isinstance(name, str) else None,
+                                           "input": block.get("input")})
+            elif btype in ("thinking", "redacted_thinking"):
+                c.thinking += 1
+        return found
+
+    def _user(self, obj: dict) -> None:
+        if obj.get("parent_tool_use_id") is not None:
+            return
+        message = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+        content = message.get("content")
+        for block in content if isinstance(content, list) else []:
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                text = _text_of(block.get("content"))
+                tid = block.get("tool_use_id")
+                self.tool_results.append({"tool_use_id": tid if isinstance(tid, str) else None,
+                                          "is_error": block.get("is_error") is True, "chars": len(text),
+                                          "sha256": digest(text)})
+
+    def _result(self, obj: dict) -> Optional[Stop]:
+        if self.result is not None:
+            self.flags.add("result_repeated")
+        usage, dropped = _kept(obj.get("usage"), USAGE_FIELDS, USAGE_NESTED)
+        models = obj.get("modelUsage") if isinstance(obj.get("modelUsage"), dict) else {}
+        model_usage: Dict[str, Any] = {}
+        for name, value in models.items():
+            model_usage[safe_name(name)], n = _kept(value, MODEL_USAGE_FIELDS, {})
+            dropped += n
+        denials, errors = obj.get("permission_denials"), obj.get("errors")
+        self.result = {
+            "subtype": safe_name(obj.get("subtype")) if obj.get("subtype") is not None else None,
+            "is_error": obj.get("is_error") if isinstance(obj.get("is_error"), bool) else None,
+            "num_turns": obj.get("num_turns") if _is_count(obj.get("num_turns")) else None,
+            "duration_ms": obj.get("duration_ms") if _number(obj.get("duration_ms")) else None,
+            "duration_api_ms": obj.get("duration_api_ms") if _number(obj.get("duration_api_ms")) else None,
+            "total_cost_usd": obj.get("total_cost_usd") if _number(obj.get("total_cost_usd")) else None,
+            "stop_reason": safe_name(obj.get("stop_reason")) if obj.get("stop_reason") is not None else None,
+            "usage": usage, "model_usage": model_usage,
+            "permission_denials": _length(denials) or 0, "errors": _length(errors) or 0,
+            "usage_keys_dropped": dropped,
+        }
+        self.result_text = obj.get("result") if isinstance(obj.get("result"), str) else None
+        self._shape["result_keys"] = key_types(obj, False)
+        self._usage_keys(obj.get("usage"))
+        self._shape["model_usage_models"] = sorted(model_usage)
+        if obj.get("modelUsage") is not None and not isinstance(obj.get("modelUsage"), dict):
+            return Stop("shape", "the result's modelUsage is not an object")
+        for name in models:
+            if not (isinstance(name, str) and (name.startswith(self.model) or name == SYNTHETIC
+                                               or name in self.helper_models)):
+                return Stop("model_changed", f"the result reports use of model {_shown(name)}, which is neither "
+                            f"{self.model} nor a helper model of the configuration")
+        return None
+
+    def _usage_keys(self, usage: object) -> None:
+        seen = self._shape["usage_keys"]
+        for k, t in key_types(usage, True).items():
+            seen[k] = t if seen.get(k, t) == t else "|".join(sorted(set(seen[k].split("|")) | {t}))
+
+    # -- finishing
+
+    def _build(self, c: _Call) -> Dict[str, Any]:
+        flags: Set[str] = set()
+        for u in [c.start_usage, c.delta_usage] + c.assistant_usages:
+            self._usage_keys(u)
+        if c.start_usage is not None:  # stream events: exact output from a message_delta
+            usage = _merged(c.start_usage, c.delta_usage, flags)
+            exact = _is_count(c.delta_usage.get("output_tokens"))
+            output = _count(c.delta_usage if exact else c.start_usage, "output_tokens", flags)
+            start = _input_side(c.start_usage, set())
+            if any(_input_side(u, set()) != start for u in c.assistant_usages):
+                flags.add("usage_mismatch")
+            tools = c.tools if c.assistant_lines else c.stream_tools
+        else:  # assistant lines only: the output count is a placeholder
+            usage = c.assistant_usages[0] if c.assistant_usages else {}
+            if not c.assistant_usages:
+                flags.add("no_usage")
+            output, exact = _count(usage, "output_tokens", flags), False
+            tools = c.tools
+        inp, write, read = _input_side(usage, flags)
+        w5, w1 = _split(usage, write, flags)
+        return {"input": inp, "write_5m": w5, "write_1h": w1, "write": write, "read": read, "output": output,
+                "output_exact": exact, "stop_reason": None if c.stop_reason is None else safe_name(c.stop_reason),
+                "model": None if c.model is None else safe_name(c.model), "tools": list(tools),
+                "text_chars": len(self._text(c)), "thinking_blocks": c.thinking if c.assistant_lines
+                else c.stream_thinking, "flags": sorted(flags)}
+
+    @staticmethod
+    def _text(c: _Call) -> str:
+        """A call's text: from its assistant lines when there are any, else from its stream events."""
+        if c.assistant_lines:
+            return "\n".join(c.texts.values())
+        return "\n".join("".join(c.stream_texts[i]) for i in sorted(c.stream_texts))
+
+    def finish(self) -> Parsed:
+        """The Parsed record of everything fed so far."""
+        main = [k for k in self._order if k[0] is None]
+        side = [k for k in self._order if k[0] is not None]
+        calls = [self._build(self._calls[k]) for k in main]
+        side_calls = [self._build(self._calls[k]) for k in side]
+        flags = set(self.flags)
+        for c in calls + side_calls:
+            flags.update(c["flags"])
+        identity = [calls[i]["read"] == calls[i - 1]["read"] + calls[i - 1]["write"] for i in range(1, len(calls))]
+        if self.result_text is not None:
+            answer = self.result_text
+        else:
+            answer = self._text(self._calls[main[-1]]) if main else ""
+        kinds = {("unsplit" if "no_breakdown" in c["flags"] else "5m" if not c["write_1h"] else
+                  "1h" if not c["write_5m"] else "both") for c in calls + side_calls if c["write"]}
+        if {"5m", "1h"} <= kinds:
+            kinds = (kinds - {"5m", "1h"}) | {"both"}
+        shape = dict(self._shape, rate_limits=list(self.rate_limits), assistant_ids_matched=self._ids_matched,
+                     exact_output_calls=sum(1 for c in calls if c["output_exact"]),
+                     cache_writes="none" if not kinds else kinds.pop() if len(kinds) == 1 else "mixed")
+        return Parsed(init=self.init, calls=calls, side=side_calls, tool_uses=list(self.tool_uses),
+                      tool_results=list(self.tool_results), answer_text=answer, result=self.result,
+                      retries=list(self.retries), rate_limits=list(self.rate_limits), other=dict(self.other),
+                      events=dict(self.events), unparsed=self.unparsed, side_calls=len(side_calls),
+                      flags=sorted(flags), identity=identity, stop=self.stop, shape=shape)
+
+
+def _servers(value: object) -> Tuple[List[Tuple[object, Optional[str]]], bool]:
+    """((name, status) of every MCP server that can be named, whether the whole value has a known shape).
+
+    Known shapes: a list of names or of objects with a string `name` and an
+    optional string `status`; an object mapping a name to a status string or
+    to such an object. A null status counts as absent.
+    """
+    out: List[Tuple[object, Optional[str]]] = []
+    ok = isinstance(value, (list, dict))
+    entries = value if isinstance(value, list) else list(value.items()) if isinstance(value, dict) else []
+    for entry in entries:
+        if isinstance(value, dict):
+            name, info = entry
+            status = info if isinstance(info, str) else info.get("status") if isinstance(info, dict) else 0
+        elif isinstance(entry, str):
+            name, status = entry, None
+        elif isinstance(entry, dict) and "name" in entry:
+            name, status = entry["name"], entry.get("status")
+        else:
+            ok = False
+            continue
+        if not isinstance(name, str):
+            ok = False
+            name = None
+        if status is not None and not isinstance(status, str):
+            ok = False
+            status = None
+        out.append((name, status))
+    return out, ok
+
+
+def _plugin(entry: object) -> str:
+    return safe_name(entry.get("name") if isinstance(entry, dict) else entry)
+
+
+def _length(value: object) -> Optional[int]:
+    return len(value) if isinstance(value, list) else None

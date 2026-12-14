@@ -188,6 +188,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if argv and argv[0] == "live":  # the live study runner has its own command line
         from .live.cli import main as live_main
         return live_main(argv[1:])
+    if argv and argv[0] == "cc":  # sessions with the command-line agent have their own command line
+        from .cc.cli import main as cc_main
+        return cc_main(argv[1:])
     parser = argparse.ArgumentParser(prog="python -m ogbench", description=__doc__.split("\n")[0])
     parser.add_argument("stage", choices=STAGES)
     parser.add_argument("--data", type=Path, default=None,

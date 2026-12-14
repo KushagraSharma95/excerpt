@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import re
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 
 BENCH = Path(__file__).resolve().parent.parent
@@ -56,6 +58,7 @@ def test_importing_every_module_opens_no_connection():
         "names = [m.name for m in pkgutil.walk_packages(ogbench.__path__, 'ogbench.')]\n"
         "for name in names: importlib.import_module(name)\n"
         "assert 'ogbench.live.client' in names and 'ogbench.live.runner' in names, names\n"
+        "assert 'ogbench.cc.runner' in names and 'ogbench.cc.fake_claude' in names, names\n"
         "assert sys.modules.get('anthropic') is None, 'anthropic was imported'\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True, cwd=BENCH)
@@ -80,3 +83,62 @@ def test_only_the_live_client_builder_imports_the_sdk():
                     in_functions[id(node)] = (path.name, fn.name)
     assert everywhere and all(id(n) in in_functions for n in everywhere)
     assert set(in_functions.values()) == {("client.py", "build")}
+
+
+CC = BENCH / "ogbench" / "cc"
+
+
+def test_importing_the_cc_modules_starts_no_process():
+    # every module of ogbench.cc, each in a fresh interpreter in which a connection or a new
+    # process (subprocess, fork, spawn, exec, os.system) ends the run
+    code = (
+        "import os, socket, subprocess, sys, importlib\n"
+        "def deny(*a, **k): raise SystemExit('network or process at import')\n"
+        "socket.socket.connect = deny\n"
+        "socket.create_connection = deny\n"
+        "subprocess.Popen.__init__ = deny\n"
+        "for name in ('fork', 'forkpty', 'posix_spawn', 'posix_spawnp', 'system', 'popen', 'execv', 'execve',\n"
+        "             'execvp', 'execvpe', 'spawnv', 'spawnve'):\n"
+        "    if hasattr(os, name): setattr(os, name, deny)\n"
+        "importlib.import_module(sys.argv[1])\n"
+    )
+    modules = sorted(p.stem for p in CC.glob("*.py"))
+    assert {"runner", "server", "serve", "fake_claude", "cli", "guard"} <= set(modules)
+    for stem in modules:
+        name = "ogbench.cc" if stem == "__init__" else f"ogbench.cc.{stem}"
+        subprocess.run([sys.executable, "-c", code, name], check=True, cwd=BENCH)
+
+
+def test_only_the_bootstraps_touch_sys_path():
+    # serve.py (started by the agent in isolated mode) and the stand-in for the agent
+    touching = set()
+    for path in (BENCH / "ogbench").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Attribute) and node.attr == "path" and \
+                    isinstance(node.value, ast.Name) and node.value.id == "sys":
+                touching.add(str(path.relative_to(BENCH / "ogbench")))
+    assert touching == {str(Path("cc") / "serve.py"), str(Path("cc") / "fake_claude.py")}
+
+
+def test_cc_never_uses_a_shell():
+    for path in CC.glob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        for word in ("shell=True", "os.system", "os.popen", "os.exec"):
+            assert word not in text, (path.name, word)
+
+
+def test_cc_imports_only_the_standard_library():
+    stdlib = {sysconfig.get_paths()[k] for k in ("stdlib", "platstdlib")}
+    roots = set()
+    for path in CC.glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                roots.update(a.name.split(".")[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                roots.add((node.module or "").split(".")[0])
+    roots -= {"__future__", "ogbench"}
+    for root in sorted(roots):
+        spec = importlib.util.find_spec(root)
+        origin = spec.origin or ""
+        assert origin in ("built-in", "frozen") or any(origin.startswith(d) for d in stdlib), (root, origin)
+        assert "site-packages" not in origin, (root, origin)
