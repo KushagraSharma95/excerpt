@@ -22,9 +22,9 @@ def good(**kw) -> Config:
 
 
 def test_names():
-    assert spec.PROTOCOL == "cc-1" and spec.ARMS == ("whole", "nodes") and spec.SERVER == "workspace"
-    assert spec.TOOL_NAMES == ("mcp__workspace__read_file", "mcp__workspace__read_more")
-    assert spec.TOLERATED_TOOLS == ("EndConversation",)
+    assert spec.PROTOCOL == "cc-1" and spec.ARMS == ("whole", "nodes") and spec.SERVER == "docstore"
+    assert spec.TOOL_NAMES == ("mcp__docstore__read_file", "mcp__docstore__read_more")
+    assert spec.TOLERATED_TOOLS[0] == "EndConversation" and "ToolSearch" not in spec.TOLERATED_TOOLS
     assert spec.MODELS == {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5",
                            "fable": "claude-fable-5-2"}
 
@@ -50,8 +50,13 @@ def test_defaults():
     cfg = good()
     assert (cfg.python_cmd, cfg.cache_ttl, cfg.max_turns, cfg.max_budget_usd, cfg.timeout_s, cfg.isolation,
             cfg.tolerated_tools, cfg.max_file_tokens, cfg.sleep_s, cfg.retries, cfg.exit_grace_s,
-            cfg.helper_models) == \
-        ((sys.executable,), "5m", 8, 0.25, 300, "sources", ("EndConversation",), 1000000, 0.0, 1, 10, ())
+            cfg.helper_models, cfg.tolerated_plugins) == \
+        ((sys.executable,), "5m", 8, 0.25, 300, "sources", spec.TOLERATED_TOOLS, 1000000, 0.0, 1, 10, (),
+         spec.TOLERATED_PLUGINS)
+    assert spec.TOLERATED_TOOLS == ("EndConversation", "ListMcpResourcesTool", "ReadMcpResourceTool",
+                                    "ReadMcpResourceDirTool", "McpTaskCheck", "McpTaskResumePolling")
+    assert spec.TOLERATED_PLUGINS == ("cc-plugin-agents-md", "cc-plugin-telemetry", "cc-plugin-privacy",
+                                      "cc-plugin-plugin-authoring", "cc-plugin-easel")
     spec.validate(cfg)
 
 
@@ -59,7 +64,7 @@ STAND_IN = (sys.executable, "-I", "/x/ogbench/cc/fake_claude.py", "--fake-scenar
 
 
 def test_json_round_trip():
-    cfg = good(claude_cmd=STAND_IN, tolerated_tools=("A", "B"), cache_ttl="1h", helper_models=("claude-sonnet-5-5",),
+    cfg = good(claude_cmd=STAND_IN, tolerated_tools=("A", "B"), tolerated_plugins=("p",), cache_ttl="1h", helper_models=("claude-sonnet-5-5",),
                exit_grace_s=2.5)
     text = cfg.to_json()
     assert json.loads(text)["claude_cmd"] == list(STAND_IN)
@@ -107,6 +112,9 @@ def test_from_json_errors(data, words):
     ({"isolation": "none"}, "isolation"),
     ({"tolerated_tools": ("a,b",)}, "tolerated_tools"),
     ({"tolerated_tools": ("",)}, "tolerated_tools"),
+    ({"tolerated_plugins": ("a,b",)}, "tolerated_plugins"),
+    ({"tolerated_plugins": ("",)}, "tolerated_plugins"),
+    ({"tolerated_plugins": ["cc-plugin-easel"]}, "tolerated_plugins"),
     ({"session_cwd": "relative"}, "session_cwd"),
     ({"max_file_tokens": 0}, "max_file_tokens"),
     ({"sleep_s": -0.5}, "sleep_s"),

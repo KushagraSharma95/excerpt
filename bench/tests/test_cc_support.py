@@ -178,7 +178,7 @@ def own_pids(run_dir: Path) -> List[int]:
 # Stream lines for scenarios with `lines`: an init line, an answer and a result, shaped like the agent's.
 def init_obj(**kw: Any) -> Dict[str, Any]:
     obj = {"type": "system", "subtype": "init", "session_id": "s", "model": MODEL,
-           "tools": list(spec.TOOL_NAMES), "mcp_servers": [{"name": "workspace", "status": "connected"}],
+           "tools": list(spec.TOOL_NAMES), "mcp_servers": [{"name": spec.SERVER, "status": "connected"}],
            "permissionMode": "dontAsk", "apiKeySource": "none", "claude_code_version": fake_claude.VERSION,
            "plugins": [], "slash_commands": [], "skills": [], "agents": []}
     obj.update(kw)

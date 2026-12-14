@@ -8,7 +8,7 @@ import pytest
 
 from test_cc_support import EMAIL, fake_cmd, make_config
 
-from ogbench.cc import command, fake_claude
+from ogbench.cc import command, fake_claude, spec
 
 
 def run(cmd, *args, **kw):
@@ -72,6 +72,41 @@ def test_a_bad_scenario_is_exit_2(tmp_path):
     assert nested.returncode == 2
     for bad in ({"hang_after": "3"}, {"retry_events": True}, {"extra_tools": "Bash"}):
         assert run(fake_cmd(tmp_path, bad), "--version").returncode == 2
+
+
+def init_of(tmp_path, scenario, servers):
+    """The init line of a stand-in session whose MCP configuration names `servers` (none of them started)."""
+    sdir = tmp_path / "s"
+    sdir.mkdir(exist_ok=True)
+    (sdir / "mcp.json").write_text(json.dumps({"mcpServers": {
+        n: {"type": "stdio", "command": "/nonexistent/server", "args": [], "env": {}} for n in servers}}))
+    done = run(session_argv(tmp_path, dict(scenario, crash_after=1)))
+    return json.loads(done.stdout.splitlines()[0])
+
+
+def test_the_stand_in_names_the_same_server_as_the_runner():
+    assert fake_claude.SERVER == spec.SERVER == "docstore"
+
+
+def test_a_server_named_workspace_is_refused_as_reserved(tmp_path):
+    line = init_of(tmp_path, {}, ["workspace"])
+    assert (line["tools"], line["mcp_servers"]) == ([], [])
+    assert line["mcp_server_errors"] == [{"name": "workspace", "type": "reserved_name"}]
+    assert json.loads((tmp_path / "s" / "observed.json").read_text())["server_pids"] == []
+
+
+def test_server_error_refuses_the_configured_server(tmp_path):
+    line = init_of(tmp_path, {"server_error": "invalid_config"}, [spec.SERVER])
+    assert (line["tools"], line["mcp_servers"]) == ([], [])
+    assert line["mcp_server_errors"] == [{"name": spec.SERVER, "type": "invalid_config"}]
+    assert run(fake_cmd(tmp_path, {"server_error": 3}), "--version").returncode == 2
+
+
+def test_the_init_line_lists_the_agents_own_plugins(tmp_path):
+    line = init_of(tmp_path, {"server_error": "x"}, [spec.SERVER])
+    assert [p["name"] for p in line["plugins"]] == list(spec.TOLERATED_PLUGINS) == list(fake_claude.BUILT_IN_PLUGINS)
+    more = init_of(tmp_path, {"server_error": "x", "plugins": [{"name": "helper"}]}, [spec.SERVER])
+    assert [p["name"] for p in more["plugins"]] == list(spec.TOLERATED_PLUGINS) + ["helper"]
 
 
 def test_a_missing_mcp_config_is_refused(tmp_path):

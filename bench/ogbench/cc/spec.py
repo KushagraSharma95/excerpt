@@ -20,11 +20,18 @@ from ..live.tools import READ_TOOLS
 
 PROTOCOL = "cc-1"
 ARMS = ("whole", "nodes")
-SERVER = "workspace"
-# The names under which the agent lists the two tools of the workspace server.
+# The name of the tool server. The agent reserves the name `workspace` (it refuses such a server).
+SERVER = "docstore"
+# The names under which the agent lists the two tools of the tool server.
 TOOL_NAMES = tuple(f"mcp__{SERVER}__{t['name']}" for t in READ_TOOLS)
-# A tool the agent may list even with every built-in tool removed.
-TOLERATED_TOOLS = ("EndConversation",)
+# Tools the agent may list even with every built-in tool removed: EndConversation, and its own MCP helper
+# tools, which can do nothing with one server that has neither resources nor tasks. ToolSearch is left out
+# on purpose: it would mean that the server's tools are deferred.
+TOLERATED_TOOLS = ("EndConversation", "ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool",
+                   "McpTaskCheck", "McpTaskResumePolling")
+# The agent's own built-in plugins, which it lists even with no setting source.
+TOLERATED_PLUGINS = ("cc-plugin-agents-md", "cc-plugin-telemetry", "cc-plugin-privacy",
+                     "cc-plugin-plugin-authoring", "cc-plugin-easel")
 # Short name to the full model id passed to `--model`.
 MODELS: Dict[str, str] = {
     "haiku": "claude-haiku-5-5",
@@ -103,6 +110,7 @@ class Config:
     retries: int = 1  # extra attempts after an `error` or `timeout` session
     exit_grace_s: float = 10  # how long the agent may take to exit after its result line
     helper_models: Tuple[str, ...] = ()  # models besides `model` that the result's modelUsage may name
+    tolerated_plugins: Tuple[str, ...] = TOLERATED_PLUGINS  # plugins the init line may list
 
     def to_dict(self) -> dict:
         """A JSON-ready dict: tuples become lists."""
@@ -133,7 +141,7 @@ class Config:
         if missing:
             raise ConfigError(f"config: missing keys {missing}")
         values = dict(data)
-        for name in ("claude_cmd", "python_cmd", "tolerated_tools", "helper_models"):
+        for name in ("claude_cmd", "python_cmd", "tolerated_tools", "helper_models", "tolerated_plugins"):
             if name in values:
                 if not isinstance(values[name], list):
                     raise ConfigError(f"config: {name} must be a list of strings")
@@ -173,8 +181,8 @@ def validate(config: Config) -> None:
     MODELS; cache_ttl, isolation come from their lists; max_turns 1..50,
     max_budget_usd > 0, timeout_s 10..3600, retries 0..5, max_file_tokens
     at least 1, sleep_s at least 0, exit_grace_s 0..600; session_cwd is
-    absolute; tolerated tools are names without commas; helper models are
-    non-empty names.
+    absolute; tolerated tools and tolerated plugins are names without
+    commas; helper models are non-empty names.
     """
     from .command import CommandError, agent_kind  # command imports this module
     _command(config.claude_cmd, "claude_cmd")
@@ -196,6 +204,9 @@ def validate(config: Config) -> None:
     if not isinstance(tolerated, tuple) or not all(isinstance(t, str) and t and "," not in t
                                                    for t in tolerated):
         raise ConfigError("tolerated_tools must be a list of tool names without commas")
+    plugins = config.tolerated_plugins
+    if not isinstance(plugins, tuple) or not all(isinstance(t, str) and t and "," not in t for t in plugins):
+        raise ConfigError("tolerated_plugins must be a list of plugin names without commas")
     if not isinstance(config.session_cwd, str) or not os.path.isabs(config.session_cwd) \
             or "\0" in config.session_cwd:
         raise ConfigError("session_cwd must be an absolute path")

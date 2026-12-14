@@ -39,7 +39,7 @@ def auth(tmp_path, data, code=0) -> AuthInfo:
 
 def test_subscription_is_accepted(tmp_path):
     info = auth(tmp_path, SUBSCRIPTION)
-    assert info == AuthInfo(True, "claude.ai", "firstParty", "pro")
+    assert info == AuthInfo(True, "claude.ai", "firstParty", "pro", None)
     guard.require_subscription(info)
     assert not any(x in repr(info) for x in IDENTIFIERS)
 
@@ -173,7 +173,7 @@ def test_preflight_with_the_stand_in(tmp_path):
     out = guard.preflight(cfg)
     assert out["version"] == "2.1.326"
     assert out["auth"] == {"logged_in": True, "auth_method": "claude.ai", "api_provider": "firstParty",
-                           "subscription_type": "max"}
+                           "subscription_type": "max", "plan_tier": "max"}
     assert out["env_names"] == sorted(command.clean_env(cfg, *guard.host_env()))
     assert "<prompt>" in out["argv"] and "<instructions>" in out["argv"]
     assert out["argv"][:len(cfg.claude_cmd)] == list(cfg.claude_cmd)
@@ -206,9 +206,22 @@ def test_preflight_checks_the_session_directory(tmp_path):
         guard.preflight(cfg)
 
 
-def test_auth_info_holds_four_fields():
+def test_auth_info_holds_five_fields():
     assert set(asdict(AuthInfo(True, "claude.ai", None, "pro"))) == {"logged_in", "auth_method", "api_provider",
-                                                                       "subscription_type"}
+                                                                       "subscription_type", "plan_tier"}
+
+
+def test_the_plan_tier_is_kept_as_a_safe_name(tmp_path):
+    assert auth(tmp_path, dict(SUBSCRIPTION, planTier="default_claude_max_20x")).plan_tier == \
+        "default_claude_max_20x"
+    assert auth(tmp_path, dict(SUBSCRIPTION, planTier=7)).plan_tier is None
+    cfg = make_config(tmp_path, {"auth": {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty",
+                                          "subscriptionType": "max", "planTier": "pat.example@fake-mail.example"}})
+    guard.ensure_session_cwd(cfg.session_cwd)
+    assert guard.preflight(cfg)["auth"]["plan_tier"] == "[withheld]"
+    cfg = make_config(tmp_path, {"auth": {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty",
+                                          "subscriptionType": "max"}})
+    assert guard.preflight(cfg)["auth"]["plan_tier"] is None
 
 
 def test_a_user_without_a_passwd_entry_is_one_clear_error(monkeypatch):

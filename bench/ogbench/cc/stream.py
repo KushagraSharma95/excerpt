@@ -23,15 +23,15 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from .spec import SERVER, TOLERATED_TOOLS, TOOL_NAMES
+from .spec import SERVER, TOLERATED_PLUGINS, TOLERATED_TOOLS, TOOL_NAMES
 
 REDACTED = "[redacted]"
 WITHHELD = "[withheld]"
 SCRUBBED = "[scrubbed]"
 SYNTHETIC = "<synthetic>"  # the model name of a message the agent made up locally (an error text, say)
-STOP_REASONS = ("api_key", "foreign_tool", "missing_tool", "foreign_server", "plugins_loaded", "wrong_model",
-                "foreign_tool_call", "model_changed", "overage", "overage_enabled", "limit_reached", "no_init",
-                "shape")
+STOP_REASONS = ("api_key", "server_refused", "foreign_tool", "missing_tool", "foreign_server", "plugins_loaded",
+                "wrong_model", "foreign_tool_call", "model_changed", "overage", "overage_enabled", "limit_reached",
+                "no_init", "shape")
 LIMIT_ORDER = ("overage", "overage_enabled", "limit_reached", "shape")  # the first that applies is the stop
 MAX_NESTING = 100
 
@@ -49,6 +49,7 @@ _NAME = re.compile(r"[A-Za-z0-9_.:-]{1,80}")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 _UUID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
 _LONG_RUN = re.compile(r"[A-Za-z0-9]{20,}")
+_DIGIT = re.compile(r"[0-9]")
 _SLUG = re.compile(r"[a-z_]{1,40}")
 _SCRUB = re.compile(_EMAIL.pattern + r"|\bsk-[A-Za-z0-9_-]{5,}|\beyJ[A-Za-z0-9_.+/=-]{5,}|(?i:\bbearer\s+\S+)")
 
@@ -92,10 +93,17 @@ def safe_name(text: object, key: bool = False) -> str:
     A plain short name: a string of 1 to 80 characters from `[A-Za-z0-9_.:-]`
     with no e-mail address, no UUID, no run of 20 or more letters and digits,
     and (unless `key`: the name of a JSON key, whose value is never shown) no
-    word of the key rule.
+    word of the key rule. For a key the long-run test applies only to runs
+    that hold a digit, so a long key made of letters is shown.
     """
-    if isinstance(text, str) and _NAME.fullmatch(text) and not _EMAIL.search(text) and not _UUID.search(text) \
-            and not _LONG_RUN.search(text) and (key or not sensitive(text)):
+    if not isinstance(text, str) or not _NAME.fullmatch(text) or _EMAIL.search(text) or _UUID.search(text):
+        return WITHHELD
+    runs = [m.group() for m in _LONG_RUN.finditer(text)]
+    if key:
+        runs = [r for r in runs if _DIGIT.search(r)]
+    if runs:
+        return WITHHELD
+    if key or not sensitive(text):
         return text
     return WITHHELD
 
@@ -525,9 +533,11 @@ class Parser:
     odd input.
     """
 
-    def __init__(self, model: str, tolerated: Sequence[str] = TOLERATED_TOOLS, helper_models: Sequence[str] = ()):
+    def __init__(self, model: str, tolerated: Sequence[str] = TOLERATED_TOOLS, helper_models: Sequence[str] = (),
+                 tolerated_plugins: Sequence[str] = TOLERATED_PLUGINS):
         self.model = model
         self.tolerated = tuple(tolerated)
+        self.tolerated_plugins = tuple(tolerated_plugins)
         self.helper_models = tuple(helper_models)
         self.init: Optional[Dict[str, Any]] = None
         self.stop: Optional[Stop] = None
@@ -665,6 +675,9 @@ class Parser:
         source = obj.get("apiKeySource")
         if source != "none":
             return Stop("api_key", f"apiKeySource is {_shown(source)}, not 'none'")
+        for e in errors if isinstance(errors, list) else []:
+            if isinstance(e, dict) and e.get("name") == SERVER:
+                return Stop("server_refused", f"the agent refused the tool server: {safe_name(e.get('type'))}")
         if not tools_ok:
             return Stop("shape", "the init line's tools are not a list of names")
         allowed = set(TOOL_NAMES) | set(self.tolerated)
@@ -681,8 +694,9 @@ class Parser:
             return Stop("shape", "the init line's MCP servers are in a shape the runner does not understand")
         if not isinstance(plugins, list):
             return Stop("shape", "the init line's plugins are not a list")
-        if plugins:
-            return Stop("plugins_loaded", "plugins: " + ", ".join(sorted(init["plugins"])))
+        others = sorted({_plugin(p) for p in plugins if _plugin_name(p) not in self.tolerated_plugins})
+        if others:
+            return Stop("plugins_loaded", "plugins: " + ", ".join(others))
         model = obj.get("model")
         if not isinstance(model, str) or not model.startswith(self.model):
             return Stop("wrong_model", f"the session runs model {_shown(model)}, not {self.model}")
@@ -986,8 +1000,13 @@ def _servers(value: object) -> Tuple[List[Tuple[object, Optional[str]]], bool]:
     return out, ok
 
 
+def _plugin_name(entry: object) -> object:
+    """A plugin entry's name as the agent gave it (an object's `name`, or the entry itself)."""
+    return entry.get("name") if isinstance(entry, dict) else entry
+
+
 def _plugin(entry: object) -> str:
-    return safe_name(entry.get("name") if isinstance(entry, dict) else entry)
+    return safe_name(_plugin_name(entry))
 
 
 def _length(value: object) -> Optional[int]:

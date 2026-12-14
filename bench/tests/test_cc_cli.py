@@ -15,7 +15,7 @@ from test_cc_support import IDENTIFIERS, MODEL, make_config, sessions
 from ogbench import tokens
 from ogbench.cc import cli, journal, report
 from ogbench.cc import plan as plans
-from ogbench.cc.spec import Config
+from ogbench.cc.spec import TOLERATED_PLUGINS, TOLERATED_TOOLS, Config
 
 BENCH = Path(__file__).resolve().parents[1]
 
@@ -75,6 +75,7 @@ def test_check(tmp_path, capsys):
     assert code == 0, err
     shown = json.loads(out)
     assert shown["version"] == "2.1.326" and shown["auth"]["auth_method"] == "claude.ai"
+    assert shown["auth"]["plan_tier"] == "max"
     assert not any(x in out + err for x in IDENTIFIERS)
 
 
@@ -108,8 +109,20 @@ def test_init_config(tmp_path, capsys):
         ((sys.executable,), "claude-sonnet-5-5", "1h", "both", str(tmp_path / "s"))
     assert call(capsys, "init-config", "--claude", sys.executable, "--session-cwd", tmp_path / "s", "--model",
                 "haiku", "--out", out_file)[0] == 2  # never overwrites
+    assert cfg.tolerated_tools == TOLERATED_TOOLS and cfg.tolerated_plugins == TOLERATED_PLUGINS
+    assert json.loads(out_file.read_text(encoding="utf-8"))["tolerated_plugins"] == list(TOLERATED_PLUGINS)
     code, out, _ = call(capsys, "init-config", "--claude", sys.executable, "--session-cwd", "rel", "--model", "haiku")
     assert code == 0 and Config.from_json(out).session_cwd == os.path.abspath("rel")
+
+
+def test_init_config_tolerates_more_tools(tmp_path, capsys):
+    code, out, err = call(capsys, "init-config", "--claude", sys.executable, "--session-cwd", tmp_path / "s",
+                          "--model", "haiku", "--tolerate", "ToolA", "ToolB", "--tolerate", "ToolC")
+    assert code == 0, err
+    assert Config.from_json(out).tolerated_tools == TOLERATED_TOOLS + ("ToolA", "ToolB", "ToolC")
+    code, out, err = call(capsys, "init-config", "--claude", sys.executable, "--session-cwd", tmp_path / "s",
+                          "--model", "haiku", "--tolerate", "a,b")
+    assert code == 2 and out == "" and "tolerated_tools" in err
 
 
 @pytest.mark.parametrize("claude", ["claude", "./claude", "/nowhere/claude"])
@@ -291,9 +304,9 @@ def test_reports_on_an_empty_run(tmp_path, capsys):
 
 
 def test_tool_ratios():
-    calls = [{"tools": ["mcp__workspace__read_file"], "output": 10, "write": 0},
-             {"tools": ["mcp__workspace__read_file", "mcp__workspace__read_more"], "output": 20, "write": 110},
-             {"tools": ["mcp__workspace__read_more"], "output": 5, "write": 400},
+    calls = [{"tools": ["mcp__docstore__read_file"], "output": 10, "write": 0},
+             {"tools": ["mcp__docstore__read_file", "mcp__docstore__read_more"], "output": 20, "write": 110},
+             {"tools": ["mcp__docstore__read_more"], "output": 5, "write": 400},
              {"tools": [], "output": 3, "write": 105}]
     r = {"calls": calls, "tool_calls": [{"tokens": 50}, {"tokens": 100}, {"tokens": 200}, {"tokens": 100}],
          "flags": []}
@@ -397,10 +410,10 @@ def test_planted_identifiers_never_leave_the_machine(tmp_path, capsys, monkeypat
 
 
 @pytest.mark.parametrize("init_kw", [
-    {"tools": ["mcp__workspace__read_file", "mcp__workspace__read_more",
+    {"tools": ["mcp__docstore__read_file", "mcp__docstore__read_more",
                "mcp__claude_ai_sk-ant-api03-PLANTEDKEYxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx__search"]},
     {"plugins": [{"name": "planted.person@corp-example.com"}]},
-    {"mcp_servers": [{"name": "workspace", "status": "connected"},
+    {"mcp_servers": [{"name": "docstore", "status": "connected"},
                      {"name": "org-3f2c9d4e-7a1b-4c5d-9e8f-0a1b2c3d4e5f", "status": "connected"}]},
     {"model": "claude-opus-5-5-PLANTEDTOKENxxxxxxxxxxxxxxxxxxxxxx"},
 ])
@@ -437,13 +450,23 @@ def test_check_keys_prints_names_and_types_only(tmp_path, capsys, auth, code):
     assert got == code and "auth_keys" not in out
 
 
+def test_check_keys_shows_long_key_names_made_of_letters(tmp_path, capsys):
+    auth = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max",
+            "hasExtraUsageEnabled": False, "storedClaudeAiLogin": True, "a1b2c3d4e5f6g7h8i9j0k1l2": True}
+    got, out, err = call(capsys, "check", "--config", config_file(tmp_path, {"auth": auth}), "--keys")
+    assert got == 0, err
+    keys = json.loads(out)["auth_keys"]
+    assert ["hasExtraUsageEnabled", "bool"] in keys and ["storedClaudeAiLogin", "bool"] in keys
+    assert ["[withheld]", "bool"] in keys and "a1b2c3d4e5f6g7h8i9j0k1l2" not in out
+
+
 def test_smoke_prints_the_shape(tmp_path, capsys):
     code, out, err = call(capsys, "smoke", "--config", config_file(tmp_path, {}), "--run-dir", tmp_path / "r")
     assert code == 0, err
     shape = json.loads(out)["shape"]
     assert shape["lines"]["system/init"] == 1 and shape["lines"]["result/success"] == 1
-    assert shape["init"]["model"] == MODEL and shape["init"]["servers"] == [["workspace", "connected"]]
-    assert shape["init"]["plugins"] == 0 and shape["init"]["version"] == "2.1.326"
+    assert shape["init"]["model"] == MODEL and shape["init"]["servers"] == [["docstore", "connected"]]
+    assert shape["init"]["plugins"] == len(TOLERATED_PLUGINS) and shape["init"]["version"] == "2.1.326"
     assert "account_info" in shape["init_keys"] and "account_info.email" not in shape["init_keys"]
     assert shape["init_keys"]["tools"] == "list"
     assert shape["result_keys"]["usage"] == "object" and shape["model_usage_models"] == [MODEL]

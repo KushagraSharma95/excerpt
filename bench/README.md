@@ -1106,15 +1106,17 @@ installed.
 Code, `claude -p`) on a subscription login and records what every session cost in
 tokens. Each question is asked twice, in two fresh sessions, once per arm. Both arms
 give the agent the same instructions, the same question turn and the same two
-tools, `read_file` and `read_more`, served by a small MCP server in this package
+tools, `read_file` and `read_more`, served by a small MCP server named `docstore`
+(`mcp__docstore__read_file`, `mcp__docstore__read_more`) in this package
 (`ogbench/cc/server.py`) through the live study's workspace
 (`ogbench/live/tools.py`). Only the server behaves differently: in `whole` the first
 read delivers the whole file; in `nodes` it delivers the four sections that best
 match the agent's query, and `read_more` delivers the rest.
 
-Status: the runner has only been tested against a stand-in for the agent
-(`ogbench/cc/fake_claude.py`). It has never started the real agent. Run `check` and
-`smoke` first, and compare what they print with the assumptions at the end of this
+Status: the runner has been tested against a stand-in for the agent
+(`ogbench/cc/fake_claude.py`). It has started one real session (agent version
+2.1.326), which its own guard stopped at the init line before any model call. Run
+`check` and `smoke` first, and compare what they print with the assumptions at the end of this
 section.
 
 It needs Python 3.9 or later and nothing else: no package has to be installed. From
@@ -1176,8 +1178,10 @@ tokens, gets no price and sets the flag `unpriced_call`.
 - Stops. The run stops at once, and the agent's whole process group is killed, when
   its stream shows an API key (`apiKeySource` other than `none`), a tool other than
   the two and the configured `tolerated_tools` (in the init line, or as a tool call of
-  any kind, main loop or side call: `foreign_tool_call`), a missing tool, another MCP
-  server, a plugin, another model (in the init line, a main-loop message, or
+  any kind, main loop or side call: `foreign_tool_call`), a refusal of the tool server
+  (an `mcp_server_errors` entry that names it: `server_refused`), a missing tool,
+  another MCP server, a plugin other than the configured `tolerated_plugins`, another
+  model (in the init line, a main-loop message, or
   `modelUsage` beyond `<synthetic>` and the configured `helper_models`), usage beyond
   the plan (`overage`), extra usage switched on for the account (`overage_enabled`), a
   reached usage limit, a line of the agent's output before its init line (`no_init`),
@@ -1194,8 +1198,8 @@ tokens, gets no price and sets the flag `unpriced_call`.
 
 | Command | Does |
 | --- | --- |
-| `init-config` | writes a configuration: the agent's absolute path, the session directory, the model (`haiku`, `sonnet`, `opus`, `fable`), the cache lifetime (`5m`, `1h`, `default`) and the isolation (`sources`, `safe`, `both`) |
-| `check` | the preflight alone: the kind of agent (`claude` or `stand-in`), version, login, environment names, the command line of a session; exit 3 when it fails; `--keys` adds the key names of the login check's JSON with the type of each value, never a value, even when the login check refuses |
+| `init-config` | writes a configuration: the agent's absolute path, the session directory, the model (`haiku`, `sonnet`, `opus`, `fable`), the cache lifetime (`5m`, `1h`, `default`) and the isolation (`sources`, `safe`, `both`); `--tolerate NAME ...` adds tool names to its `tolerated_tools` |
+| `check` | the preflight alone: the kind of agent (`claude` or `stand-in`), version, login (with `plan_tier`, the login's `planTier`, for information only), environment names, the command line of a session; exit 3 when it fails; `--keys` adds the key names of the login check's JSON with the type of each value, never a value, even when the login check refuses |
 | `smoke` | one session on a built-in document of six short sections (`--big N` pads it to about N tokens), then a JSON summary with a `shape` object; `--tolerate NAME ...` adds tool names to `tolerated_tools` for this session only |
 | `plan-trial` | a trial plan from QASPER train: questions round-robin over three size strata, one document each, both arms adjacent in an order fixed by the seed; `--max-file-tokens N` (default 1000000) leaves out documents above N tokens |
 | `run` | runs or resumes a plan; `--limit N` finishes at most N sessions; `--break-lock` removes a stale lock; `--ack-stop REASON` answers a stop that needs one |
@@ -1225,8 +1229,8 @@ before the traceback. The configuration also sets `max_turns` (8), `max_budget_u
 (0.25), `timeout_s` (300, the limit for a session without a result line),
 `exit_grace_s` (10, how long the agent may stay after its result line), `retries`
 (1 more attempt after an `error` or `timeout`), `sleep_s` between sessions,
-`max_file_tokens`, `tolerated_tools`, `helper_models` (model ids that may appear in
-`modelUsage` besides the configured one) and `python_cmd`, the interpreter that
+`max_file_tokens`, `tolerated_tools`, `tolerated_plugins`, `helper_models` (model ids
+that may appear in `modelUsage` besides the configured one) and `python_cmd`, the interpreter that
 starts the server (`python -I -B ogbench/cc/serve.py`, which finds the checkout from
 its own path and writes no bytecode into it).
 
@@ -1306,7 +1310,10 @@ case changes, it holds one of `email`, `account`, `organization`, `organisation`
 (config, dir); `apiKeySource` and keys with the plural `tokens` are kept. A tool,
 server, plugin or model name is shown only when it is 1 to 80 characters of
 `[A-Za-z0-9_.:-]` with no e-mail address, no UUID, no run of 20 letters and digits
-and none of those words; otherwise it is shown as `[withheld]`. Unknown keys of
+and none of those words; otherwise it is shown as `[withheld]`. A key name (in
+`check --keys` and the `shape` object) follows the same rule, except that the words
+do not count and a run of 20 or more is withheld only when it holds a digit, so
+`hasExtraUsageEnabled` is shown. Unknown keys of
 `usage` and `modelUsage` are dropped and counted. Third, the raw files (`stream.jsonl`,
 `stderr.txt`, `answer.txt`): the same key rule, and a scrub of free text that
 replaces e-mail addresses, `sk-` and `eyJ` tokens and `Bearer ...` with `[scrubbed]`
@@ -1344,10 +1351,21 @@ strictly, and each one is marked UNVERIFIED in the code.
 - The output stream: assistant lines arrive one per completed content block,
   several per model call with one `message.id`; `message_start` carries the
   input-side usage and the last `message_delta` the final output count.
-- `apiKeySource` is `none` on a subscription login, and the init line lists
-  `claude_code_version`, `tools`, `mcp_servers` with a `status`, and `plugins`.
-- `claude auth status` has the fields `loggedIn`, `apiProvider` and
-  `subscriptionType`, and the login is found with the clean environment alone.
+- Confirmed on a subscription login with version 2.1.326: `apiKeySource` is `none`;
+  `claude auth status` has `loggedIn`, `authMethod`, `apiProvider`,
+  `subscriptionType` and `planTier`, and it finds the login with the clean
+  environment alone. Still to confirm: that a session's model calls work in that
+  environment, and that the init line lists `mcp_servers` with a `status` once the
+  server connects.
+- `workspace` is a reserved MCP server name in the agent: a server of that name is
+  refused, and the init line shows an `mcp_server_errors` entry of type
+  `reserved_name`, with no tools and no servers. That is why the server is called
+  `docstore`.
+- The agent lists built-in plugins of its own even with no setting source
+  (`--setting-sources ""`): `cc-plugin-agents-md`, `cc-plugin-telemetry`,
+  `cc-plugin-privacy`, `cc-plugin-plugin-authoring` and `cc-plugin-easel`. The
+  configuration's `tolerated_plugins` names the plugins accepted (by default these
+  five); any other plugin is a `plugins_loaded` stop.
 - The rate-limit line has the shape seen once on a subscription account
   (`rate_limit_info` with `status`, `isUsingOverage`, `overageStatus` `rejected`,
   `unifiedWindows` and `usageScopes`); the runner reads any object under a key that
@@ -1361,7 +1379,13 @@ strictly, and each one is marked UNVERIFIED in the code.
   (otherwise `tool_result_altered` shows it); the `_meta` hint
   `anthropic/maxResultSizeChars` is harmless if ignored.
 - With `--tools ""` the agent lists no built-in tool other than, perhaps,
-  `EndConversation`.
+  `EndConversation` and, beside a connected MCP server, its own MCP helper tools.
+  The default `tolerated_tools` is `EndConversation`, `ListMcpResourcesTool`,
+  `ReadMcpResourceTool`, `ReadMcpResourceDirTool`, `McpTaskCheck` and
+  `McpTaskResumePolling`: with one server that has neither resources nor tasks the
+  helpers can do nothing (a call of any of them sets the flag
+  `tolerated_tool_called`). `ToolSearch` is deliberately not in the list: it would
+  mean the server's tools are deferred, which changes the sessions.
 - `--safe-mode` may also disable the MCP server given on the command line, which
   would end every session with a `missing_tool` stop; the default isolation is
   `sources` for that reason.

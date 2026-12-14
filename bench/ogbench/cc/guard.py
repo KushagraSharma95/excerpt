@@ -2,10 +2,10 @@
 
 The money rule: the person running the study must never be billed, so the
 agent may only run on a subscription login. `claude auth status` prints JSON
-with `authMethod` (documented) and, UNVERIFIED names, `loggedIn`,
-`apiProvider` and `subscriptionType`, next to identifying fields that are
-never returned, stored or printed: `read_auth` keeps the four fields it
-needs and drops the rest of the output.
+with `authMethod`, `loggedIn`, `apiProvider`, `subscriptionType` and
+`planTier` (key names seen with agent version 2.1.326), next to identifying
+fields that are never returned, stored or printed: `read_auth` keeps the
+five fields it reports and drops the rest of the output.
 """
 from __future__ import annotations
 
@@ -43,6 +43,7 @@ class AuthInfo:
     auth_method: Optional[str]
     api_provider: Optional[str]
     subscription_type: Optional[str]
+    plan_tier: Optional[str] = None  # information only; no check depends on it
 
 
 def host_env(environ: Optional[Dict[str, str]] = None) -> Tuple[str, str, str]:
@@ -77,12 +78,12 @@ def _run(run: Callable[..., Any], argv: list, env: Dict[str, str], cwd: str, wha
 
 
 def read_auth(config: Config, env: Dict[str, str], run: Callable[..., Any] = subprocess.run) -> AuthInfo:
-    """Run `claude auth status` in the clean environment and keep four fields of its JSON.
+    """Run `claude auth status` in the clean environment and keep five fields of its JSON.
 
     Never returns or logs the raw output. Output that is not a JSON object
     gives AuthInfo(False, "unparsable", None, None). The documented exit
-    code decides the login (0 logged in, 1 not); a `loggedIn` field
-    (UNVERIFIED name) that is present and not true also means not logged in.
+    code decides the login (0 logged in, 1 not); a `loggedIn` field that
+    is present and not true also means not logged in.
     """
     done = _run(run, command.auth_argv(config), env, config.session_cwd, "claude auth status")
     try:
@@ -100,7 +101,7 @@ def read_auth(config: Config, env: Dict[str, str], run: Callable[..., Any] = sub
     provider = data.get("apiProvider")
     if provider is not None and not isinstance(provider, str):
         provider = "<unreadable>"  # present but not a name: refused, never read as missing
-    return AuthInfo(logged_in, text("authMethod"), provider, text("subscriptionType"))
+    return AuthInfo(logged_in, text("authMethod"), provider, text("subscriptionType"), text("planTier"))
 
 
 def require_subscription(info: AuthInfo) -> None:
@@ -191,7 +192,7 @@ def preflight(config: Config, run: Callable[..., Any] = subprocess.run) -> Dict[
     Builds the clean environment, checks it for forbidden names, checks the
     session directory, reads the version, and requires a subscription login.
     The dict holds the kind of agent (`claude` or `stand-in`), the version,
-    the four login fields (names through `stream.safe_name`), the
+    the five login fields (names through `stream.safe_name`), the
     environment's variable names (not their values), the ignored entries of
     the session directory and the argv template of a session.
     """

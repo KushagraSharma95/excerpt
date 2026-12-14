@@ -46,7 +46,7 @@ def test_initialize_echoes_a_supported_version(tmp_path, asked):
     reply = server.handle(request("initialize", {"protocolVersion": asked, "capabilities": {},
                                                  "clientInfo": {"name": "t", "version": "0"}}), state(tmp_path))
     assert reply == {"jsonrpc": "2.0", "id": 1, "result": {
-        "protocolVersion": asked, "capabilities": {"tools": {}}, "serverInfo": {"name": "workspace", "version": "1"}}}
+        "protocolVersion": asked, "capabilities": {"tools": {}}, "serverInfo": {"name": "docstore", "version": "1"}}}
 
 
 @pytest.mark.parametrize("params", [{"protocolVersion": "2099-01-01"}, {}, None, {"protocolVersion": 7}])

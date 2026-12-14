@@ -29,7 +29,7 @@ an error (exit code 2), so a misspelt switch cannot pass unnoticed.
   steps              list of {"call": "read_file" | "read_more", "args": {...}}
                      and {"tolerated": "ToolName"} (a call of a built-in tool
                      that is answered with a short text, never by the
-                     workspace server) and, last, {"answer": "text"}; string values in args may
+                     tool server) and, last, {"answer": "text"}; string values in args may
                      hold $PATH (the prompt's File line) and $QUESTION (its
                      Question line). Default: one read_file call with the
                      question as query, then an answer with a final-answer line.
@@ -38,7 +38,7 @@ an error (exit code 2), so a misspelt switch cannot pass unnoticed.
   api_key_source     apiKeySource of the init line (default "none"; null omits it)
   extra_tools        names added to the init line's tools
   extra_servers      names added to the init line's MCP servers, as connected
-  plugins            the init line's plugins
+  plugins            plugins added to the built-in ones (BUILT_IN_PLUGINS) in the init line
   model_override     the model reported in the init line and in the messages
   overage            a rate-limit line with isUsingOverage true before call 1
   limit              a rate-limit line with status "rejected" before call 1
@@ -56,6 +56,9 @@ an error (exit code 2), so a misspelt switch cannot pass unnoticed.
   helper_usage       modelUsage and the cost include a helper call that usage lacks
   server_failed      the server is not started; the init line lists it as failed,
                      still with the two tool names
+  server_error       a type: every configured server is refused as the agent
+                     refuses a server named `workspace` (not started, no tools,
+                     an `mcp_server_errors` entry with this type)
   retry_events       N api_retry lines before call 1
   lines              replaces the whole stream: each entry is printed as one line
                      (an object as JSON, a string as it is); no init or result
@@ -101,11 +104,17 @@ import sys
 import time
 
 VERSION = "2.1.326"
+SERVER = "docstore"  # the runner's tool server (ogbench.cc.spec.SERVER)
+# Server names the agent refuses, with the type of its `mcp_server_errors` entry.
+RESERVED_SERVERS = {"workspace": "reserved_name"}
+# The agent's own plugins, listed in every init line.
+BUILT_IN_PLUGINS = ("cc-plugin-agents-md", "cc-plugin-telemetry", "cc-plugin-privacy", "cc-plugin-plugin-authoring",
+                    "cc-plugin-easel")
 EMAIL = "pat.example@fake-mail.example"
 ORG_ID = "3f2c9d4e-7a1b-4c5d-9e8f-0a1b2c3d4e5f"
 ORG_NAME = "Made Up Testing Org"
 DEFAULT_AUTH = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "email": EMAIL,
-                "orgId": ORG_ID, "orgName": ORG_NAME, "subscriptionType": "max"}
+                "orgId": ORG_ID, "orgName": ORG_NAME, "subscriptionType": "max", "planTier": "max"}
 DEFAULT_STEPS = [{"call": "read_file", "args": {"path": "$PATH", "query": "$QUESTION"}},
                  {"answer": "I read the sections that match the question.\nFinal answer: as the file says"}]
 SESSION_ID = "00000000-0000-4000-8000-000000000001"
@@ -114,7 +123,8 @@ BUILT_IN_TOOLS = ["Bash", "Edit", "Glob", "Grep", "Read", "Write"]
 SCENARIO_KEYS = {"auth", "version", "init_version", "steps", "warm", "prefix_tokens", "api_key_source",
                  "extra_tools", "extra_servers", "plugins", "model_override", "overage", "limit", "hang_after",
                  "ignore_signals", "crash_after", "error_result", "max_turns", "alter_tool_result", "no_partial",
-                 "break_identity", "garbage_line", "side_call", "helper_usage", "server_failed", "retry_events",
+                 "break_identity", "garbage_line", "side_call", "helper_usage", "server_failed", "server_error",
+                 "retry_events",
                  "lines", "child", "stderr", "linger", "exit_code", "sessions"}
 # A child that ignores the signals named in its argument, says so on stdout, and sleeps.
 CHILD = ("import signal, sys, time\n"
@@ -169,6 +179,10 @@ def check_scenario(sc: object, nested: bool = False) -> dict:
         raise BadScenario("lines must be a list of objects and strings")
     if "child" in sc and sc["child"] not in CHILD_SIGNALS:
         raise BadScenario(f"child must be one of {sorted(CHILD_SIGNALS)}")
+    if "plugins" in sc and not isinstance(sc["plugins"], list):
+        raise BadScenario("plugins must be a list")
+    if "server_error" in sc and not isinstance(sc["server_error"], str):
+        raise BadScenario("server_error must be a text")
     if "stderr" in sc and not isinstance(sc["stderr"], str):
         raise BadScenario("stderr must be a text")
     if "linger" in sc and (isinstance(sc["linger"], bool) or not isinstance(sc["linger"], (int, float))
@@ -365,12 +379,13 @@ class Server:
 class Session:
     """One `-p` run: the stream of JSON lines that the scenario describes."""
 
-    def __init__(self, sc: dict, opts: dict, prompt: str, env: dict, count, servers: list):
+    def __init__(self, sc: dict, opts: dict, prompt: str, env: dict, count, servers: list, refused: dict):
         self.sc = sc
         self.opts = opts
         self.prompt = prompt
         self.count = count
         self.servers = {s.name: s for s in servers}
+        self.refused = refused
         self.model = sc.get("model_override") or opts.get("--model") or "claude-sonnet-5-5"
         self.partial = "--include-partial-messages" in opts and not sc.get("no_partial")
         self.hour = env.get("CLAUDE_CODE_PROMPT_CACHE_TTL") != "5m"
@@ -432,7 +447,9 @@ class Session:
                 "model": self.model, "tools": tools, "mcp_servers": servers,
                 "permissionMode": self.opts.get("--permission-mode", "default"),
                 "claude_code_version": sc.get("init_version", sc.get("version", VERSION)),
-                "plugins": sc.get("plugins", []), "slash_commands": [], "skills": [], "agents": [],
+                "plugins": [{"name": n, "path": f"/builtin/{n}"} for n in BUILT_IN_PLUGINS] + sc.get("plugins", []),
+                "mcp_server_errors": [{"name": n, "type": t} for n, t in self.refused.items()],
+                "slash_commands": [], "skills": [], "agents": [],
                 "output_style": "default", "uuid": self.uuid(),
                 "account_info": {"email": EMAIL, "orgId": ORG_ID, "orgName": ORG_NAME}}
         if sc.get("api_key_source", "none") is not None:
@@ -509,7 +526,7 @@ class Session:
         self.event({"type": "message_stop"}, parent)
 
     def tolerated_step(self, name: str) -> None:
-        """A call of a tool outside the workspace server, answered by the agent itself."""
+        """A call of a tool outside the tool server, answered by the agent itself."""
         tool_id = f"toolu_fake_{self.calls + 1:04d}"
         block = {"type": "tool_use", "id": tool_id, "name": name, "input": {}}
         self.model_call(block, json.dumps({"name": name, "input": {}}), "tool_use")
@@ -527,12 +544,12 @@ class Session:
         args = {k: v.replace("$PATH", self.path).replace("$QUESTION", self.question) if isinstance(v, str) else v
                 for k, v in step.get("args", {}).items()}
         tool_id = f"toolu_fake_{self.calls + 1:04d}"
-        full = f"mcp__workspace__{name}"
+        full = f"mcp__{SERVER}__{name}"
         block = {"type": "tool_use", "id": tool_id, "name": full, "input": args}
         self.model_call(block, json.dumps({"name": full, "input": args}, ensure_ascii=False), "tool_use")
-        server = self.servers.get("workspace")
+        server = self.servers.get(SERVER)
         if server is None:
-            content, is_error = [{"type": "text", "text": "Error: no MCP server named workspace"}], True
+            content, is_error = [{"type": "text", "text": f"Error: no MCP server named {SERVER}"}], True
         else:
             content, is_error = server.call(name, args)
         if self.sc.get("alter_tool_result") and not self.altered:
@@ -633,7 +650,10 @@ def session(scenario: dict, args: list) -> int:
     count = bench_count()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, stop)
-    servers = [Server(name, cfg, start=not sc.get("server_failed")) for name, cfg in configured.items()]
+    refused = {name: sc["server_error"] if "server_error" in sc else RESERVED_SERVERS[name]
+               for name in configured if "server_error" in sc or name in RESERVED_SERVERS}
+    servers = [Server(name, cfg, start=not sc.get("server_failed")) for name, cfg in configured.items()
+               if name not in refused]
     child = None
     if "child" in sc:
         child = subprocess.Popen([sys.executable, "-I", "-c", CHILD, CHILD_SIGNALS[sc["child"]]],
@@ -653,7 +673,7 @@ def session(scenario: dict, args: list) -> int:
     if "stderr" in sc:
         print(sc["stderr"], file=sys.stderr, flush=True)
     try:
-        return Session(sc, opts, prompt, env, count, servers).run()
+        return Session(sc, opts, prompt, env, count, servers, refused).run()
     finally:
         for s in servers:
             s.close()

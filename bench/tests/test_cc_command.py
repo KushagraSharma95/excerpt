@@ -17,7 +17,7 @@ AGENT = "/opt/agent/bin/claude"
 PROMPT = "[request 0123456789ab]\nFile: qasper/x.md\nQuestion: Why?"
 FLAGS = ["--model", MODEL, "--output-format", "stream-json", "--verbose", "--include-partial-messages",
          "--tools", "", "--mcp-config", "/runs/r/sessions/0-whole-a1/mcp.json", "--strict-mcp-config",
-         "--allowedTools", "mcp__workspace__read_file,mcp__workspace__read_more", "--permission-mode", "dontAsk",
+         "--allowedTools", "mcp__docstore__read_file,mcp__docstore__read_more", "--permission-mode", "dontAsk",
          "--append-system-prompt", INSTRUCTIONS, "--max-turns", "8", "--max-budget-usd", "0.25",
          "--no-session-persistence", "--disable-slash-commands"]
 ENV_KEYS = {"HOME", "USER", "LOGNAME", "SHELL", "TERM", "TMPDIR", "LANG", "PATH", "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
@@ -138,10 +138,10 @@ def test_a_repeated_switch_is_refused(switch):
 @pytest.mark.parametrize("flag, value", [
     ("--mcp-config", "m.json"), ("--mcp-config", "-m.json"), ("--mcp-config", "--strict-mcp-config"),
     ("--mcp-config", ""), ("--model", ""), ("--model", "-x"), ("--output-format", "json"),
-    ("--tools", "Bash"), ("--tools", " "), ("--allowedTools", "mcp__workspace__read_file"),
-    ("--allowedTools", "mcp__workspace__read_file,mcp__workspace__read_file"),
+    ("--tools", "Bash"), ("--tools", " "), ("--allowedTools", "mcp__docstore__read_file"),
+    ("--allowedTools", "mcp__docstore__read_file,mcp__docstore__read_file"),
     ("--allowedTools", ",".join(TOOL_NAMES) + ",Bash"), ("--allowedTools", ",".join(TOOL_NAMES) + ","),
-    ("--allowedTools", "mcp__workspace__read_file mcp__workspace__read_more"),
+    ("--allowedTools", "mcp__docstore__read_file mcp__docstore__read_more"),
     ("--append-system-prompt", ""), ("--max-turns", "0"), ("--max-turns", "-1"), ("--max-turns", "1.5"),
     ("--max-turns", "\u0663"), ("--max-turns", " 8"), ("--max-budget-usd", "0"), ("--max-budget-usd", "0.0"),
     ("--max-budget-usd", "-1"), ("--max-budget-usd", "1e-05"), ("--max-budget-usd", "inf"),
@@ -376,7 +376,7 @@ def test_default_cache_ttl_reaches_the_agent_unset(tmp_path):
 
 def test_mcp_config():
     cfg = config(python_cmd=("/usr/bin/python3", "-X", "utf8"))
-    assert command.mcp_config(cfg, "/b/serve.py", "/s/session.json") == {"mcpServers": {"workspace": {
+    assert command.mcp_config(cfg, "/b/serve.py", "/s/session.json") == {"mcpServers": {"docstore": {
         "type": "stdio", "command": "/usr/bin/python3",
         "args": ["-X", "utf8", "-I", "-B", "/b/serve.py", "--session", "/s/session.json"], "env": {}}}}
 

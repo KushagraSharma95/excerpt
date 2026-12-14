@@ -8,7 +8,7 @@ import json
 import pytest
 
 from ogbench.cc import stream
-from ogbench.cc.spec import TOOL_NAMES
+from ogbench.cc.spec import SERVER, TOLERATED_PLUGINS, TOLERATED_TOOLS, TOOL_NAMES
 from ogbench.cc.stream import Parser
 
 MODEL = "claude-haiku-5-5"
@@ -21,7 +21,7 @@ def line(obj) -> str:
 
 def init(**kw) -> str:
     obj = {"type": "system", "subtype": "init", "session_id": "s", "cwd": "/w", "model": MODEL,
-           "tools": list(TOOL_NAMES), "mcp_servers": [{"name": "workspace", "status": "connected"}],
+           "tools": list(TOOL_NAMES), "mcp_servers": [{"name": "docstore", "status": "connected"}],
            "permissionMode": "dontAsk", "apiKeySource": "none", "claude_code_version": "2.1.326", "plugins": [],
            "slash_commands": [], "skills": ["a"], "agents": [], "output_style": "default", "uuid": "u0"}
     obj.update(kw)
@@ -134,7 +134,7 @@ def test_full_stream():
                              "usage": {"input_tokens": 6}, "model_usage": {MODEL: {"inputTokens": 6}},
                              "permission_denials": 1, "errors": 0, "usage_keys_dropped": 0}
     assert parsed.init == {"model": MODEL, "tools": list(TOOL_NAMES), "mcp_servers": [
-        {"name": "workspace", "status": "connected"}], "plugins": [], "plugin_errors": 0, "mcp_server_errors": [],
+        {"name": "docstore", "status": "connected"}], "plugins": [], "plugin_errors": 0, "mcp_server_errors": [],
         "permission_mode": "dontAsk", "api_key_source": "none", "version": "2.1.326",
         "slash_commands": 0, "skills": 1, "agents": 0}
     assert parsed.rate_limits == [{"status": "allowed", "utilization": 0.5, "isUsingOverage": False}]
@@ -297,7 +297,7 @@ def test_result_usage_keeps_known_numeric_fields_only():
     ({"tools": list(TOOL_NAMES) + [{"name": "x"}]}, "shape"),
     ({"tools": [READ]}, "missing_tool"),
     ({"tools": DROP}, "shape"),
-    ({"mcp_servers": [{"name": "workspace", "status": "connected"}, {"name": "github", "status": "connected"}]},
+    ({"mcp_servers": [{"name": "docstore", "status": "connected"}, {"name": "github", "status": "connected"}]},
      "foreign_server"),
     ({"plugins": [{"name": "helper", "path": "/p"}]}, "plugins_loaded"),
     ({"plugins": ["helper"]}, "plugins_loaded"),
@@ -314,6 +314,41 @@ def test_init_guards(kw, reason):
     assert p.feed(init(**kw)) is None  # a Stop is returned once
 
 
+def test_a_refused_server_stops_after_the_api_key_check_and_before_the_tool_checks():
+    errors = [{"name": SERVER, "type": "reserved_name"}]
+    stop = Parser(MODEL).feed(init(tools=[], mcp_servers=[], mcp_server_errors=errors))
+    assert (stop.reason, stop.detail) == ("server_refused", "the agent refused the tool server: reserved_name")
+    assert Parser(MODEL).feed(init(apiKeySource="user", mcp_server_errors=errors)).reason == "api_key"
+    odd = Parser(MODEL).feed(init(mcp_server_errors=[{"name": SERVER, "type": "planted.person@corp-example.com"}]))
+    assert odd.detail == "the agent refused the tool server: [withheld]"
+    other = [{"name": "workspace", "type": "reserved_name"}]
+    assert Parser(MODEL).feed(init(mcp_server_errors=other)) is None
+
+
+def test_the_agents_own_plugins_are_tolerated():
+    built_in = [{"name": n, "path": "/b"} for n in TOLERATED_PLUGINS]
+    assert len(TOLERATED_PLUGINS) == 5 and "cc-plugin-telemetry" in TOLERATED_PLUGINS
+    p = Parser(MODEL)
+    assert p.feed(init(plugins=built_in)) is None
+    assert p.finish().init["plugins"] == list(TOLERATED_PLUGINS)
+    stop = Parser(MODEL).feed(init(plugins=built_in + [{"name": "helper"}, "planted.person@corp-example.com"]))
+    assert (stop.reason, stop.detail) == ("plugins_loaded", "plugins: [withheld], helper")
+    none = Parser(MODEL, TOLERATED_TOOLS, (), ()).feed(init(plugins=built_in[:2]))
+    assert none.reason == "plugins_loaded" and none.detail == "plugins: " + ", ".join(sorted(TOLERATED_PLUGINS[:2]))
+
+
+def test_the_agents_mcp_helper_tools_are_tolerated():
+    assert TOLERATED_TOOLS == ("EndConversation", "ListMcpResourcesTool", "ReadMcpResourceTool",
+                               "ReadMcpResourceDirTool", "McpTaskCheck", "McpTaskResumePolling")
+    assert Parser(MODEL).feed(init(tools=list(TOOL_NAMES) + list(TOLERATED_TOOLS))) is None
+    assert Parser(MODEL).feed(init(tools=list(TOOL_NAMES) + ["ToolSearch"])).reason == "foreign_tool"
+    for name in TOLERATED_TOOLS:
+        p = Parser(MODEL)
+        p.feed(init())
+        assert p.feed(assistant("m1", [{"type": "tool_use", "id": "t", "name": name, "input": {}}], usage())) is None
+        assert "tolerated_tool_called" in p.finish().flags
+
+
 def test_foreign_tool_names_are_listed_sorted():
     stop = Parser(MODEL).feed(init(tools=list(TOOL_NAMES) + ["Write", "Bash"]))
     assert stop.detail.endswith("Bash, Write")
@@ -326,8 +361,8 @@ def test_tolerated_tools_and_dated_models_pass():
 
 
 def test_a_server_that_is_not_connected_is_a_flag_not_a_stop():
-    for servers in ([{"name": "workspace", "status": "failed"}], [], ["workspace"], {"workspace": "pending"},
-                    {"workspace": {}}, [{"name": "workspace", "status": None}]):
+    for servers in ([{"name": "docstore", "status": "failed"}], [], ["docstore"], {"docstore": "pending"},
+                    {"docstore": {}}, [{"name": "docstore", "status": None}]):
         p = Parser(MODEL)
         assert p.feed(init(mcp_servers=servers)) is None
         assert "server_not_connected" in p.finish().flags
@@ -370,7 +405,8 @@ def test_no_init(first):
 
 
 def test_every_stop_reason_is_tested():
-    tested = {"api_key", "foreign_tool", "missing_tool", "foreign_server", "plugins_loaded", "wrong_model",
+    tested = {"api_key", "server_refused", "foreign_tool", "missing_tool", "foreign_server", "plugins_loaded",
+              "wrong_model",
               "foreign_tool_call", "model_changed", "overage", "overage_enabled", "limit_reached", "no_init", "shape"}
     assert set(stream.STOP_REASONS) == tested
 
@@ -392,13 +428,13 @@ def stop_of(lines, **kw):
 
 
 @pytest.mark.parametrize("kw", [
-    {"tools": "mcp__workspace__read_file"}, {"tools": {"mcp__workspace__read_file": True}},
+    {"tools": "mcp__docstore__read_file"}, {"tools": {"mcp__docstore__read_file": True}},
     {"tools": list(TOOL_NAMES) + [None]}, {"tools": None},
-    {"mcp_servers": "workspace"}, {"mcp_servers": DROP}, {"mcp_servers": None}, {"mcp_servers": 3},
-    {"mcp_servers": [{"name": "workspace", "status": 1}]}, {"mcp_servers": [{"status": "connected"}]},
-    {"mcp_servers": [{"name": 5, "status": "connected"}]}, {"mcp_servers": [["workspace", "connected"]]},
-    {"mcp_servers": [None]}, {"mcp_servers": {"workspace": 1}}, {"mcp_servers": {"workspace": {"status": 1}}},
-    {"mcp_servers": {"workspace": ["connected"]}},
+    {"mcp_servers": "docstore"}, {"mcp_servers": DROP}, {"mcp_servers": None}, {"mcp_servers": 3},
+    {"mcp_servers": [{"name": "docstore", "status": 1}]}, {"mcp_servers": [{"status": "connected"}]},
+    {"mcp_servers": [{"name": 5, "status": "connected"}]}, {"mcp_servers": [["docstore", "connected"]]},
+    {"mcp_servers": [None]}, {"mcp_servers": {"docstore": 1}}, {"mcp_servers": {"docstore": {"status": 1}}},
+    {"mcp_servers": {"docstore": ["connected"]}},
     {"plugins": {"helper": True}}, {"plugins": "helper"}, {"plugins": DROP}, {"plugins": None},
 ])
 def test_init_fields_in_an_unknown_shape_stop(kw):
@@ -408,14 +444,14 @@ def test_init_fields_in_an_unknown_shape_stop(kw):
 
 
 @pytest.mark.parametrize("servers", [
-    [{"name": "workspace", "status": "connected"}, "github"],
-    ["workspace", "github"],
-    {"workspace": {"status": "connected"}, "github": {"status": "connected"}},
-    {"workspace": "connected", "github": "connected"},
-    {"workspace": "connected", "github": 7},
+    [{"name": "docstore", "status": "connected"}, "github"],
+    ["docstore", "github"],
+    {"docstore": {"status": "connected"}, "github": {"status": "connected"}},
+    {"docstore": "connected", "github": "connected"},
+    {"docstore": "connected", "github": 7},
     {"github": None},
-    [{"name": "workspace", "status": "failed"}, {"name": "github", "status": 1}],
-    [{"name": "workspace", "status": "connected"}, {"name": "github", "status": "connected"}, {"oops": 1}],
+    [{"name": "docstore", "status": "failed"}, {"name": "github", "status": 1}],
+    [{"name": "docstore", "status": "connected"}, {"name": "github", "status": "connected"}, {"oops": 1}],
 ])
 def test_a_foreign_server_stops_whatever_the_shape(servers):
     p = Parser(MODEL)
@@ -423,19 +459,19 @@ def test_a_foreign_server_stops_whatever_the_shape(servers):
     assert stop is not None and stop.reason == "foreign_server"
 
 
-@pytest.mark.parametrize("servers", [[{"name": "workspace", "status": "connected"}], ["workspace"],
-                                     {"workspace": "connected"}, {"workspace": {"status": "connected"}}])
+@pytest.mark.parametrize("servers", [[{"name": "docstore", "status": "connected"}], ["docstore"],
+                                     {"docstore": "connected"}, {"docstore": {"status": "connected"}}])
 def test_accepted_server_shapes(servers):
     p = Parser(MODEL)
     assert p.feed(init(mcp_servers=servers)) is None
     flags = p.finish().flags
-    assert ("server_not_connected" in flags) == (servers == ["workspace"])
+    assert ("server_not_connected" in flags) == (servers == ["docstore"])
 
 
 def test_a_second_init_line_is_guarded_too():
     p = Parser(MODEL)
     assert p.feed(init()) is None
-    stop = p.feed(init(mcp_servers=[{"name": "workspace", "status": "connected"}, "github"]))
+    stop = p.feed(init(mcp_servers=[{"name": "docstore", "status": "connected"}, "github"]))
     assert stop.reason == "foreign_server"
     assert "init_repeated" in p.finish().flags
     assert stop_of([init(), init(tools=list(TOOL_NAMES) + ["Bash"])]) == "foreign_tool"
@@ -747,7 +783,7 @@ def test_redaction_at_any_depth_and_in_lists():
     assert obj == original  # a copy; the input is untouched
 
 
-@pytest.mark.parametrize("name", ["mcp__workspace__read_file", "claude-haiku-5-5", "claude-haiku-5-5-20261201",
+@pytest.mark.parametrize("name", ["mcp__docstore__read_file", "claude-haiku-5-5", "claude-haiku-5-5-20261201",
                                   "EndConversation", "seven_day", "2.1.326", "a", "x" * 19 + "-" + "y" * 19,
                                   "allowed_warning", "apiKeySource", "input_tokens", "none", "a:b.c"])
 def test_safe_names(name):
@@ -761,6 +797,20 @@ def test_safe_names(name):
                                   "mcp__claude_ai_sk-ant-api03-PLANTEDKEY" + "x" * 40 + "__search"])
 def test_withheld_names(name):
     assert stream.safe_name(name) == "[withheld]"
+
+
+@pytest.mark.parametrize("name, shown", [
+    ("hasExtraUsageEnabled", "hasExtraUsageEnabled"), ("storedClaudeAiLogin", "storedClaudeAiLogin"),
+    ("a_very_long_key_made_only_of_letters_and_separators", "a_very_long_key_made_only_of_letters_and_separators"),
+    ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", None),
+    ("a1b2c3d4e5f6g7h8i9j0k1l2", "[withheld]"), ("hasExtraUsageEnabled2", "[withheld]"),
+    ("x" * 81, "[withheld]"), ("planted.person@corp-example.com", "[withheld]"),
+    ("3f2c9d4e-7a1b-4c5d-9e8f-0a1b2c3d4e5f", "[withheld]"), ("orgName", "orgName"),
+])
+def test_key_names(name, shown):
+    assert stream.safe_name(name, key=True) == (name if shown is None else shown)
+    if len(name) >= 20 and name.isalpha():
+        assert stream.safe_name(name) == "[withheld]"  # not as a key: the long-run rule applies
 
 
 @pytest.mark.parametrize("text, expected", [

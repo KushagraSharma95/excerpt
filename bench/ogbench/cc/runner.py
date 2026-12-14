@@ -709,7 +709,7 @@ class _Run:
         (sdir / "mcp.json").write_text(json.dumps(command.mcp_config(config, str(SERVE), str(sdir / "session.json")),
                                                   indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
         argv = command.argv(config, prompt, str(sdir / "mcp.json"))
-        parser = stream.Parser(config.model, config.tolerated_tools, config.helper_models)
+        parser = stream.Parser(config.model, config.tolerated_tools, config.helper_models, config.tolerated_plugins)
         mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
         started, t0 = journal.now(), time.monotonic()
         agent = run_agent(argv, self.env, config.session_cwd, parser, sdir / "stream.jsonl", self.timing,

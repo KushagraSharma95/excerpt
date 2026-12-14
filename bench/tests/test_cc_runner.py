@@ -235,6 +235,7 @@ def test_a_failed_login_check_after_an_error_is_a_guard_stop(tmp_path, monkeypat
     ({"api_key_source": None, "hang_after": 1}, "api_key"),
     ({"extra_tools": ["Bash"], "hang_after": 1}, "foreign_tool"),
     ({"extra_servers": ["github"], "hang_after": 1}, "foreign_server"),
+    ({"server_error": "reserved_name", "hang_after": 1}, "server_refused"),
     ({"plugins": [{"name": "helper", "path": "/p"}], "hang_after": 1}, "plugins_loaded"),
     ({"model_override": "claude-sonnet-5-5", "hang_after": 1}, "wrong_model"),
     ({"overage": True, "hang_after": 2}, "overage"),
@@ -255,6 +256,30 @@ def test_each_guard_stops_the_run_and_kills_the_agent(tmp_path, reaper, scenario
     obs = observed(tmp_path / "run", f"0-{plan['sessions'][0]['arm']}-a1")
     assert gone(obs["pid"]) and all(gone(pid) for pid in obs["server_pids"])
     assert not (tmp_path / "run" / journal.LOCK).exists()
+
+
+@pytest.mark.parametrize("scenario, config_kw, reason, detail", [
+    ({"server_error": "reserved_name"}, {}, "server_refused", "the agent refused the tool server: reserved_name"),
+    ({}, {"tolerated_plugins": ()}, "plugins_loaded", "plugins: cc-plugin-agents-md, cc-plugin-easel, "
+     "cc-plugin-plugin-authoring, cc-plugin-privacy, cc-plugin-telemetry"),
+])
+def test_init_stops_come_before_any_model_call(tmp_path, reaper, scenario, config_kw, reason, detail):
+    reaper(tmp_path / "run")
+    assert run(tmp_path, scenario, **config_kw) == 3
+    rec = sessions(tmp_path / "run")[0]
+    assert (rec["status"], rec["stop"]["reason"], rec["stop"]["detail"]) == ("guard", reason, detail)
+    assert rec["calls"] == [] and rec["init"]["plugins"] == ["cc-plugin-agents-md", "cc-plugin-telemetry",
+                                                             "cc-plugin-privacy", "cc-plugin-plugin-authoring",
+                                                             "cc-plugin-easel"]
+    stop = stops(tmp_path / "run")[-1]
+    assert stop["reason"] == f"stop:{reason}" and stop["needs_ack"] is True
+
+
+def test_the_agents_own_plugins_pass_by_default(tmp_path, reaper):
+    reaper(tmp_path / "run")
+    assert run(tmp_path, {}) == 0
+    rec = sessions(tmp_path / "run")[0]
+    assert rec["status"] == "ok" and len(rec["init"]["plugins"]) == 5
 
 
 def test_a_guard_stop_needs_an_answer_and_is_run_again_on_resume(tmp_path, reaper):
@@ -374,7 +399,7 @@ def test_a_failed_server_is_an_error_not_a_guard(tmp_path):
     r = sessions(tmp_path / "run")[0]
     assert r["status"] == "error" and r["stop"] is None
     assert {"server_not_connected", "tool_log_mismatch"} <= set(r["flags"])
-    assert r["init"]["mcp_servers"] == [{"name": "workspace", "status": "failed"}]
+    assert r["init"]["mcp_servers"] == [{"name": "docstore", "status": "failed"}]
 
 
 @pytest.mark.parametrize("scenario, kw, status", [

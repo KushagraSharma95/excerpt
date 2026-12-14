@@ -87,6 +87,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--model", required=True, choices=sorted(MODELS))
     s.add_argument("--cache-ttl", default="5m", choices=CACHE_TTLS)
     s.add_argument("--isolation", default="sources", choices=ISOLATIONS)
+    s.add_argument("--tolerate", nargs="+", action="extend", default=[], metavar="NAME",
+                   help="tool names to add to tolerated_tools, besides the default ones")
     s.add_argument("--out", type=Path, default=None, help="file to write (default: print it)")
 
     s = sub.add_parser("smoke", help="one session on a built-in document, then a JSON summary")
@@ -176,6 +178,8 @@ def _init_config(args: argparse.Namespace) -> int:
     config = Config(claude_cmd=(args.claude,), model=MODELS[args.model],
                     session_cwd=os.path.abspath(args.session_cwd), cache_ttl=args.cache_ttl,
                     isolation=args.isolation)
+    if args.tolerate:
+        config = dataclasses.replace(config, tolerated_tools=config.tolerated_tools + tuple(args.tolerate))
     validate(config)
     if args.out is None:
         print(stream.scrub(config.to_json()))
