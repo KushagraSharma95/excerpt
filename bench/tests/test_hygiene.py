@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import re
 import subprocess
 import sys
@@ -12,8 +13,9 @@ from pathlib import Path
 BENCH = Path(__file__).resolve().parent.parent
 TEXT = (".py", ".md", ".toml", ".json")
 # Built from pieces so that this file does not match itself.
-FORBIDDEN = [re.compile(p, re.I) for p in (
-    "ar" + "xiv", r"\bet " + r"al\b", r"\bthe pa" + r"per\b", r"\b\d{4}\.\d{4,5}(v\d+)?\b")]
+FORBIDDEN = [re.compile(p, re.I) for p in ("ar" + "xiv", r"\bet " + r"al\b", r"\bthe pa" + r"per\b")]
+# An identifier of a publication or a data-set document: four digits, a point, four or five digits.
+ID_RULE = re.compile(r"\b\d{4}\.\d{4,5}(v\d+)?\b", re.I)
 
 
 def _files():
@@ -37,12 +39,72 @@ def test_every_module_postpones_annotations():
             assert "from __future__ import annotations" in text, path.name
 
 
+def _strings(doc):
+    """Every key and every string value of a parsed JSON document, at any depth."""
+    if isinstance(doc, str):
+        yield doc
+    elif isinstance(doc, dict):
+        for key, value in doc.items():
+            yield key
+            yield from _strings(value)
+    elif isinstance(doc, list):
+        for item in doc:
+            yield from _strings(item)
+
+
+def _id_rule_text(path, text):
+    """The text the id rule reads: the strings of a .json file under bench/results, else the raw text."""
+    parts = Path(path).relative_to(BENCH).parts
+    if Path(path).suffix != ".json" or parts[0] != "results":
+        return text
+    try:
+        doc = json.loads(text)
+    except ValueError as exc:
+        raise AssertionError(f"{Path(path).name} does not parse as JSON: {exc}") from None
+    return "\n".join(_strings(doc))
+
+
 def test_no_long_dashes_or_citations():
     for path in _files():
         text = path.read_text(encoding="utf-8")
         assert "\u2014" not in text and "\u2013" not in text, path.name
         for pattern in FORBIDDEN:
             assert not pattern.search(text), (path.name, pattern.pattern)
+        assert not ID_RULE.search(_id_rule_text(path, text)), (path.name, ID_RULE.pattern)
+
+
+# Numbers shaped like identifiers, built from pieces so that this file does not match itself.
+FOUR = "7052." + "0083"
+FIVE = "7052." + "00833"
+RESULTS_JSON = BENCH / "results" / "cc-study" / "x.json"
+
+
+def test_id_rule_skips_numbers_of_results_json():
+    text = '{"mean": %s, "runs": [1, [%s]], "by": {"a": {"b": %s}}}' % (FOUR, FIVE, FOUR)
+    assert ID_RULE.search(text)
+    assert not ID_RULE.search(_id_rule_text(RESULTS_JSON, text))
+    assert not ID_RULE.search(_id_rule_text(BENCH / "results" / "y.json", "[%s, %s]" % (FOUR, FIVE)))
+
+
+def test_id_rule_reads_strings_and_keys_of_results_json():
+    for text in ('{"note": "see %s"}' % FOUR, '{"a": [{"b": ["x %s"]}]}' % FIVE,
+                 '{"%s": 1}' % FOUR, '{"a": [{"b": {"%s": 2}}]}' % FIVE):
+        assert ID_RULE.search(_id_rule_text(RESULTS_JSON, text)), text
+
+
+def test_id_rule_reads_raw_text_elsewhere():
+    text = '{"mean": %s}' % FOUR
+    assert ID_RULE.search(_id_rule_text(BENCH / "prereg" / "x.json", text))
+    assert ID_RULE.search(_id_rule_text(BENCH / "results" / "cc-study" / "x.md", text))
+
+
+def test_id_rule_fails_on_results_json_that_does_not_parse():
+    try:
+        _id_rule_text(RESULTS_JSON, '{"mean": %s,' % FOUR)
+    except AssertionError as exc:
+        assert "x.json" in str(exc)
+    else:
+        raise AssertionError("a results .json file that does not parse was accepted")
 
 
 def test_importing_every_module_opens_no_connection():
