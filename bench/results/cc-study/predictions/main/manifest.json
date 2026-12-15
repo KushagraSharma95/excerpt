@@ -1,0 +1,17 @@
+{
+ "instructions": "neutral",
+ "kind": "predictions",
+ "model": "claude-haiku-5-5",
+ "nodes_cheaper": {
+  "C": 952,
+  "M": 653
+ },
+ "offline_sha256": "3dfb74cb00add51d3fca6881384138609a09594613c76b7d910576cc70c3113c",
+ "params_instructions": "neutral",
+ "params_sha256": "93dfd1797ae745da7a7600667ae766a0ddb96b85da14a3bf67536a4c03355c77",
+ "plan_sha256": "e864bc54d47ff7e969e51744698c4ee8e2380fb3985088d1103a21c59fb485f6",
+ "predictions_sha256": "ba75a8250c3ca4d51da788f47e66bcff558951a19d684749c024a306f0f07b12",
+ "profile": "haiku-5.5",
+ "protocol": "cc-1",
+ "questions": 960
+}

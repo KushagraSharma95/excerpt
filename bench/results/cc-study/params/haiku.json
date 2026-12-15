@@ -1,0 +1,43 @@
+{
+ "call1_write": 690.0,
+ "export_sha256": [
+  "6dab6827a675cb428e93ab76202d6fe228800058a63b0d555ef447ff75a1ffe7"
+ ],
+ "foreign": 0,
+ "header_nodes": 1.0,
+ "header_whole": 15.0,
+ "input": 2.0,
+ "instructions": "neutral",
+ "missing": 0,
+ "model": "claude-haiku-5-5",
+ "no_read": 0,
+ "nodes": 150,
+ "offline_hit": 101,
+ "offline_miss": 49,
+ "offline_sha256": "3dfb74cb00add51d3fca6881384138609a09594613c76b7d910576cc70c3113c",
+ "out_answer": 251.0,
+ "out_call": 101.0,
+ "p_back_hit": 0.128713,
+ "p_back_miss": 0.489796,
+ "p_more_whole": 0.0,
+ "plan_sha256": "e6d9ebc0dae29bc2bc082904d8fcf4491d1d3ab06b78d941fc029a3ecd2222a2",
+ "prefix_read": 3268.0,
+ "profile": "haiku-5.5",
+ "ratio": 1.117441,
+ "second_tool": {
+  "nodes": {
+   "read_file": 11,
+   "read_more": 26
+  },
+  "whole": {
+   "read_file": 0,
+   "read_more": 0
+  }
+ },
+ "sessions": 300,
+ "statuses": {
+  "ok": 300
+ },
+ "unusable": {},
+ "whole": 150
+}

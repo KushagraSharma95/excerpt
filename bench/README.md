@@ -1834,5 +1834,25 @@ the same questions. The main plan takes 960 of the 1,310 kept test questions, 32
 per size stratum (thresholds 5,107 and 7,835 tokens); the other 350 stay unused. In
 the offline table the top 4 sections held the evidence for 653 of the 960 (68.0%).
 
-No session has run on a test question. The predictions for a plan of test questions
-are added here, and pushed, before that plan runs.
+The calibration run (15 December 2026, agent version 2.1.326): 300 sessions, all with
+the status `ok`, worth 0.37 USD at the list price. Its export lines are
+`exports/calibration.jsonl` (SHA-256
+`6dab6827a675cb428e93ab76202d6fe228800058a63b0d555ef447ff75a1ffe7`); the constants
+that `cc params` reads from them are `params/haiku.json` (SHA-256
+`93dfd1797ae745da7a7600667ae766a0ddb96b85da14a3bf67536a4c03355c77`). Of the 150
+sessions of the `nodes` arm, 113 made one read, 26 went on with `read_more` and 11
+with a second `read_file`. By the end the whole file had been delivered in 16 of the
+49 sessions whose first read missed the evidence and in 13 of the 101 whose first
+read held it.
+
+The predictions that `cc predict` made from those constants and the offline table,
+each pushed before its plan ran:
+
+| Plan | Questions | `nodes` predicted cheaper (M, C) | SHA-256 of `predictions.jsonl` | SHA-256 of `manifest.json` |
+| --- | --- | --- | --- | --- |
+| `exploratory.plan` | 150 | 101, 148 | `def415ce6d60678b9bee77be4a4dbce2c08a55b4fe74dc2fdcf25f91a49d4555` | `27c8a167f73faa641ed9f511e39470b3dc5353fc856e87edef585fa0ba169879` |
+| `main.plan` | 960 | 653, 952 | `ba75a8250c3ca4d51da788f47e66bcff558951a19d684749c024a306f0f07b12` | `ccf3babd301c96839aa7fda6fb0f10fe8bdf484ff897390468df00d596f752b4` |
+
+The predictions of the exploratory plan use the constants of the neutral
+instructions (note 4 of the addendum). When these files were pushed, no session had
+run on a test question.
