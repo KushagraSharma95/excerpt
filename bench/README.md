@@ -1801,8 +1801,38 @@ the sample sizes, the two predictions, how each measure is computed, the fixed
 settings and the stop rules, with the notes added before the first run. It changes
 no bar of `prereg/preregistration.md`.
 
-The study's files are in `results/cc-study/`. So far it holds the trial that the
-addendum reports: `trial/trial.plan`, the plan of ten QASPER train questions (seed
-20261214), and `trial/export.jsonl`, the export lines of its twenty sessions with
-Claude Haiku 5.5 (agent version 2.1.326, 14 December 2026). The trial enters no
-measure. No session has run on a test question.
+The study's files are in `results/cc-study/`:
+
+- `trial/trial.plan`, the plan of ten QASPER train questions (seed 20261214), and
+  `trial/export.jsonl`, the export lines of its twenty sessions with Claude Haiku
+  5.5 (agent version 2.1.326, 14 December 2026). The addendum reports this trial; it
+  enters no measure.
+- `offline.jsonl`, the reduced offline table that `cc offline-rows` makes from the
+  saved rows of the confirmatory run: 2,101 kept train questions and 1,310 kept test
+  questions, each with its document, its size, the size of the top 4 sections and
+  whether they held the evidence. SHA-256
+  `3dfb74cb00add51d3fca6881384138609a09594613c76b7d910576cc70c3113c`.
+- `plans/`, the plans that `cc plan-study` drew from that table with the seed
+  20261215, before any of them ran:
+
+| Plan | Kind | Split | Model | Questions | Sessions | SHA-256 of the plan |
+| --- | --- | --- | --- | --- | --- | --- |
+| `calibration.plan` | calibration | train | Haiku 5.5 | 150 | 300 | `e6d9ebc0dae29bc2bc082904d8fcf4491d1d3ab06b78d941fc029a3ecd2222a2` |
+| `exploratory.plan` | exploratory, instructions `urged` | train | Haiku 5.5 | 150 | 300 | `4be809dc2b5fd86cc665b657ff0d3ccceb78206c141571b0f72b2bcaba8d59d5` |
+| `main.plan` | main | test | Haiku 5.5 | 960 | 1,920 | `e864bc54d47ff7e969e51744698c4ee8e2380fb3985088d1103a21c59fb485f6` |
+| `calibration-sonnet.plan` | calibration | train | Sonnet 5.5 | 15 | 30 | `071cf185976b72bbc89910520ed493bc48d6c6507aa55b50baa84f64d52aaa7d` |
+| `secondary-sonnet.plan` | secondary | test | Sonnet 5.5 | 60 | 120 | `8f64047a3ac1f03c033db0bbc6211e05ef16a88803371fd3e27b8a2f7ddf66aa` |
+| `calibration-opus.plan` | calibration | train | Opus 5.5 | 15 | 30 | `2c32dc118aa2dcb49a1fa9236f19c6039262108180bf844c6bdc9f3d007c1d52` |
+| `secondary-opus.plan` | secondary | test | Opus 5.5 | 60 | 120 | `c645b464187ca2a4cb93c971501d02b7dd33c1d43580640468d7bd1a163831b5` |
+| `calibration-fable.plan` | calibration | train | Fable 5.2 | 15 | 30 | `83d46cb913c7ae9890ec0802a20a1f344dbbaf07f16db851f2025096a245b77c` |
+| `secondary-fable.plan` | secondary | test | Fable 5.2 | 60 | 120 | `9ea10986e55dec4666c4e174da933040292d49c874de3c90f38831bce9de7d8e` |
+
+The calibration plan leaves out the ten trial questions. The exploratory plan has
+the calibration plan's questions. The plans of the other models are the first
+questions of the two Haiku plans (5 and 20 per size stratum), so every model answers
+the same questions. The main plan takes 960 of the 1,310 kept test questions, 320
+per size stratum (thresholds 5,107 and 7,835 tokens); the other 350 stay unused. In
+the offline table the top 4 sections held the evidence for 653 of the 960 (68.0%).
+
+No session has run on a test question. The predictions for a plan of test questions
+are added here, and pushed, before that plan runs.
