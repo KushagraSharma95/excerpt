@@ -624,6 +624,40 @@ def test_the_real_rate_limit_line_passes():
     assert "0123456789ab" not in stream.raw_line(line(REAL))
 
 
+def test_the_weekly_reading():
+    p = Parser(MODEL)
+    p.feed(init())
+    p.feed(line(REAL))
+    assert stream.weekly_utilization(p.finish().rate_limits[-1]) == 0.77
+    windows = {"five_hour": {"utilization": 0.99}, "seven_day": {"utilization": 0.4},
+               "seven_day_opus": {"utilization": 0.6}, "seven_day_x": {"utilization": "high"},
+               "seven_day_y": {"status": "allowed"}}
+    # the largest number among the seven_day windows, whatever the record's own type and reading
+    assert stream.weekly_utilization({"rateLimitType": "five_hour", "utilization": 0.99, "unifiedWindows": windows}) \
+        == 0.6
+    assert stream.weekly_utilization({"rateLimitType": "seven_day", "utilization": 0.9,
+                                      "unifiedWindows": {"seven_day": {"utilization": 0}}}) == 0
+    # without such a window, the record's own reading when its type is weekly
+    assert stream.weekly_utilization({"rateLimitType": "seven_day", "utilization": 0.5,
+                                      "unifiedWindows": {"five_hour": {"utilization": 0.9}}}) == 0.5
+    assert stream.weekly_utilization({"rateLimitType": "seven_day_sonnet", "utilization": 0.5}) == 0.5
+    for record in ({"rateLimitType": "five_hour", "utilization": 0.9}, {"rateLimitType": "seven_day"},
+                   {"rateLimitType": "seven_day", "utilization": True}, {"utilization": 0.9}, None, [],
+                   {"rateLimitType": "seven_day", "utilization": float("nan")}):
+        assert stream.weekly_utilization(record) is None
+
+
+def test_the_weekly_reading_comes_from_whitelisted_fields():
+    p = Parser(MODEL)
+    p.feed(init())
+    info = {"status": "allowed", "rateLimitType": "seven_day", "utilization": 0.5, "unifiedWindows": {
+        "seven_day": {"status": "allowed", "utilization": "0.97", "usage_scope": "0123456789ab"}}}
+    p.feed(limit_line(info))
+    record = p.finish().rate_limits[-1]
+    assert record["unifiedWindows"]["seven_day"] == {"status": "allowed", "utilization": "0.97"}  # no scope
+    assert stream.weekly_utilization(record) == 0.5  # a utilization written as text is not a reading
+
+
 def limit_line(info, key="rate_limit_info", kind="rate_limit_event"):
     return line({"type": kind, key: info})
 

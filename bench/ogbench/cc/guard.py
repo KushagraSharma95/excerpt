@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import command, stream
-from .spec import INSTRUCTIONS, Config
+from .spec import INSTRUCTION_VARIANTS, INSTRUCTIONS, Config
 
 AUTH_TIMEOUT_S = 30
 AUTH_METHODS = ("none", "claude.ai", "oauth_token", "api_key", "api_key_helper", "third_party")
@@ -168,10 +168,11 @@ def check_session_cwd(path: str) -> List[str]:
     return sorted(entries)
 
 
-def session_argv_template(config: Config) -> list:
-    """The argv of a session with the prompt shown as `<prompt>` and the instructions as `<instructions>`."""
-    out = command.argv(config, "<prompt>", "/<session dir>/mcp.json")
-    return ["<instructions>" if a == INSTRUCTIONS else a for a in out]
+def session_argv_template(config: Config, instructions: str = INSTRUCTIONS) -> list:
+    """The argv of a session with the prompt shown as `<prompt>` and the instructions, whichever variant of
+    `spec.INSTRUCTION_VARIANTS` they are, as `<instructions>`."""
+    out = command.argv(config, "<prompt>", "/<session dir>/mcp.json", instructions)
+    return ["<instructions>" if a in INSTRUCTION_VARIANTS.values() else a for a in out]
 
 
 def _env(config: Config) -> Dict[str, str]:

@@ -70,8 +70,10 @@ def test_a_bad_scenario_is_exit_2(tmp_path):
     assert steps.returncode == 2 and "last step" in steps.stderr
     nested = run(fake_cmd(tmp_path, {"sessions": {"0-whole-a1": {"sessions": {}}}}), "--version")
     assert nested.returncode == 2
-    for bad in ({"hang_after": "3"}, {"retry_events": True}, {"extra_tools": "Bash"}):
+    for bad in ({"hang_after": "3"}, {"retry_events": True}, {"extra_tools": "Bash"}, {"weekly": 1.5},
+                {"weekly": True}, {"weekly": "0.5"}, {"weekly": -0.1}):
         assert run(fake_cmd(tmp_path, bad), "--version").returncode == 2
+    assert run(fake_cmd(tmp_path, {"weekly": 0.25}), "--version").returncode == 0
 
 
 def init_of(tmp_path, scenario, servers):

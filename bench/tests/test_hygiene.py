@@ -103,7 +103,7 @@ def test_importing_the_cc_modules_starts_no_process():
         "importlib.import_module(sys.argv[1])\n"
     )
     modules = sorted(p.stem for p in CC.glob("*.py"))
-    assert {"runner", "server", "serve", "fake_claude", "cli", "guard"} <= set(modules)
+    assert {"runner", "server", "serve", "fake_claude", "cli", "guard", "study", "forecast", "analyse"} <= set(modules)
     for stem in modules:
         name = "ogbench.cc" if stem == "__init__" else f"ogbench.cc.{stem}"
         subprocess.run([sys.executable, "-c", code, name], check=True, cwd=BENCH)

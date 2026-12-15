@@ -17,6 +17,7 @@ from typing import Dict, Tuple
 from .. import costs
 from ..live import prompts as live_prompts
 from ..live.tools import READ_TOOLS
+from . import strictjson
 
 PROTOCOL = "cc-1"
 ARMS = ("whole", "nodes")
@@ -66,9 +67,22 @@ def _paragraph(opening: str) -> str:
     return found[0]
 
 
-# The text passed to `--append-system-prompt`.
+# The text passed to `--append-system-prompt` (the variant `neutral`).
 INSTRUCTIONS = "\n\n".join((OPENING, _paragraph("When the user asks a question about a file"),
                             _paragraph("Answer briefly.")))
+# The paragraph about reading in the variant `urged`, in place of the live study's.
+URGED_READING = ("When the user asks a question about a file, the file is not in your context. Read it with the tools "
+                 "you have been given, then answer from what you read. The first line of a tool result says whether "
+                 "you got the whole file or selected sections. If you got selected sections and they do not clearly "
+                 "contain the answer, read the rest of the file with read_more before you answer. Say that the file "
+                 "does not contain the answer only after you have read the whole file.")
+# The instruction texts a plan can name (`instructions`; a plan without the key runs `neutral`). Both arms of a plan
+# get the same text.
+DEFAULT_VARIANT = "neutral"
+INSTRUCTION_VARIANTS: Dict[str, str] = {
+    "neutral": INSTRUCTIONS,
+    "urged": "\n\n".join((OPENING, URGED_READING, _paragraph("Answer briefly."))),
+}
 
 
 class ConfigError(ValueError):
@@ -122,13 +136,13 @@ class Config:
 
     @classmethod
     def from_json(cls, data: object) -> "Config":
-        """A validated Config from JSON text or a parsed object.
+        """A validated Config from JSON text (read with `strictjson`) or a parsed object.
 
         Unknown keys, missing required keys and bad values raise ConfigError.
         """
         if isinstance(data, (str, bytes)):
             try:
-                data = json.loads(data)
+                data = strictjson.loads(data)
             except ValueError as e:
                 raise ConfigError(f"config is not valid JSON ({e})") from None
         if not isinstance(data, dict):

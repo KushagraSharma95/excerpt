@@ -360,6 +360,25 @@ def limit_record(info: dict) -> Dict[str, Any]:
     return out
 
 
+def weekly_utilization(record: object) -> Optional[float]:
+    """The weekly reading of a rate-limit record as `limit_record` keeps it: the largest numeric `utilization`
+    among the entries of `unifiedWindows` whose name starts with `seven_day`; when there is none, the record's
+    own `utilization` if its `rateLimitType` starts with `seven_day`; else None."""
+    if not isinstance(record, dict):
+        return None
+    windows = record.get("unifiedWindows")
+    values = [w.get("utilization") for name, w in windows.items()
+              if isinstance(name, str) and name.startswith("seven_day") and isinstance(w, dict)] \
+        if isinstance(windows, dict) else []
+    values = [v for v in values if _number(v)]
+    if values:
+        return max(values)
+    kind = record.get("rateLimitType")
+    if isinstance(kind, str) and kind.startswith("seven_day") and _number(record.get("utilization")):
+        return record["utilization"]
+    return None
+
+
 # ---------------------------------------------------------------- usage
 
 def _number(value: object) -> bool:
@@ -959,7 +978,10 @@ class Parser:
                   "1h" if not c["write_5m"] else "both") for c in calls + side_calls if c["write"]}
         if {"5m", "1h"} <= kinds:
             kinds = (kinds - {"5m", "1h"}) | {"both"}
-        shape = dict(self._shape, rate_limits=list(self.rate_limits), assistant_ids_matched=self._ids_matched,
+        # The tally of line types as [type, count] pairs sorted by type: as keys, a type such as `user` would
+        # meet the journal's key rule.
+        shape = dict(self._shape, lines=[[k, n] for k, n in sorted(self._shape["lines"].items())],
+                     rate_limits=list(self.rate_limits), assistant_ids_matched=self._ids_matched,
                      exact_output_calls=sum(1 for c in calls if c["output_exact"]),
                      cache_writes="none" if not kinds else kinds.pop() if len(kinds) == 1 else "mixed")
         return Parsed(init=self.init, calls=calls, side=side_calls, tool_uses=list(self.tool_uses),

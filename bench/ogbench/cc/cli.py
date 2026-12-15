@@ -1,19 +1,22 @@
 """Command line of the sessions with the command-line agent: python -m ogbench cc <command> ...
 
-Commands: check, init-config, smoke, plan-trial, run, status, export,
-calibrate. A usage error is one line on stderr with exit code 2. `check`
-exits 3 when a preflight check fails (for example, the login is not a
-subscription); `smoke` and `run` return the runner's exit code (0 done or
-limit reached, 3 guard stop, 4 repeated errors, 5 version change, 6 a
-session record that could not be written, 130 Ctrl-C, 143 SIGTERM, 129
-SIGHUP). Everything printed is built from whitelisted fields, and the home
-directory is printed as `~`.
+Commands: check, init-config, smoke, plan-trial, offline-rows, plan-study,
+check-plan, run, status, export, calibrate, params, predict, analyse. A
+usage error is one line on stderr with exit code 2, and so is a refused
+input. `check` exits 3 when a preflight check fails (for example, the login
+is not a subscription); `smoke` and `run` return the runner's exit code (0
+done, limit reached, or the weekly or the spending ceiling met, 3 guard
+stop, 4 repeated errors, 5 version change, 6 a session record that could
+not be written, 130 Ctrl-C, 143 SIGTERM, 129 SIGHUP). Everything printed is
+built from whitelisted fields, and the home directory is printed as `~`. No
+command overwrites a file.
 """
 from __future__ import annotations
 
 import argparse
 import dataclasses
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -22,10 +25,11 @@ from typing import Any, Dict, List, Optional, Sequence
 from .. import datasets, tokens
 from ..datasets import Doc, Question, Split
 from ..files import InputError
-from . import guard, journal, report, runner, stream
+from . import analyse, forecast, guard, journal, report, runner, stream, study
 from . import plan as plans
 from .command import CommandError
-from .spec import ARMS, CACHE_TTLS, ISOLATIONS, MODELS, PROTOCOL, Config, ConfigError, validate
+from .spec import (ARMS, CACHE_TTLS, DEFAULT_VARIANT, INSTRUCTION_VARIANTS, ISOLATIONS, MODELS, PROTOCOL, Config,
+                   ConfigError, validate)
 
 # The built-in document of `smoke`: plain prose in six sections; the answer is in "History".
 SMOKE_DOC_ID = "harbour-library"
@@ -72,6 +76,26 @@ def _positive(text: str) -> int:
     return value
 
 
+def _ceiling(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a number above 0 and at most 1, not {text!r}") from None
+    if not 0 < value <= 1:
+        raise argparse.ArgumentTypeError(f"expected a number above 0 and at most 1, not {text!r}")
+    return value
+
+
+def _usd(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a number of USD above 0, not {text!r}") from None
+    if not (math.isfinite(value) and value > 0):
+        raise argparse.ArgumentTypeError(f"expected a number of USD above 0, not {text!r}")
+    return value
+
+
 def _parser() -> argparse.ArgumentParser:
     p = _Parser(prog="python -m ogbench cc", description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="command", required=True, parser_class=_Parser)
@@ -89,6 +113,10 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--isolation", default="sources", choices=ISOLATIONS)
     s.add_argument("--tolerate", nargs="+", action="extend", default=[], metavar="NAME",
                    help="tool names to add to tolerated_tools, besides the default ones")
+    s.add_argument("--max-budget-usd", type=float, default=None, metavar="X",
+                   help="the agent's budget per session (default 0.25)")
+    s.add_argument("--helper-model", nargs="+", action="extend", default=[], choices=sorted(MODELS),
+                   metavar="NAME", help="models besides --model that a result may name (haiku, sonnet, ...)")
     s.add_argument("--out", type=Path, default=None, help="file to write (default: print it)")
 
     s = sub.add_parser("smoke", help="one session on a built-in document, then a JSON summary")
@@ -107,6 +135,29 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--max-file-tokens", type=_positive, default=1000000)
     s.add_argument("--out", type=Path, required=True)
 
+    s = sub.add_parser("offline-rows", help="reduce the offline rows to the study's table")
+    s.add_argument("--rows", type=Path, required=True, help="the offline stage's rows (confirm_rows.jsonl)")
+    s.add_argument("--out", type=Path, required=True)
+
+    s = sub.add_parser("plan-study", help="write a study plan from the offline table")
+    s.add_argument("--offline", type=Path, required=True, help="the offline table or rows file")
+    s.add_argument("--split", required=True, choices=("train", "test"))
+    s.add_argument("--kind", required=True, choices=sorted(study.SPLIT_OF_KIND))
+    s.add_argument("--seed", type=int, required=True)
+    s.add_argument("--per-stratum", type=_positive, required=True)
+    s.add_argument("--model", default="haiku", choices=sorted(MODELS))
+    s.add_argument("--instructions", default=DEFAULT_VARIANT, choices=sorted(INSTRUCTION_VARIANTS))
+    s.add_argument("--exclude", nargs="+", action="extend", default=[], type=Path, metavar="PLAN",
+                   help="leave out the questions of these plans")
+    s.add_argument("--within", type=Path, default=None, metavar="PLAN",
+                   help="draw only from this plan's questions, in its order")
+    s.add_argument("--out", type=Path, required=True)
+
+    s = sub.add_parser("check-plan", help="check a plan against the data (and its predictions) without running")
+    s.add_argument("--plan", type=Path, required=True)
+    s.add_argument("--data", type=Path, required=True)
+    s.add_argument("--predictions", type=Path, default=None, metavar="DIR")
+
     s = sub.add_parser("run", help="run or resume a plan")
     s.add_argument("--config", type=Path, required=True)
     s.add_argument("--plan", type=Path, required=True)
@@ -116,13 +167,45 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--break-lock", action="store_true", help="remove a stale journal lock first")
     s.add_argument("--ack-stop", default=None, metavar="REASON",
                    help="acknowledge the last run's stop (its reason exactly), once its cause is dealt with")
+    s.add_argument("--predictions", type=Path, default=None, metavar="DIR",
+                   help="the predictions made for a main or secondary plan (cc predict)")
+    s.add_argument("--stop-at-utilization", type=_ceiling, default=None, metavar="U",
+                   help="stop once a session's last weekly utilization reading is at least U (0 < U <= 1)")
+    s.add_argument("--stop-at-usd", type=_usd, default=None, metavar="X",
+                   help="stop once the run's spend at list prices, every attempt counted, is at least X USD")
 
     for name, text in (("status", "progress, tokens and price of a run"),
                        ("export", "one compact JSON line per final session"),
                        ("calibrate", "a summary for sizing a study")):
         s = sub.add_parser(name, help=text)
         s.add_argument("--run-dir", type=Path, required=True)
+        if name == "export":
+            s.add_argument("--out", type=Path, default=None, help="file to write (default: print the lines)")
     s.add_argument("--allow-stand-in", action="store_true", help="summarise a run made with the stand-in agent")
+
+    s = sub.add_parser("params", help="the parameters of the predictions, from sessions on the split train")
+    s.add_argument("--export", type=Path, nargs="+", required=True, metavar="FILE")
+    s.add_argument("--plan", type=Path, required=True)
+    s.add_argument("--offline", type=Path, required=True)
+    s.add_argument("--out", type=Path, default=None, help="also write the parameters to this file")
+    s.add_argument("--allow-stand-in", action="store_true", help="take sessions of the stand-in agent")
+
+    s = sub.add_parser("predict", help="predicted costs of a plan's sessions, with their manifest")
+    s.add_argument("--plan", type=Path, required=True)
+    s.add_argument("--offline", type=Path, required=True)
+    s.add_argument("--params", type=Path, required=True)
+    s.add_argument("--out", type=Path, required=True, metavar="DIR")
+    s.add_argument("--allow-other-instructions", action="store_true",
+                   help="take parameters of another instruction variant than the plan's (the model must match)")
+
+    s = sub.add_parser("analyse", help="the study's measures from export files, the plan and its predictions")
+    s.add_argument("--export", type=Path, nargs="+", required=True, metavar="FILE")
+    s.add_argument("--plan", type=Path, required=True)
+    s.add_argument("--predictions", type=Path, required=True, metavar="DIR")
+    s.add_argument("--out", type=Path, required=True, metavar="DIR")
+    s.add_argument("--resamples", type=_positive, default=10000)
+    s.add_argument("--seed", type=int, default=20261215)
+    s.add_argument("--allow-stand-in", action="store_true", help="take sessions of the stand-in agent")
     return p
 
 
@@ -152,7 +235,11 @@ def _show(obj: Any) -> None:
 
 
 def _config(path: Path) -> Config:
-    return Config.from_json(Path(path).read_text(encoding="utf-8"))
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except UnicodeDecodeError as e:
+        raise ConfigError(f"{path} is not UTF-8 text ({e.reason})") from None
+    return Config.from_json(text)
 
 
 def _check(args: argparse.Namespace) -> int:
@@ -177,7 +264,9 @@ def _init_config(args: argparse.Namespace) -> int:
         raise ConfigError(f"--claude must be an absolute path, not {args.claude!r}")
     config = Config(claude_cmd=(args.claude,), model=MODELS[args.model],
                     session_cwd=os.path.abspath(args.session_cwd), cache_ttl=args.cache_ttl,
-                    isolation=args.isolation)
+                    isolation=args.isolation, helper_models=tuple(MODELS[m] for m in args.helper_model))
+    if args.max_budget_usd is not None:
+        config = dataclasses.replace(config, max_budget_usd=args.max_budget_usd)
     if args.tolerate:
         config = dataclasses.replace(config, tolerated_tools=config.tolerated_tools + tuple(args.tolerate))
     validate(config)
@@ -271,16 +360,55 @@ def _plan_trial(args: argparse.Namespace) -> int:
     return 0
 
 
+def _offline_rows(args: argparse.Namespace) -> int:
+    counts, sha = study.offline_rows(args.rows, args.out)
+    per_split = ", ".join(f"{split} {n}" for split, n in counts.items())
+    _say(f"{args.out}: questions per split {per_split}; sha256 {sha}")
+    return 0
+
+
+def _plan_study(args: argparse.Namespace) -> int:
+    if args.out.exists():
+        raise InputError(f"{args.out} exists; a file is never overwritten, choose another name")
+    table, offline_sha = study.load_offline(args.offline)
+    exclude = [plans.load(path) for path in args.exclude]
+    within = None if args.within is None else plans.load(args.within)
+    plan = study.plan_study(table, offline_sha, args.split, args.kind, args.seed, args.per_stratum,
+                            MODELS[args.model], args.instructions, exclude, within)
+    study.write_new(args.out, plans.dumps(plan))
+    counts = [sum(1 for s in plan["sessions"] if s["stratum"] == k) // 2 for k in range(3)]
+    _say(f"{args.out}: {len(plan['sessions']) // 2} questions, {len(plan['sessions'])} sessions, questions per "
+         f"stratum {counts}, thresholds {plan['thresholds']}, plan sha256 {plans.plan_hash(plan)}")
+    return 0
+
+
+def _load_split(plan: Dict[str, Any], data: Path) -> Split:
+    try:
+        return datasets.load(plan["dataset"], data, plan["split"])
+    except ValueError as e:
+        raise InputError(str(e)) from None
+
+
+def _check_plan(args: argparse.Namespace) -> int:
+    plan = plans.load(args.plan)
+    if args.predictions is not None and plan["kind"] not in plans.MAIN_KINDS:
+        raise InputError(f"--predictions is only for plans of the kinds {list(plans.MAIN_KINDS)}, not for a "
+                         f"{plan['kind']} plan")
+    documents = runner.check_data(plan, _load_split(plan, args.data), sizes=True)
+    if args.predictions is not None:
+        forecast.verify_predictions(plan, args.predictions, own_variant=True)
+    _say(f"{args.plan}: {len(study.plan_questions(plan))} questions, {len(plan['sessions'])} sessions, "
+         f"{documents} documents, plan sha256 {plans.plan_hash(plan)}")
+    return 0
+
+
 def _run(args: argparse.Namespace) -> int:
     config = _config(args.config)
     plan = plans.load(args.plan)
-    try:
-        split = datasets.load(plan["dataset"], args.data, plan["split"])
-    except ValueError as e:
-        raise InputError(str(e)) from None
-    if args.break_lock:
-        _say(journal.break_lock(args.run_dir))
-    return runner.run(config, plan, split, args.run_dir, limit=args.limit, log=_say, ack=args.ack_stop)
+    split = _load_split(plan, args.data)
+    return runner.run(config, plan, split, args.run_dir, limit=args.limit, log=_say, ack=args.ack_stop,
+                      predictions=args.predictions, stop_at=args.stop_at_utilization, stop_at_usd=args.stop_at_usd,
+                      break_lock=args.break_lock)
 
 
 def _status(args: argparse.Namespace) -> int:
@@ -289,8 +417,15 @@ def _status(args: argparse.Namespace) -> int:
 
 
 def _export(args: argparse.Namespace) -> int:
-    for line in report.export_lines(args.run_dir):
-        print(line)
+    if args.out is not None and args.out.exists():
+        raise InputError(f"{args.out} exists; a file is never overwritten, choose another name")
+    lines = report.export_lines(args.run_dir)
+    if args.out is None:
+        for line in lines:
+            print(line)
+        return 0
+    sha = study.write_new(args.out, "".join(line + "\n" for line in lines))
+    _say(f"{args.out}: {len(lines)} sessions, sha256 {sha}")
     return 0
 
 
@@ -299,5 +434,57 @@ def _calibrate(args: argparse.Namespace) -> int:
     return 0
 
 
-COMMANDS = {"check": _check, "init-config": _init_config, "smoke": _smoke, "plan-trial": _plan_trial, "run": _run,
-            "status": _status, "export": _export, "calibrate": _calibrate}
+def _params(args: argparse.Namespace) -> int:
+    if args.out is not None and args.out.exists():
+        raise InputError(f"{args.out} exists; a file is never overwritten, choose another name")
+    plan = plans.load(args.plan)
+    table, offline_sha = study.load_offline(args.offline)
+    records, shas = forecast.read_exports(args.export, args.allow_stand_in)
+    out = forecast.parameters(records, plan, table)
+    out.update(export_sha256=shas, plan_sha256=plans.plan_hash(plan), offline_sha256=offline_sha)
+    text = json.dumps(out, indent=1, sort_keys=True, ensure_ascii=True, allow_nan=False) + "\n"
+    if args.out is not None:
+        study.write_new(args.out, text)
+    print(stream.scrub(text), end="")
+    return 0
+
+
+def _predict(args: argparse.Namespace) -> int:
+    plan = plans.load(args.plan)
+    table, offline_sha = study.load_offline(args.offline)
+    params, params_sha = forecast.load_params(args.params)
+    manifest, sha = forecast.write_predictions(plan, table, offline_sha, params, params_sha, args.out,
+                                               allow_other_instructions=args.allow_other_instructions)
+    cheaper = manifest["nodes_cheaper"]
+    _say(f"{args.out}: {manifest['questions']} questions, nodes predicted cheaper M {cheaper['M']}, C "
+         f"{cheaper['C']}; predictions sha256 {manifest['predictions_sha256']}, manifest sha256 {sha}")
+    return 0
+
+
+def _analyse(args: argparse.Namespace) -> int:
+    for name in (analyse.ANALYSIS_JSON, analyse.ANALYSIS_MD):
+        if (args.out / name).exists():
+            raise InputError(f"{args.out / name} exists; a file is never overwritten, choose another --out")
+    plan = plans.load(args.plan)
+    records, shas = forecast.read_exports(args.export, args.allow_stand_in)
+    manifest_sha, predictions, manifest = forecast.verify_predictions(
+        plan, args.predictions, own_variant=plan["kind"] in plans.MAIN_KINDS)
+    analyse.check_records(records, plan, manifest_sha)
+    result = analyse.analyse(records, plan, predictions, args.resamples, args.seed,
+                             params_instructions=manifest.get("params_instructions"))
+    result.update(export_sha256=shas, manifest_sha256=manifest_sha)
+    json_sha, md_sha = analyse.write(result, args.out)
+    b2, b3, b4 = result["B2"], result["B3"]["whole_by_end"], result["B4"]
+    _say(f"{args.out / analyse.ANALYSIS_JSON}: sha256 {json_sha}; {args.out / analyse.ANALYSIS_MD}: sha256 {md_sha}")
+    _say(f"complete pairs {result['description']['complete_pairs']} of {result['description']['planned_pairs']}; "
+         f"B2 M {analyse.bar_text(b2['M']['pass'])}, B2 C {analyse.bar_text(b2['C']['pass'])}, "
+         f"B3 {analyse.bar_text(b3['pass'], b3['evaluable'])}")
+    _say(f"B4 nodes - whole {analyse.fmt(b4['difference'], 2)} (interval {analyse.fmt_interval(b4['interval'], 2)}) "
+         f"over {b4['pairs']} pairs")
+    return 0
+
+
+COMMANDS = {"check": _check, "init-config": _init_config, "smoke": _smoke, "plan-trial": _plan_trial,
+            "offline-rows": _offline_rows, "plan-study": _plan_study, "check-plan": _check_plan, "run": _run,
+            "status": _status, "export": _export, "calibrate": _calibrate, "params": _params, "predict": _predict,
+            "analyse": _analyse}

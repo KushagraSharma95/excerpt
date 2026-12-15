@@ -15,15 +15,31 @@ A run that ends on a guard decision during a session, on a version change
 or on a record that could not be written needs an answer: the next run
 refuses to start until `ack` names that stop.
 
-Exit codes: 0 when the plan is complete or the limit was reached, 3 on a
-guard stop (preflight included), 4 on two final errors in a row, 5 when the
-agent's version changed, 6 when a session record could not be written, 130
-on Ctrl-C, 143 on SIGTERM, 129 on SIGHUP.
+A plan of the kinds main and secondary runs only with the predictions made
+for it before (`predictions`, a directory of `cc predict`) from parameters
+of its own instruction variant, and no other plan takes them; a plan with a
+`source` (a study plan) must have the document sizes the offline stage
+counts. Both are checked before anything is written. A run is resumed only
+with the predictions it started with: every `run_start` of the journal must
+carry this invocation's manifest SHA-256 (or none, without predictions),
+which is checked before this invocation writes a record. With `stop_at`, the
+run stops like at its limit once the last weekly rate-limit reading of a
+session is at or over that ceiling; with `stop_at_usd`, once the run's
+spend (`journal.spend`, every session record of the run directory) is at or
+over that many USD. Both are checked before every attempt, the weekly
+ceiling first.
+
+Exit codes: 0 when the plan is complete, the limit was reached or a
+ceiling (weekly or spending) was met, 3 on a guard stop (preflight
+included), 4 on two final errors in a row, 5 when the agent's version
+changed, 6 when a session record could not be written, 130 on Ctrl-C, 143
+on SIGTERM, 129 on SIGHUP.
 """
 from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import platform
 import re
@@ -46,7 +62,7 @@ from ..live.tools import Workspace
 from ..readers import Prepared
 from . import command, guard, journal, score, stream
 from . import plan as plans
-from .spec import TOOL_NAMES, Config, PriceError, canonical, config_hash, profile, validate
+from .spec import INSTRUCTION_VARIANTS, TOOL_NAMES, Config, PriceError, canonical, config_hash, profile, validate
 
 SERVE = Path(__file__).resolve().parent / "serve.py"
 FINAL = ("ok", "no_final_line", "max_turns", "budget")  # never run again
@@ -125,22 +141,46 @@ def _put(path: Path, text: str) -> None:
     path.write_bytes(data)
 
 
+def offline_size(doc: Doc) -> int:
+    """A document's size as the offline stage counts it: `readers.Prepared(doc).file_tokens`."""
+    return Prepared(doc).file_tokens
+
+
+def check_data(plan: Dict[str, Any], split: Split, sizes: bool = False) -> int:
+    """Check a plan against the data and return the number of its documents. PrepareError names the first
+    mismatch: a plan for another data set or split, or a question that is not in the data with the plan's
+    document. With `sizes`, every session's integer file_tokens must also be the size of its document as the
+    offline stage counts it (`offline_size`)."""
+    if (split.dataset, split.split) != (plan["dataset"], plan["split"]):
+        raise PrepareError(f"the plan is for {plan['dataset']} {plan['split']}, the data is {split.dataset} "
+                           f"{split.split}")
+    questions = {q.qid: q for q in split.questions}
+    size: Dict[str, int] = {}
+    for s in plan["sessions"]:
+        q = questions.get(s["qid"])
+        if q is None or q.doc_id != s["doc_id"] or s["doc_id"] not in split.docs:
+            raise PrepareError(f"question {s['qid']} with document {s['doc_id']} is not in the data")
+        planned = s["file_tokens"]
+        if sizes and isinstance(planned, int) and not isinstance(planned, bool):
+            if s["doc_id"] not in size:
+                size[s["doc_id"]] = offline_size(split.docs[s["doc_id"]])
+            if planned != size[s["doc_id"]]:
+                raise PrepareError(f"session {s['n']}: document {s['doc_id']} has {size[s['doc_id']]} tokens as "
+                                   f"the offline stage counts them; the plan says {planned}")
+    return len({s["doc_id"] for s in plan["sessions"]})
+
+
 def prepare_run(run_dir: Path, config: Config, plan: Dict[str, Any], split: Split) -> Inputs:
     """Write (or check) `config.json`, `plan.json` and `docs/<path>`; build what judging and scoring need.
 
     Idempotent and content-checked: a file written by an earlier invocation
     must be byte for byte what this one would write.
     """
-    if (split.dataset, split.split) != (plan["dataset"], plan["split"]):
-        raise PrepareError(f"the plan is for {plan['dataset']} {plan['split']}, the data is {split.dataset} "
-                           f"{split.split}")
+    check_data(plan, split)
     if plan["model"] != config.model:
         raise PrepareError(f"the plan is for {plan['model']}, the config runs {config.model}")
     questions = {q.qid: q for q in split.questions}
     for s in plan["sessions"]:
-        q = questions.get(s["qid"])
-        if q is None or q.doc_id != s["doc_id"] or s["doc_id"] not in split.docs:
-            raise PrepareError(f"question {s['qid']} with document {s['doc_id']} is not in the data")
         if isinstance(s["file_tokens"], int) and s["file_tokens"] > config.max_file_tokens:
             raise PrepareError(f"document {s['doc_id']} has {s['file_tokens']} tokens, over max_file_tokens")
     _put(run_dir / "config.json", config.to_json() + "\n")
@@ -537,13 +577,58 @@ def _signals() -> Iterator[None]:
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
 
 
+def check_predictions(plan: Dict[str, Any], predictions: Optional[Path]) -> Optional[str]:
+    """The SHA-256 of the predictions' manifest, or None without predictions. PrepareError when a plan of the
+    kinds main and secondary comes without predictions or another plan with them; the predictions
+    themselves are checked by `forecast.verify_predictions`, which also refuses predictions made from the
+    parameters of another instruction variant than the plan's."""
+    from . import forecast  # forecast imports this module
+    if plan["kind"] in plans.MAIN_KINDS and predictions is None:
+        raise PrepareError(f"a {plan['kind']} plan runs only with --predictions, the predictions made for it "
+                           f"before it runs")
+    if plan["kind"] not in plans.MAIN_KINDS and predictions is not None:
+        raise PrepareError(f"--predictions is only for plans of the kinds {list(plans.MAIN_KINDS)}, not for a "
+                           f"{plan['kind']} plan")
+    return None if predictions is None else forecast.verify_predictions(plan, predictions, own_variant=True)[0]
+
+
+def _short(sha: Any) -> str:
+    """A SHA-256 shortened to 12 characters for a message, or `none`."""
+    return "none" if sha is None else str(sha)[:12]
+
+
+def resume_problem(records: List[Dict[str, Any]], manifest: Optional[str]) -> Optional[str]:
+    """Why a run cannot go on with this invocation's predictions, or None.
+
+    `manifest` is the SHA-256 of this invocation's predictions' manifest, or
+    None without predictions. Every earlier `run_start` of the journal must
+    carry the same `manifest_sha256` (a `run_start` without the key counts
+    as None); a journal without a `run_start` has nothing to compare.
+    """
+    for r in records:
+        if r.get("type") == "run_start" and r.get("manifest_sha256") != manifest:
+            return (f"the run started with the predictions whose manifest has the SHA-256 "
+                    f"{_short(r.get('manifest_sha256'))}, and this invocation gives {_short(manifest)}; a run is "
+                    f"resumed only with the predictions it started with")
+    return None
+
+
 def run(config: Config, plan: Dict[str, Any], split: Split, run_dir: Path, limit: Optional[int] = None,
-        log: Callable[[str], None] = print, *, ack: Optional[str] = None, _timing: Optional[Timing] = None) -> int:
+        log: Callable[[str], None] = print, *, ack: Optional[str] = None, predictions: Optional[Path] = None,
+        stop_at: Optional[float] = None, stop_at_usd: Optional[float] = None, break_lock: bool = False,
+        _timing: Optional[Timing] = None) -> int:
     """Run (or resume) a plan in `run_dir`; returns the exit code (see the module).
 
-    When the journal's last stop needs an answer, `ack` must name its
-    reason (StopNotAcknowledged otherwise, and nothing is written); `ack`
-    without such a stop is refused too. `_timing` is for tests only: it
+    When an earlier `run_start` of the journal names other predictions
+    (`resume_problem`), PrepareError, and nothing is written. When the
+    journal's last stop needs an answer, `ack` must name its reason
+    (StopNotAcknowledged otherwise, and nothing is written); `ack` without
+    such a stop is refused too. `predictions` (required for the
+    kinds main and secondary, refused for others) and, for a plan with a
+    `source`, the document sizes are checked before anything is written;
+    `break_lock` then removes a stale journal lock. `stop_at` (0 < U <= 1)
+    is the weekly utilization ceiling, `stop_at_usd` (a finite number above
+    0) the spending ceiling in USD. `_timing` is for tests only: it
     replaces the session time limit, which the configuration keeps at 10 s
     or more, and the grace between signals.
     """
@@ -551,12 +636,27 @@ def run(config: Config, plan: Dict[str, Any], split: Split, run_dir: Path, limit
     plans.validate(plan)
     if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
         raise ValueError("the limit must be a positive integer")
+    if stop_at is not None and (isinstance(stop_at, bool) or not isinstance(stop_at, (int, float))
+                                or not 0 < stop_at <= 1):
+        raise ValueError("the utilization ceiling must be a number above 0 and at most 1")
+    if stop_at_usd is not None and (isinstance(stop_at_usd, bool) or not isinstance(stop_at_usd, (int, float))
+                                    or not math.isfinite(stop_at_usd) or not stop_at_usd > 0):
+        raise ValueError("the spending ceiling must be a finite number of USD above 0")
+    manifest = check_predictions(plan, predictions)
+    if "source" in plan:
+        check_data(plan, split, sizes=True)
     run_dir = Path(run_dir).resolve()
+    if break_lock:
+        log(journal.break_lock(run_dir))
     run_dir.mkdir(parents=True, exist_ok=True)
     with _signals():
         jr = journal.Journal.open(run_dir)
         try:
-            pending = journal.pending_stop(journal.read(run_dir)[0])
+            records = journal.read(run_dir)[0]
+            problem = resume_problem(records, manifest)
+            if problem is not None:
+                raise PrepareError(problem)
+            pending = journal.pending_stop(records)
             if pending is not None and ack != pending["reason"]:
                 raise StopNotAcknowledged(
                     f"the last run stopped on {pending['reason']} at {pending['ts']}; once the cause is dealt with, "
@@ -564,7 +664,7 @@ def run(config: Config, plan: Dict[str, Any], split: Split, run_dir: Path, limit
             if pending is None and ack is not None:
                 raise StopNotAcknowledged(f"there is no stop to acknowledge in {run_dir}; leave out --ack-stop")
             return _Run(config, plan, split, run_dir, limit, log, _timing or Timing(config.timeout_s), jr,
-                        ack).main()
+                        ack, stop_at, manifest, stop_at_usd).main()
         finally:
             jr.close()
 
@@ -573,7 +673,9 @@ class _Run:
     """One invocation of `run`: its state, its journal, its sessions."""
 
     def __init__(self, config: Config, plan: Dict[str, Any], split: Split, run_dir: Path, limit: Optional[int],
-                 log: Callable[[str], None], timing: Timing, jr: journal.Journal, ack: Optional[str]):
+                 log: Callable[[str], None], timing: Timing, jr: journal.Journal, ack: Optional[str],
+                 stop_at: Optional[float] = None, manifest: Optional[str] = None,
+                 stop_at_usd: Optional[float] = None):
         self.config = config
         self.plan = plan
         self.split = split
@@ -583,6 +685,11 @@ class _Run:
         self.timing = timing
         self.jr = jr
         self.ack = ack
+        self.stop_at = stop_at
+        self.manifest = manifest
+        self.stop_at_usd = stop_at_usd
+        self.reading: Optional[float] = None  # the weekly utilization of the last session's last rate-limit record
+        self.spent = 0.0  # the run's spend in USD (`journal.spend`): read at the start, then added to per attempt
         self.this_run = 0
         self.version: Optional[str] = None
         self.env: Dict[str, str] = {}
@@ -617,7 +724,9 @@ class _Run:
             self.version = pre["version"]
             start = {"type": "run_start", "protocol": self.plan["protocol"], "agent": pre["agent"],
                      "config": self.config.to_dict(), "config_hash": config_hash(self.config),
-                     "plan_hash": plans.plan_hash(self.plan), "preflight": pre, "python": platform.python_version(),
+                     "plan_hash": plans.plan_hash(self.plan), "instructions": plans.variant(self.plan),
+                     "manifest_sha256": self.manifest, "stop_at_utilization": self.stop_at,
+                     "stop_at_usd": self.stop_at_usd, "preflight": pre, "python": platform.python_version(),
                      "platform": platform.platform(), "started": journal.now()}
             if self.ack is not None:
                 start["acked"] = self.ack
@@ -635,7 +744,9 @@ class _Run:
             raise
 
     def _sessions(self) -> int:
-        st = journal.state(journal.read(self.run_dir)[0])
+        records = journal.read(self.run_dir)[0]
+        st = journal.state(records)
+        self.spent = journal.spend(records)
         errors_in_a_row = 0
         started_one = False
         for s in self.plan["sessions"]:
@@ -647,10 +758,19 @@ class _Run:
             failures = info.get("failures", 0)
             attempt = self._next_attempt(s, info.get("last_attempt", 0))
             while True:
+                if self.stop_at is not None and self.reading is not None and self.reading >= self.stop_at:
+                    return self.stop("utilization", f"weekly utilization {self.reading} is at or over the ceiling "
+                                                    f"{self.stop_at}")
+                if self.stop_at_usd is not None and self.spent >= self.stop_at_usd:
+                    return self.stop("spend", f"spend {self.spent:.6f} USD is at or over the ceiling "
+                                              f"{self.stop_at_usd:.6f} USD")
                 if started_one:
                     time.sleep(self.config.sleep_s)
                 started_one = True
                 rec = self._session(s, attempt, failures)
+                self.spent += journal.session_usd(rec)
+                limits = rec.get("rate_limits") or []
+                self.reading = stream.weekly_utilization(limits[-1]) if limits else None
                 if rec["status"] == "guard":
                     return self.stop(f"stop:{rec['stop']['reason']}", rec["stop"]["detail"], 3)
                 if rec["status"] == "interrupted":
@@ -708,7 +828,7 @@ class _Run:
             indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
         (sdir / "mcp.json").write_text(json.dumps(command.mcp_config(config, str(SERVE), str(sdir / "session.json")),
                                                   indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
-        argv = command.argv(config, prompt, str(sdir / "mcp.json"))
+        argv = command.argv(config, prompt, str(sdir / "mcp.json"), INSTRUCTION_VARIANTS[plans.variant(plan)])
         parser = stream.Parser(config.model, config.tolerated_tools, config.helper_models, config.tolerated_plugins)
         mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
         started, t0 = journal.now(), time.monotonic()

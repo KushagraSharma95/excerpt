@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
 import signal
@@ -11,12 +12,14 @@ from pathlib import Path
 
 import pytest
 
-from test_cc_support import (IDENTIFIERS, MODEL, READ_MORE_STEPS, alive, gone, library_plan, library_split,
-                             make_config, observed, quiet, records, sessions, single_plan, stops, tree)
+from test_cc_support import (IDENTIFIERS, MODEL, READ_MORE_STEPS, alive, answer_lines, assistant_obj, gone, init_obj,
+                             library_plan, library_split, main_plan, make_config, observed, quiet, records, result_obj,
+                             sessions, single_plan, stops, tree)
 
 from ogbench import datasets
-from ogbench.cc import guard, journal, runner, stream
-from ogbench.cc.spec import PROTOCOL, config_hash, profile
+from ogbench.cc import cli, guard, journal, report, runner, stream
+from ogbench.cc.spec import INSTRUCTION_VARIANTS, PROTOCOL, config_hash, profile
+from ogbench.files import InputError
 from ogbench.cc import plan as plans
 from ogbench.live import meter
 from ogbench.live import prompts as live_prompts
@@ -504,3 +507,431 @@ def test_the_runner_never_starts_a_relative_command(tmp_path):
     with pytest.raises(ValueError, match="absolute path"):
         runner.run(cfg, single_plan(split), split, tmp_path / "run", log=quiet)
     assert not (tmp_path / "run").exists()
+
+
+# ---------------------------------------------------------------- the study's additions
+
+def weekly_line(value):
+    """A rate-limit line whose seven_day window has the utilization `value`."""
+    return {"type": "rate_limit_event", "rate_limit_info": {
+        "status": "allowed", "rateLimitType": "five_hour", "utilization": 0.1, "isUsingOverage": False,
+        "overageStatus": "rejected", "unifiedWindows": {"five_hour": {"status": "allowed", "utilization": 0.1},
+                                                         "seven_day": {"status": "allowed", "utilization": value}}}}
+
+
+def test_the_weekly_ceiling_stops_like_a_limit(tmp_path):
+    split = library_split(6)
+    plan = library_plan(split, 2)
+    cfg = make_config(tmp_path, {"weekly": 0.93})
+    lines = []
+    assert runner.run(cfg, plan, split, tmp_path / "run", log=lines.append, stop_at=0.9, _timing=FAST) == 0
+    run_dir = tmp_path / "run"
+    assert len(sessions(run_dir)) == 1
+    assert sessions(run_dir)[0]["rate_limits"][-1]["unifiedWindows"]["seven_day"]["utilization"] == 0.93
+    stop = stops(run_dir)[-1]
+    assert (stop["reason"], stop["needs_ack"]) == ("utilization", False)
+    assert stop["detail"] == "weekly utilization 0.93 is at or over the ceiling 0.9"
+    assert lines[-1] == ("stopped: utilization (weekly utilization 0.93 is at or over the ceiling 0.9); sessions "
+                         "done 1 of 4, this run 1")
+    # no acknowledgement is needed; under a higher ceiling the plan finishes
+    assert runner.run(cfg, plan, split, run_dir, log=quiet, stop_at=0.95, _timing=FAST) == 0
+    assert stops(run_dir)[-1]["reason"] == "done" and len(sessions(run_dir)) == 4
+
+
+def test_a_reading_at_the_ceiling_stops(tmp_path):
+    split = library_split(6)
+    cfg = make_config(tmp_path, {"weekly": 0.5})
+    assert runner.run(cfg, library_plan(split, 1), split, tmp_path / "run", log=quiet, stop_at=0.5,
+                      _timing=FAST) == 0
+    assert stops(tmp_path / "run")[-1]["reason"] == "utilization" and len(sessions(tmp_path / "run")) == 1
+
+
+@pytest.mark.parametrize("readings, stopped", [((0.95, 0.5), False), ((0.5, 0.95), True)])
+def test_the_ceiling_reads_the_last_rate_limit_record(tmp_path, readings, stopped):
+    split = library_split(6)
+    lines = answer_lines()
+    scenario = {"lines": [lines[0]] + [weekly_line(r) for r in readings] + lines[1:]}
+    assert runner.run(make_config(tmp_path, scenario), library_plan(split, 1), split, tmp_path / "run", log=quiet,
+                      stop_at=0.9, _timing=FAST) == 0
+    assert stops(tmp_path / "run")[-1]["reason"] == ("utilization" if stopped else "done")
+    assert len(sessions(tmp_path / "run")) == (1 if stopped else 2)
+
+
+def test_no_weekly_reading_never_stops(tmp_path):
+    split = library_split(6)
+    assert runner.run(make_config(tmp_path, {}), library_plan(split, 1), split, tmp_path / "run", log=quiet,
+                      stop_at=0.01, _timing=FAST) == 0  # the stand-in reports only a five-hour window
+    assert stops(tmp_path / "run")[-1]["reason"] == "done"
+
+
+@pytest.mark.parametrize("ceiling", [0, -0.5, 1.01, True, "0.5"])
+def test_bad_ceilings(tmp_path, ceiling):
+    split = library_split(1)
+    with pytest.raises(ValueError, match="ceiling"):
+        runner.run(make_config(tmp_path, {}), single_plan(split), split, tmp_path / "run", log=quiet, stop_at=ceiling)
+    assert not (tmp_path / "run").exists()
+
+
+# A session priced by hand. The profile haiku-5.5 counts input + 1.25 per five-minute write + 0.1 per read + 5 per
+# output, at 0.10 USD per million: the main-loop call (5 in, 800 written, 4000 read, 919 out) is
+# 5 + 1000 + 400 + 4595 = 6000 units, 0.0006 USD; the side call (500 in, 700 out) is 500 + 3500 = 4000 units,
+# 0.0004 USD; the session 0.001 USD.
+SESSION_USD = 0.001
+
+
+def priced_lines(weekly=None, error=False):
+    """The stream of a session that costs SESSION_USD; with a weekly reading `weekly`, and an error result when
+    `error`."""
+    main = assistant_obj([{"type": "text", "text": "Final answer: as the file says"}])
+    main["message"]["usage"] = {"input_tokens": 5, "cache_creation_input_tokens": 800,
+                                "cache_read_input_tokens": 4000, "output_tokens": 919,
+                                "cache_creation": {"ephemeral_5m_input_tokens": 800, "ephemeral_1h_input_tokens": 0}}
+    side = assistant_obj([{"type": "text", "text": "side work"}], mid="msg_side", parent_tool_use_id="toolu_x")
+    side["message"]["usage"] = {"input_tokens": 500, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0,
+                                "output_tokens": 700}
+    result = result_obj()
+    if error:
+        result = dict({k: v for k, v in result.items() if k != "result"}, subtype="error_during_execution",
+                      is_error=True, errors=["a synthetic failure"])
+    return [init_obj()] + ([] if weekly is None else [weekly_line(weekly)]) + [main, side, result]
+
+
+def test_the_spending_ceiling_stops_like_a_limit(tmp_path):
+    split = library_split(6)
+    plan = library_plan(split, 2)  # four sessions
+    cfg = make_config(tmp_path, {"lines": priced_lines()})
+    run_dir = tmp_path / "run"
+    lines = []
+    assert runner.run(cfg, plan, split, run_dir, log=lines.append, stop_at_usd=0.0015, _timing=FAST) == 0
+    recs = sessions(run_dir)
+    assert [r["price"]["usd"] for r in recs] == [SESSION_USD, SESSION_USD]
+    assert [c["units"] for c in recs[0]["price"]["calls"]] == [6000.0]
+    assert [c["units"] for c in recs[0]["price"]["side"]] == [4000.0]
+    # 0.001 after the first session is under the ceiling, 0.002 after the second is over it; without the side
+    # calls the spend would be 0.0012 and a third session would start
+    stop = stops(run_dir)[-1]
+    assert (stop["reason"], stop["needs_ack"]) == ("spend", False)
+    assert stop["detail"] == "spend 0.002000 USD is at or over the ceiling 0.001500 USD"
+    assert stop["counts"] == {"this_run": 2, "done": 2, "left": 2}
+    assert lines[-1] == ("stopped: spend (spend 0.002000 USD is at or over the ceiling 0.001500 USD); sessions "
+                         "done 2 of 4, this run 2")
+    start = [r for r in records(run_dir) if r["type"] == "run_start"][0]
+    assert (start["stop_at_usd"], start["stop_at_utilization"]) == (0.0015, None)
+    assert journal.spend(records(run_dir)) == 2 * SESSION_USD
+    # no acknowledgement is needed; under a higher ceiling the plan finishes (0.003, then 0.004)
+    assert runner.run(cfg, plan, split, run_dir, log=quiet, stop_at_usd=0.0045, _timing=FAST) == 0
+    assert stops(run_dir)[-1]["reason"] == "done" and len(sessions(run_dir)) == 4
+
+
+def test_a_resumed_run_over_the_spending_ceiling_starts_no_session(tmp_path):
+    split = library_split(6)
+    plan = library_plan(split, 2)
+    cfg = make_config(tmp_path, {"lines": priced_lines()})
+    run_dir = tmp_path / "run"
+    assert runner.run(cfg, plan, split, run_dir, log=quiet, stop_at_usd=0.002, _timing=FAST) == 0
+    assert stops(run_dir)[-1]["detail"] == "spend 0.002000 USD is at or over the ceiling 0.002000 USD"  # at it
+    before = sorted(os.listdir(run_dir / "sessions"))
+    assert len(before) == 2
+    lines = []
+    assert runner.run(cfg, plan, split, run_dir, log=lines.append, stop_at_usd=0.0015, _timing=FAST) == 0
+    assert sorted(os.listdir(run_dir / "sessions")) == before and len(sessions(run_dir)) == 2
+    stop = stops(run_dir)[-1]
+    assert (stop["reason"], stop["counts"]) == ("spend", {"this_run": 0, "done": 2, "left": 2})
+    assert lines[-1] == ("stopped: spend (spend 0.002000 USD is at or over the ceiling 0.001500 USD); sessions "
+                         "done 2 of 4, this run 0")
+    assert [r["stop_at_usd"] for r in records(run_dir) if r["type"] == "run_start"] == [0.002, 0.0015]
+
+
+def test_every_attempt_counts_towards_the_spend(tmp_path):
+    split = library_split(6)
+    plan = library_plan(split, 1)  # two sessions
+    first = f"0-{plan['sessions'][0]['arm']}-a1"
+    cfg = make_config(tmp_path, {"lines": priced_lines(), "sessions": {first: {"lines": priced_lines(error=True)}}})
+    run_dir = tmp_path / "run"
+    # the failed first attempt brings the spend to 0.001, over the ceiling: the retry does not start
+    assert runner.run(cfg, plan, split, run_dir, log=quiet, stop_at_usd=0.0005, _timing=FAST) == 0
+    assert [(r["attempt"], r["status"], r["final"], r["price"]["usd"]) for r in sessions(run_dir)] == \
+        [(1, "error", False, SESSION_USD)]
+    stop = stops(run_dir)[-1]
+    assert (stop["reason"], stop["counts"]) == ("spend", {"this_run": 0, "done": 0, "left": 2})
+    assert stop["detail"] == "spend 0.001000 USD is at or over the ceiling 0.000500 USD"
+    # resumed under 0.0015: the retry brings the spend to 0.002, so the second session does not start (without
+    # the failed attempt the spend would be 0.001)
+    assert runner.run(cfg, plan, split, run_dir, log=quiet, stop_at_usd=0.0015, _timing=FAST) == 0
+    assert [(r["n"], r["attempt"], r["status"], r["final"]) for r in sessions(run_dir)] == \
+        [(0, 1, "error", False), (0, 2, "ok", True)]
+    stop = stops(run_dir)[-1]
+    assert (stop["reason"], stop["counts"]) == ("spend", {"this_run": 1, "done": 1, "left": 1})
+    assert stop["detail"] == "spend 0.002000 USD is at or over the ceiling 0.001500 USD"
+
+
+@pytest.mark.parametrize("weekly, ceiling, reason, done", [
+    (0.5, 0.0015, "spend", 2),  # the weekly reading stays under its ceiling
+    (0.95, 0.0015, "utilization", 1),  # only the weekly ceiling is met
+    (0.95, 0.0005, "utilization", 1),  # both are met after the first session: the weekly ceiling comes first
+])
+def test_both_ceilings(tmp_path, weekly, ceiling, reason, done):
+    split = library_split(6)
+    cfg = make_config(tmp_path, {"lines": priced_lines(weekly)})
+    run_dir = tmp_path / "run"
+    assert runner.run(cfg, library_plan(split, 2), split, run_dir, log=quiet, stop_at=0.9, stop_at_usd=ceiling,
+                      _timing=FAST) == 0
+    stop = stops(run_dir)[-1]
+    assert (stop["reason"], stop["needs_ack"], len(sessions(run_dir))) == (reason, False, done)
+    start = [r for r in records(run_dir) if r["type"] == "run_start"][0]
+    assert (start["stop_at_utilization"], start["stop_at_usd"]) == (0.9, ceiling)
+
+
+@pytest.mark.parametrize("ceiling", [0, -0.001, True, "1", float("nan"), float("inf")])
+def test_bad_spending_ceilings(tmp_path, ceiling):
+    split = library_split(1)
+    with pytest.raises(ValueError, match="spending ceiling"):
+        runner.run(make_config(tmp_path, {}), single_plan(split), split, tmp_path / "run", log=quiet,
+                   stop_at_usd=ceiling)
+    assert not (tmp_path / "run").exists()
+
+
+def predictions_dir(directory, plan, change=None, whole=10.0):
+    """Predictions of every question of `plan`, with their manifest (hand-written values, both instruction
+    variants the plan's)."""
+    directory.mkdir()
+    lines = "".join(json.dumps({"qid": q, "hit": True, "M": {"whole": whole, "nodes": 5.0},
+                                "C": {"whole": whole, "nodes": 6.0}}, sort_keys=True) + "\n"
+                    for q in dict.fromkeys(s["qid"] for s in plan["sessions"]))
+    (directory / "predictions.jsonl").write_text(lines, encoding="ascii")
+    manifest = {"protocol": "cc-1", "kind": "predictions", "plan_sha256": plans.plan_hash(plan),
+                "predictions_sha256": hashlib.sha256(lines.encode("ascii")).hexdigest(),
+                "instructions": plans.variant(plan), "params_instructions": plans.variant(plan)}
+    manifest.update(change or {})
+    (directory / "manifest.json").write_text(json.dumps(manifest), encoding="ascii")
+    return directory
+
+
+@pytest.mark.parametrize("kind", ["main", "secondary"])
+def test_main_plans_run_only_with_their_predictions(tmp_path, kind):
+    plan, split = main_plan(kind=kind)
+    cfg = make_config(tmp_path, {})
+    run_dir = tmp_path / "run"
+    with pytest.raises(runner.PrepareError, match="runs only with --predictions"):
+        runner.run(cfg, plan, split, run_dir, log=quiet)
+    for name, change, words in (("other", {"plan_sha256": "0" * 64}, "are for the plan"),
+                                ("altered", {"predictions_sha256": "0" * 64}, "does not have the SHA-256")):
+        with pytest.raises(InputError, match=words):
+            runner.run(cfg, plan, split, run_dir, log=quiet, predictions=predictions_dir(tmp_path / name, plan,
+                                                                                         change))
+    assert not run_dir.exists()  # refused before anything was written
+    good = predictions_dir(tmp_path / "good", plan)
+    assert runner.run(cfg, plan, split, run_dir, log=quiet, predictions=good, _timing=FAST) == 0
+    start = [r for r in records(run_dir) if r["type"] == "run_start"][0]
+    assert start["manifest_sha256"] == hashlib.sha256((good / "manifest.json").read_bytes()).hexdigest()
+    assert stops(run_dir)[-1]["reason"] == "done"
+
+
+def test_other_plans_refuse_predictions(tmp_path):
+    split = library_split(6)
+    plan = library_plan(split, 1)
+    with pytest.raises(runner.PrepareError, match="only for plans of the kinds"):
+        runner.run(make_config(tmp_path, {}), plan, split, tmp_path / "run", log=quiet,
+                   predictions=predictions_dir(tmp_path / "pred", plan))
+    assert not (tmp_path / "run").exists()
+    assert runner.run(make_config(tmp_path, {}), plan, split, tmp_path / "run", log=quiet, _timing=FAST) == 0
+    start = [r for r in records(tmp_path / "run") if r["type"] == "run_start"][0]
+    assert start["manifest_sha256"] is None and start["instructions"] == "neutral"
+
+
+@pytest.mark.parametrize("kind", ["main", "secondary"])
+@pytest.mark.parametrize("variant", sorted(INSTRUCTION_VARIANTS))
+def test_main_plans_refuse_predictions_from_another_variants_parameters(tmp_path, kind, variant):
+    plan, split = main_plan(kind=kind, instructions=variant)
+    other = next(v for v in sorted(INSTRUCTION_VARIANTS) if v != variant)
+    cfg = make_config(tmp_path, {})
+    run_dir = tmp_path / "run"
+    foreign = predictions_dir(tmp_path / "foreign", plan, {"instructions": variant, "params_instructions": other})
+    with pytest.raises(InputError, match=f"were made from the parameters of the instructions {other}, and this "
+                                         f"{kind} plan runs {variant}"):
+        runner.run(cfg, plan, split, run_dir, log=quiet, predictions=foreign)
+    assert not run_dir.exists()  # refused before anything was written
+    own = predictions_dir(tmp_path / "own", plan, {"instructions": variant, "params_instructions": variant})
+    assert runner.run(cfg, plan, split, run_dir, log=quiet, predictions=own, _timing=FAST) == 0
+    assert stops(run_dir)[-1]["reason"] == "done"
+
+
+def manifest_sha(directory) -> str:
+    return hashlib.sha256((directory / "manifest.json").read_bytes()).hexdigest()
+
+
+def test_a_main_plan_needs_both_variants_in_its_manifest(tmp_path):
+    plan, split = main_plan()
+    for key in ("instructions", "params_instructions"):
+        d = predictions_dir(tmp_path / key, plan)
+        manifest = json.loads((d / "manifest.json").read_text(encoding="ascii"))
+        (d / "manifest.json").write_text(json.dumps({k: v for k, v in manifest.items() if k != key}), encoding="ascii")
+        with pytest.raises(InputError, match=f"has no {key}"):
+            runner.run(make_config(tmp_path, {}), plan, split, tmp_path / "run", log=quiet, predictions=d)
+        assert not (tmp_path / "run").exists()
+
+
+def test_a_run_resumes_with_the_predictions_it_started_with(tmp_path):
+    plan, split = main_plan(2)
+    cfg = make_config(tmp_path, {})
+    run_dir = tmp_path / "run"
+    pred = predictions_dir(tmp_path / "pred", plan)
+    assert runner.run(cfg, plan, split, run_dir, log=quiet, predictions=pred, limit=1, _timing=FAST) == 0
+    assert runner.run(cfg, plan, split, run_dir, log=quiet, predictions=pred, limit=1, _timing=FAST) == 0
+    assert runner.run(cfg, plan, split, run_dir, log=quiet, predictions=pred, _timing=FAST) == 0
+    assert stops(run_dir)[-1]["reason"] == "done" and len(sessions(run_dir)) == 4
+    starts = [r for r in records(run_dir) if r["type"] == "run_start"]
+    assert [s["manifest_sha256"] for s in starts] == [manifest_sha(pred)] * 3
+    exported = [json.loads(x) for x in report.export_lines(run_dir)]
+    assert [x["manifest_sha256"] for x in exported] == [manifest_sha(pred)] * 4
+
+
+def test_a_run_is_not_resumed_with_other_predictions(tmp_path, capsys, monkeypatch):
+    plan, split = main_plan(2)
+    cfg = make_config(tmp_path, {})
+    run_dir = tmp_path / "run"
+    first = predictions_dir(tmp_path / "first", plan)
+    other = predictions_dir(tmp_path / "other", plan, whole=11.0)  # the same plan, other numbers
+    assert manifest_sha(first) != manifest_sha(other)
+    assert runner.run(cfg, plan, split, run_dir, log=quiet, predictions=first, limit=1, _timing=FAST) == 0
+    before = (run_dir / journal.JOURNAL).read_bytes()
+    words = (f"the run started with the predictions whose manifest has the SHA-256 {manifest_sha(first)[:12]}, and "
+             f"this invocation gives {manifest_sha(other)[:12]}; a run is resumed only with the predictions it "
+             f"started with")
+    with pytest.raises(runner.PrepareError) as e:
+        runner.run(cfg, plan, split, run_dir, log=quiet, predictions=other, _timing=FAST)
+    assert str(e.value) == words
+    assert (run_dir / journal.JOURNAL).read_bytes() == before and not (run_dir / journal.LOCK).exists()
+    # through the command line: one line, exit 2, nothing written
+    plan_path, config = tmp_path / "main.plan", tmp_path / "config.json"
+    plans.dump(plan, plan_path)
+    config.write_text(cfg.to_json(), encoding="utf-8")
+    monkeypatch.setattr(cli, "_load_split", lambda plan, data: split)  # the library split has no data files
+    capsys.readouterr()
+    code = cli.main(["run", "--config", str(config), "--plan", str(plan_path), "--data", str(tmp_path),
+                     "--run-dir", str(run_dir), "--predictions", str(other)])
+    out, err = capsys.readouterr()
+    assert (code, out, err) == (2, "", f"ogbench cc run: error: {words}\n")
+    assert (run_dir / journal.JOURNAL).read_bytes() == before and not (run_dir / journal.LOCK).exists()
+    assert sorted(os.listdir(run_dir / "sessions")) == [f"0-{plan['sessions'][0]['arm']}-a1"]
+
+
+def test_a_run_started_with_predictions_is_not_resumed_without_them(tmp_path, monkeypatch):
+    plan, split = main_plan(2)
+    cfg = make_config(tmp_path, {})
+    run_dir = tmp_path / "run"
+    pred = predictions_dir(tmp_path / "pred", plan)
+    assert runner.run(cfg, plan, split, run_dir, log=quiet, predictions=pred, limit=1, _timing=FAST) == 0
+    before = (run_dir / journal.JOURNAL).read_bytes()
+    with pytest.raises(runner.PrepareError, match="runs only with --predictions"):
+        runner.run(cfg, plan, split, run_dir, log=quiet, _timing=FAST)
+    # past the check of the plan's kind, the journal refuses as well
+    monkeypatch.setattr(runner, "check_predictions", lambda plan, predictions: None)
+    with pytest.raises(runner.PrepareError, match=f"manifest has the SHA-256 {manifest_sha(pred)[:12]}, and this "
+                                                  f"invocation gives none; a run is resumed only"):
+        runner.run(cfg, plan, split, run_dir, log=quiet, _timing=FAST)
+    assert (run_dir / journal.JOURNAL).read_bytes() == before and not (run_dir / journal.LOCK).exists()
+
+
+def test_a_run_start_without_the_key_counts_as_none(tmp_path):
+    plan, split = main_plan(2)
+    cfg = make_config(tmp_path, {})
+    run_dir = tmp_path / "run"
+    pred = predictions_dir(tmp_path / "pred", plan)
+    assert runner.run(cfg, plan, split, run_dir, log=quiet, predictions=pred, limit=1, _timing=FAST) == 0
+    path = run_dir / journal.JOURNAL
+    lines = []
+    for line in path.read_text(encoding="ascii").splitlines():  # a journal written before the key existed
+        rec = json.loads(line)
+        rec.pop("manifest_sha256", None)
+        lines.append(json.dumps(rec, separators=(",", ":")) + "\n")
+    path.write_text("".join(lines), encoding="ascii")
+    before = path.read_bytes()
+    with pytest.raises(runner.PrepareError, match=f"SHA-256 none, and this invocation gives {manifest_sha(pred)[:12]}"):
+        runner.run(cfg, plan, split, run_dir, log=quiet, predictions=pred, _timing=FAST)
+    assert path.read_bytes() == before
+    assert [x["manifest_sha256"] for x in map(json.loads, report.export_lines(run_dir))] == [None]
+
+
+def test_a_journal_without_a_run_start_has_nothing_to_compare(tmp_path):
+    plan, split = main_plan(1)
+    run_dir = tmp_path / "run"
+    first = predictions_dir(tmp_path / "first", plan)
+    other = predictions_dir(tmp_path / "other", plan, whole=11.0)
+    assert runner.run(make_config(tmp_path, {"auth": "not json"}), plan, split, run_dir, log=quiet,
+                      predictions=first) == 3  # a preflight stop writes no run_start
+    assert [r["type"] for r in records(run_dir)] == ["run_stop"]
+    assert runner.run(make_config(tmp_path, {}), plan, split, run_dir, log=quiet, predictions=other,
+                      _timing=FAST) == 0
+    assert [r.get("manifest_sha256") for r in records(run_dir) if r["type"] == "run_start"] == [manifest_sha(other)]
+
+
+def test_resume_problem():
+    sha = "a" * 64
+    assert runner.resume_problem([], sha) is None and runner.resume_problem([], None) is None
+    stop = {"type": "run_stop", "reason": "preflight"}
+    assert runner.resume_problem([stop], sha) is None
+    assert runner.resume_problem([{"type": "run_start", "manifest_sha256": sha}, stop], sha) is None
+    assert runner.resume_problem([{"type": "run_start", "manifest_sha256": None}], None) is None
+    assert runner.resume_problem([{"type": "run_start"}], None) is None
+    for earlier, now, words in ((sha, None, "SHA-256 aaaaaaaaaaaa, and this invocation gives none"),
+                                (None, sha, "SHA-256 none, and this invocation gives aaaaaaaaaaaa"),
+                                ("b" * 64, sha, "SHA-256 bbbbbbbbbbbb, and this invocation gives aaaaaaaaaaaa")):
+        assert words in runner.resume_problem([{"type": "run_start", "manifest_sha256": earlier}], now)
+    # every earlier run_start counts, not only the last one
+    both = [{"type": "run_start", "manifest_sha256": "b" * 64}, {"type": "run_start", "manifest_sha256": sha}]
+    assert "bbbbbbbbbbbb" in runner.resume_problem(both, sha)
+    assert "none" in runner.resume_problem([{"type": "run_start", "manifest_sha256": sha}, {"type": "run_start"}],
+                                           sha)
+
+
+def test_a_study_plan_must_have_the_offline_sizes(tmp_path):
+    split = library_split(6)
+    plan = dict(library_plan(split, 1), source={"per_stratum": 1})
+    size = Prepared(split.docs[plan["sessions"][0]["doc_id"]]).file_tokens
+    assert plan["sessions"][0]["file_tokens"] == size == runner.offline_size(split.docs[plan["sessions"][0]["doc_id"]])
+    wrong = dict(plan, sessions=[dict(plan["sessions"][0], file_tokens=size + 1)] + plan["sessions"][1:])
+    with pytest.raises(runner.PrepareError, match=f"session 0: document {plan['sessions'][0]['doc_id']} has {size} "
+                                                  f"tokens as the offline stage counts them; the plan says {size + 1}"):
+        runner.run(make_config(tmp_path, {}), wrong, split, tmp_path / "run", log=quiet)
+    assert not (tmp_path / "run").exists()
+    without_source = {k: v for k, v in wrong.items() if k != "source"}
+    assert runner.run(make_config(tmp_path, {}), without_source, split, tmp_path / "other", log=quiet,
+                      _timing=FAST) == 0  # only plans with a source are checked
+    assert runner.run(make_config(tmp_path, {}), plan, split, tmp_path / "run", log=quiet, _timing=FAST) == 0
+
+
+def test_check_data(tmp_path):
+    split = library_split(6)
+    plan = library_plan(split, 3)
+    assert runner.check_data(plan, split, sizes=True) == 3
+    for change, words in ((dict(plan, split="test"), "the plan is for synthetic test"),
+                          (dict(plan, sessions=[dict(plan["sessions"][0], doc_id="lib-9")] + plan["sessions"][1:]),
+                           "with document lib-9 is not in the data"),
+                          (dict(plan, sessions=[dict(plan["sessions"][0], qid="q-none")] + plan["sessions"][1:]),
+                           "question q-none")):
+        with pytest.raises(runner.PrepareError, match=words):
+            runner.check_data(change, split)
+    small = dict(plan, sessions=[dict(s, file_tokens=7) for s in plan["sessions"]])
+    assert runner.check_data(small, split) == 3  # sizes are checked only when asked
+    with pytest.raises(runner.PrepareError, match="the plan says 7"):
+        runner.check_data(small, split, sizes=True)
+    unsized = dict(plan, sessions=[dict(s, file_tokens=None) for s in plan["sessions"]])
+    assert runner.check_data(unsized, split, sizes=True) == 3
+
+
+def test_the_plans_instructions_reach_the_agent(tmp_path):
+    split = library_split(6)
+    plan = dict(library_plan(split, 1), instructions="urged")
+    assert runner.run(make_config(tmp_path, {}), plan, split, tmp_path / "run", log=quiet, _timing=FAST) == 0
+    for s in plan["sessions"]:
+        argv = observed(tmp_path / "run", f"{s['n']}-{s['arm']}-a1")["argv"]
+        assert argv[argv.index("--append-system-prompt") + 1] == INSTRUCTION_VARIANTS["urged"]
+    start = [r for r in records(tmp_path / "run") if r["type"] == "run_start"][0]
+    assert start["instructions"] == "urged" and "<instructions>" in start["preflight"]["argv"]
+    neutral = tmp_path / "neutral"
+    neutral.mkdir()
+    plan = library_plan(split, 1)
+    assert runner.run(make_config(neutral, {}), plan, split, neutral / "run", log=quiet, _timing=FAST) == 0
+    argv = observed(neutral / "run", f"0-{plan['sessions'][0]['arm']}-a1")["argv"]
+    assert argv[argv.index("--append-system-prompt") + 1] == INSTRUCTION_VARIANTS["neutral"]

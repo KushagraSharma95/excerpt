@@ -138,6 +138,21 @@ def test_state():
     }
 
 
+def test_spend():
+    records = [{"type": "run_start"},
+               dict(session("q1", "whole", "error", False, 1), price={"usd": 0.25}),
+               dict(session("q1", "whole", "ok", True, 2), price={"usd": 0.5}),
+               dict(session("q1", "nodes", "record_error", False, 1)),
+               dict(session("q1", "nodes", "ok", True, 2), price={"profile": None, "usd": None}),
+               dict(session("q2", "whole"), price={"usd": True}), dict(session("q2", "nodes"), price=[0.125]),
+               {"type": "run_stop", "price": {"usd": 8.0}}]
+    assert [journal.session_usd(r) for r in records[1:7]] == [0.25, 0.5, 0.0, 0.0, 0.0, 0.0]
+    assert journal.spend(records) == 0.75 and journal.spend([]) == 0.0
+    # added up one by one in the journal's order, as the runner adds them: ten records of 0.1 make
+    # 0.9999999999999999, where a compensated sum would make 1.0
+    assert journal.spend([dict(session(), price={"usd": 0.1})] * 10) == 0.9999999999999999
+
+
 def test_records_are_single_compact_lines(tmp_path):
     with Journal.open(tmp_path) as jr:
         jr.write({"type": "session", "text": "two\nlines \u00e9"})

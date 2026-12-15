@@ -1,0 +1,174 @@
+{
+ "dataset": "qasper",
+ "kind": "trial",
+ "model": "claude-haiku-5-5",
+ "protocol": "cc-1",
+ "seed": 20261214,
+ "sessions": [
+  {
+   "arm": "whole",
+   "doc_id": "1907.01413",
+   "file_tokens": 5596,
+   "n": 0,
+   "qid": "abad9beb7295d809d7e5e1407cbf673c9ffffd19",
+   "stratum": 0
+  },
+  {
+   "arm": "nodes",
+   "doc_id": "1907.01413",
+   "file_tokens": 5596,
+   "n": 1,
+   "qid": "abad9beb7295d809d7e5e1407cbf673c9ffffd19",
+   "stratum": 0
+  },
+  {
+   "arm": "whole",
+   "doc_id": "2004.00139",
+   "file_tokens": 6280,
+   "n": 2,
+   "qid": "7b47aa6ba247874eaa8ab74d7cb6205251c01eb5",
+   "stratum": 1
+  },
+  {
+   "arm": "nodes",
+   "doc_id": "2004.00139",
+   "file_tokens": 6280,
+   "n": 3,
+   "qid": "7b47aa6ba247874eaa8ab74d7cb6205251c01eb5",
+   "stratum": 1
+  },
+  {
+   "arm": "whole",
+   "doc_id": "1910.12618",
+   "file_tokens": 12069,
+   "n": 4,
+   "qid": "728a55c0f628f2133306b6bd88af00eb54017b12",
+   "stratum": 2
+  },
+  {
+   "arm": "nodes",
+   "doc_id": "1910.12618",
+   "file_tokens": 12069,
+   "n": 5,
+   "qid": "728a55c0f628f2133306b6bd88af00eb54017b12",
+   "stratum": 2
+  },
+  {
+   "arm": "nodes",
+   "doc_id": "1707.06945",
+   "file_tokens": 5185,
+   "n": 6,
+   "qid": "74261f410882551491657d76db1f0f2798ac680f",
+   "stratum": 0
+  },
+  {
+   "arm": "whole",
+   "doc_id": "1707.06945",
+   "file_tokens": 5185,
+   "n": 7,
+   "qid": "74261f410882551491657d76db1f0f2798ac680f",
+   "stratum": 0
+  },
+  {
+   "arm": "whole",
+   "doc_id": "1606.02006",
+   "file_tokens": 7762,
+   "n": 8,
+   "qid": "102a0439739428aac80ac11795e73ce751b93ea1",
+   "stratum": 1
+  },
+  {
+   "arm": "nodes",
+   "doc_id": "1606.02006",
+   "file_tokens": 7762,
+   "n": 9,
+   "qid": "102a0439739428aac80ac11795e73ce751b93ea1",
+   "stratum": 1
+  },
+  {
+   "arm": "whole",
+   "doc_id": "1912.09713",
+   "file_tokens": 28654,
+   "n": 10,
+   "qid": "8db45a8217f6be30c31f9b9a3146bf267de68389",
+   "stratum": 2
+  },
+  {
+   "arm": "nodes",
+   "doc_id": "1912.09713",
+   "file_tokens": 28654,
+   "n": 11,
+   "qid": "8db45a8217f6be30c31f9b9a3146bf267de68389",
+   "stratum": 2
+  },
+  {
+   "arm": "nodes",
+   "doc_id": "1909.00694",
+   "file_tokens": 5497,
+   "n": 12,
+   "qid": "d0bc782961567dc1dd7e074b621a6d6be44bb5b4",
+   "stratum": 0
+  },
+  {
+   "arm": "whole",
+   "doc_id": "1909.00694",
+   "file_tokens": 5497,
+   "n": 13,
+   "qid": "d0bc782961567dc1dd7e074b621a6d6be44bb5b4",
+   "stratum": 0
+  },
+  {
+   "arm": "whole",
+   "doc_id": "1908.11860",
+   "file_tokens": 8084,
+   "n": 14,
+   "qid": "0b92fb692feb35d4b4bf4665f7754d283d6ad5f3",
+   "stratum": 1
+  },
+  {
+   "arm": "nodes",
+   "doc_id": "1908.11860",
+   "file_tokens": 8084,
+   "n": 15,
+   "qid": "0b92fb692feb35d4b4bf4665f7754d283d6ad5f3",
+   "stratum": 1
+  },
+  {
+   "arm": "whole",
+   "doc_id": "1708.00111",
+   "file_tokens": 8587,
+   "n": 16,
+   "qid": "fcd0bd2db39898ee4f444ae970b80ea4d1d9b054",
+   "stratum": 2
+  },
+  {
+   "arm": "nodes",
+   "doc_id": "1708.00111",
+   "file_tokens": 8587,
+   "n": 17,
+   "qid": "fcd0bd2db39898ee4f444ae970b80ea4d1d9b054",
+   "stratum": 2
+  },
+  {
+   "arm": "whole",
+   "doc_id": "1910.11491",
+   "file_tokens": 3935,
+   "n": 18,
+   "qid": "c4b5cc2988a2b91534394a3a0665b0c769b598bb",
+   "stratum": 0
+  },
+  {
+   "arm": "nodes",
+   "doc_id": "1910.11491",
+   "file_tokens": 3935,
+   "n": 19,
+   "qid": "c4b5cc2988a2b91534394a3a0665b0c769b598bb",
+   "stratum": 0
+  }
+ ],
+ "split": "train",
+ "thresholds": [
+  5784,
+  8432
+ ]
+}

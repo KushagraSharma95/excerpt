@@ -105,6 +105,53 @@ def test_bootstrap_interval_is_the_95_percent_interval_of_an_explicit_resampling
     assert (lo90, hi90) != (lo, hi)
 
 
+def test_resampled_ratios_of_one_cluster_repeat_its_ratio():
+    boot = Bootstrap(3, clusters=["d", "d", "d"], resamples=7, seed=1)
+    assert boot.resampled_ratios([1.0, 0.0, 1.0], [1.0, 1.0, 2.0]) == [0.5] * 7  # (1 + 0 + 1) / (1 + 1 + 2)
+    assert boot.resampled_ratios([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]) == [None] * 7
+
+
+def test_resampled_ratios_by_hand():
+    # Cluster a holds two units (numerators 1 and 0, denominators 1 and 1), cluster b one unit (1 over 0),
+    # cluster c one unit (0 over 0). A resample of three clusters draws a with multiplicity m_a, b with m_b
+    # and c with m_c; its ratio is (m_a + m_b) / (2 m_a), or None when a is not drawn.
+    clusters = ["a", "a", "b", "c"]
+    num, den = [1.0, 0.0, 1.0, 0.0], [1.0, 1.0, 0.0, 0.0]
+    boot = Bootstrap(4, clusters=clusters, resamples=300, seed="ratios")
+    import random
+    rng = random.Random("ratios")
+    expected = []
+    for _ in range(300):
+        drawn = rng.choices(range(3), k=3)  # cluster indices by first appearance: a 0, b 1, c 2
+        m_a, m_b = drawn.count(0), drawn.count(1)
+        expected.append(None if m_a == 0 else (m_a + m_b) / (2 * m_a))
+    got = boot.resampled_ratios(num, den)
+    assert got == expected
+    assert None in got and 0.5 in got and 1.0 in got and 1.5 in got  # (1+2)/2 needs m_a = 1, m_b = 2
+    assert set(got) <= {None, 0.5, 0.75, 1.0, 1.5}
+    with pytest.raises(ValueError):
+        boot.resampled_ratios([1.0], [1.0])
+    assert Bootstrap(0, clusters=[], resamples=5).resampled_ratios([], []) == []
+
+
+def test_one_plan_serves_two_ratios_and_their_difference():
+    # Events among misses over misses and among hits over hits, with the same resampling plan, as the study's
+    # going-back measure uses them: per resample the difference, left out when either ratio is None.
+    clusters = ["d1", "d1", "d2", "d3"]
+    miss, hit = [1.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]
+    event = [1.0, 0.0, 0.0, 1.0]
+    boot = Bootstrap(4, clusters=clusters, resamples=200, seed=9)
+    r_miss = boot.resampled_ratios([e * m for e, m in zip(event, miss)], miss)
+    r_hit = boot.resampled_ratios([e * h for e, h in zip(event, hit)], hit)
+    import random
+    rng = random.Random(9)
+    for a, b in zip(r_miss, r_hit):
+        drawn = rng.choices(range(3), k=3)
+        n1, n2, n3 = drawn.count(0), drawn.count(1), drawn.count(2)
+        assert a == (None if n1 == 0 else 0.5)  # d1: one event in two misses
+        assert b == (None if n2 + n3 == 0 else n3 / (n2 + n3))  # d2: no event in a hit, d3: one event in a hit
+
+
 def test_mcnemar_and_holm_on_a_known_table():
     # Discordant pairs 3 and 11: p = 2 * (C(14,0) + ... + C(14,3)) / 2^14 = 2 * 470 / 16384.
     assert mcnemar_exact(3, 11) == pytest.approx(940 / 16384)

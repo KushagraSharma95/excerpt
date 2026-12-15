@@ -15,6 +15,7 @@ before appending.
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 from datetime import datetime, timezone
@@ -315,3 +316,24 @@ def state(records: List[Dict[str, Any]]) -> Dict[Tuple[str, str], Dict[str, Any]
         if r.get("final") is True and s["final"] is None:
             s["final"] = r.get("status")
     return out
+
+
+def session_usd(record: Dict[str, Any]) -> float:
+    """What one session record spent in USD: its `price.usd` (the bench's list prices of the main-loop calls and
+    of the priced side calls), or 0 for a record without a priced `usd`."""
+    price = record.get("price")
+    usd = price.get("usd") if isinstance(price, dict) else None
+    if isinstance(usd, (int, float)) and not isinstance(usd, bool) and math.isfinite(usd):
+        return float(usd)
+    return 0.0
+
+
+def spend(records: List[Dict[str, Any]]) -> float:
+    """A run's spend in USD: `session_usd` of every session record (every attempt, final or not, of every
+    invocation), added up one by one in the journal's order. The runner adds each new record's to the spend it
+    read at its start in the same way, so both give the same number."""
+    total = 0.0
+    for r in records:
+        if r.get("type") == "session":
+            total += session_usd(r)
+    return total

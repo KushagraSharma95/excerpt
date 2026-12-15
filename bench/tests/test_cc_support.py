@@ -72,13 +72,22 @@ def library_question(i: int, topic: str = "maps") -> Question:
                     f"What item does the {topic} record 0 of library {i} list?", [[evidence]], answers)
 
 
-def library_split(n_docs: int = 6, topics: tuple = ("maps",)) -> Split:
+def library_split(n_docs: int = 6, topics: tuple = ("maps",), name: str = "train") -> Split:
     docs = {f"lib-{i}": library_doc(i) for i in range(n_docs)}
-    return Split("synthetic", "train", docs, [library_question(i, t) for i in range(n_docs) for t in topics])
+    return Split("synthetic", name, docs, [library_question(i, t) for i in range(n_docs) for t in topics])
 
 
 def library_plan(split: Split, n_questions: int = 3, seed: int = 0) -> Dict[str, Any]:
     return plans.trial(split, seed, n_questions, MODEL, 10 ** 6)
+
+
+def main_plan(n_questions: int = 1, kind: str = "main", **extra: Any) -> tuple:
+    """A plan of the kind main or secondary of `n_questions` library questions, and the split it runs on: the
+    library's documents and questions under the split name test (the name that plan.validate ties to those
+    kinds)."""
+    plan = dict(library_plan(library_split(6), n_questions), kind=kind, split="test", **extra)
+    plans.validate(plan)
+    return plan, library_split(6, name="test")
 
 
 def single_plan(split: Split, i: int = 0, arm: str = "nodes") -> Dict[str, Any]:

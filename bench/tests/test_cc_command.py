@@ -11,7 +11,7 @@ from test_cc_support import EMAIL, MODEL, make_config, observed, quiet, sessions
 
 from ogbench.cc import command, guard, runner
 from ogbench.cc.command import CommandError
-from ogbench.cc.spec import INSTRUCTIONS, TOOL_NAMES, Config
+from ogbench.cc.spec import INSTRUCTION_VARIANTS, INSTRUCTIONS, TOOL_NAMES, Config
 
 AGENT = "/opt/agent/bin/claude"
 PROMPT = "[request 0123456789ab]\nFile: qasper/x.md\nQuestion: Why?"
@@ -62,6 +62,21 @@ def test_order_rules():
         assert out[i + 2].startswith("-"), flag  # nothing positional can be swallowed
     assert out[out.index("--tools") + 1] == ""
     assert out[out.index("--allowedTools") + 1].split(",") == list(TOOL_NAMES)
+
+
+def test_argv_takes_an_instruction_variant():
+    urged = INSTRUCTION_VARIANTS["urged"]
+    out = command.argv(config(), PROMPT, "/runs/r/sessions/0-whole-a1/mcp.json", urged)
+    assert out == good_argv()[:out.index("--append-system-prompt") + 1] + [urged] + \
+        good_argv()[out.index("--append-system-prompt") + 2:]
+    assert command.argv(config(), PROMPT, "/m.json", INSTRUCTIONS) == command.argv(config(), PROMPT, "/m.json")
+    for text in ("", INSTRUCTIONS + " ", "Answer briefly."):
+        with pytest.raises(CommandError, match="variants"):
+            command.argv(config(), PROMPT, "/m.json", text)
+    bad = good_argv()
+    bad[bad.index("--append-system-prompt") + 1] = INSTRUCTIONS.upper()
+    with pytest.raises(CommandError):
+        command.check_argv(bad)
 
 
 def test_budget_and_turns_are_plain_numbers():

@@ -55,6 +55,20 @@ class Bootstrap:
             return [sums[0] / counts[0]] * len(self.plans)
         return [math.fsum(g(sums)) / sum(g(counts)) for g in self.plans]
 
+    def resampled_ratios(self, numerators: Sequence[float],
+                         denominators: Sequence[float]) -> List[Optional[float]]:
+        """For every resample, the resampled sum of `numerators` over the resampled sum of
+        `denominators` (both one value per unit), or None when that denominator sum is 0."""
+        num, _ = self._sums(numerators)
+        den, _ = self._sums(denominators)
+        if self.k == 1:
+            return [num[0] / den[0] if den[0] != 0 else None] * len(self.plans)
+        out: List[Optional[float]] = []
+        for g in self.plans:
+            d = math.fsum(g(den))
+            out.append(math.fsum(g(num)) / d if d != 0 else None)
+        return out
+
     def mean_ci(self, values: Sequence[float], level: float = 0.95) -> Tuple[float, float, float]:
         """Mean of `values` and its percentile bootstrap interval."""
         if not values:

@@ -13,7 +13,7 @@ import re
 from decimal import Decimal
 from typing import Dict, List, Sequence
 
-from .spec import INSTRUCTIONS, SERVER, TOOL_NAMES, Config
+from .spec import INSTRUCTION_VARIANTS, INSTRUCTIONS, SERVER, TOOL_NAMES, Config
 
 # Study settings passed to every agent process.
 STUDY_ENV = (
@@ -60,7 +60,7 @@ VALUE_FLAGS = {
     "--mcp-config": (os.path.isabs, "an absolute path"),
     "--allowedTools": (_allowed, f"exactly {','.join(TOOL_NAMES)}"),
     "--permission-mode": (lambda v: v == "dontAsk", "dontAsk"),
-    "--append-system-prompt": (lambda v: v != "", "a non-empty text"),
+    "--append-system-prompt": (lambda v: v in INSTRUCTION_VARIANTS.values(), "the text of an instruction variant"),
     "--max-turns": (lambda v: bool(_DIGITS.fullmatch(v)) and int(v) > 0, "a positive integer"),
     "--max-budget-usd": (lambda v: bool(_DECIMAL.fullmatch(v)) and Decimal(v) > 0, "a positive plain decimal"),
     "--setting-sources": (lambda v: v == "", "the empty string"),
@@ -199,13 +199,16 @@ def budget_text(usd: float) -> str:
     return format(Decimal(repr(float(usd))), "f")
 
 
-def argv(config: Config, prompt: str, mcp_config_path: str) -> List[str]:
+def argv(config: Config, prompt: str, mcp_config_path: str, instructions: str = INSTRUCTIONS) -> List[str]:
     """The command line of one session, always checked by `check_argv`.
 
-    The prompt must be non-empty and must not start with `-` or `/`
-    (CommandError, a ValueError).
+    The prompt must be non-empty and must not start with `-` or `/`, and
+    `instructions` must be the text of one of `spec.INSTRUCTION_VARIANTS`
+    (CommandError, a ValueError, otherwise).
     """
     check_prompt(prompt)
+    if instructions not in INSTRUCTION_VARIANTS.values():
+        raise CommandError(f"the instructions must be the text of one of the variants {sorted(INSTRUCTION_VARIANTS)}")
     out = list(config.claude_cmd) + [
         "-p", prompt,
         "--model", config.model,
@@ -217,7 +220,7 @@ def argv(config: Config, prompt: str, mcp_config_path: str) -> List[str]:
         "--strict-mcp-config",
         "--allowedTools", ",".join(TOOL_NAMES),
         "--permission-mode", "dontAsk",
-        "--append-system-prompt", INSTRUCTIONS,
+        "--append-system-prompt", instructions,
         "--max-turns", str(config.max_turns),
         "--max-budget-usd", budget_text(config.max_budget_usd),
         "--no-session-persistence",

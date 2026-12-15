@@ -60,6 +60,8 @@ an error (exit code 2), so a misspelt switch cannot pass unnoticed.
                      refuses a server named `workspace` (not started, no tools,
                      an `mcp_server_errors` entry with this type)
   retry_events       N api_retry lines before call 1
+  weekly             a number from 0 to 1: the rate-limit line also has a
+                     `seven_day` window with this utilization
   lines              replaces the whole stream: each entry is printed as one line
                      (an object as JSON, a string as it is); no init or result
                      line is added
@@ -124,7 +126,7 @@ SCENARIO_KEYS = {"auth", "version", "init_version", "steps", "warm", "prefix_tok
                  "extra_tools", "extra_servers", "plugins", "model_override", "overage", "limit", "hang_after",
                  "ignore_signals", "crash_after", "error_result", "max_turns", "alter_tool_result", "no_partial",
                  "break_identity", "garbage_line", "side_call", "helper_usage", "server_failed", "server_error",
-                 "retry_events",
+                 "retry_events", "weekly",
                  "lines", "child", "stderr", "linger", "exit_code", "sessions"}
 # A child that ignores the signals named in its argument, says so on stdout, and sleeps.
 CHILD = ("import signal, sys, time\n"
@@ -191,6 +193,9 @@ def check_scenario(sc: object, nested: bool = False) -> dict:
     if "exit_code" in sc and (isinstance(sc["exit_code"], bool) or not isinstance(sc["exit_code"], int)
                               or not 0 <= sc["exit_code"] <= 255):
         raise BadScenario("exit_code must be a whole number from 0 to 255")
+    if "weekly" in sc and (isinstance(sc["weekly"], bool) or not isinstance(sc["weekly"], (int, float))
+                           or not 0 <= sc["weekly"] <= 1):
+        raise BadScenario("weekly must be a number from 0 to 1")
     steps = sc.get("steps", DEFAULT_STEPS)
     if not isinstance(steps, list):
         raise BadScenario("steps must be a list")
@@ -460,10 +465,13 @@ class Session:
         rejected, overage = bool(self.sc.get("limit")), bool(self.sc.get("overage"))
         status = "rejected" if rejected else "allowed"
         window = {"status": status, "utilization": 1.0 if rejected else 0.42, "resetsAt": 1797296400}
+        windows = {"five_hour": window}
+        if "weekly" in self.sc:
+            windows["seven_day"] = {"status": "allowed", "utilization": self.sc["weekly"], "resetsAt": 1797296400}
         self.emit({"type": "rate_limit_event", "session_id": SESSION_ID, "uuid": self.uuid(), "rate_limit_info": {
             "status": status, "rateLimitType": "five_hour", "resetsAt": 1797296400, "utilization": window["utilization"],
             "isUsingOverage": overage, "overageStatus": "allowed" if overage else "rejected",
-            "unifiedWindows": {"five_hour": window}}})
+            "unifiedWindows": windows}})
 
     # -- model calls
 

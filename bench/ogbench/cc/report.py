@@ -13,7 +13,7 @@ import statistics
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import journal
+from . import journal, stream
 from .spec import ARMS, TOOL_NAMES
 
 KINDS = ("input", "write_5m", "write_1h", "read", "output")
@@ -75,8 +75,11 @@ def status(run_dir: Path) -> Dict[str, Any]:
     """Progress of a run: counts by status and arm, tokens by kind, price, the last rate-limit reading.
 
     Final sessions are counted by status and arm; tokens and price add up
-    every attempt, since every attempt was spent. `complete` is true when
-    every planned session is final.
+    every attempt, since every attempt was spent. The price's `usd` is the
+    run's spend as the spending ceiling counts it (`journal.spend`).
+    `weekly_utilization` is the weekly reading of the last rate-limit
+    record (`stream.weekly_utilization`), or "none" when it has none.
+    `complete` is true when every planned session is final.
     """
     records, notes = _read(run_dir)
     plan = _plan(run_dir)
@@ -92,6 +95,7 @@ def status(run_dir: Path) -> Dict[str, Any]:
     tokens = {k: sum(int(c.get(k) or 0) for r in attempts for c in _calls(r)) for k in KINDS}
     priced = [r["price"] for r in attempts if isinstance(r.get("price"), dict)]
     rate = next((r["rate_limits"][-1] for r in reversed(attempts) if r.get("rate_limits")), None)
+    weekly = stream.weekly_utilization(rate)
     stops = [r for r in records if r.get("type") == "run_stop"]
     planned = len(plan["sessions"]) if plan else None
     pending = journal.pending_stop(records)
@@ -100,9 +104,9 @@ def status(run_dir: Path) -> Dict[str, Any]:
         "agent": kinds[-1] if kinds else None,
         "planned": planned, "final": len(finals), "complete": planned is not None and len(finals) == planned,
         "by_status": by_status, "attempts": attempt_status, "tokens": tokens,
-        "price": {"usd": sum(p.get("usd") or 0 for p in priced), "units": sum(p.get("units") or 0 for p in priced),
+        "price": {"usd": journal.spend(records), "units": sum(p.get("units") or 0 for p in priced),
                   "attempts_without_price": len(attempts) - len(priced)},
-        "last_rate_limit": rate,
+        "last_rate_limit": rate, "weekly_utilization": "none" if weekly is None else weekly,
         "last_stop": {k: stops[-1].get(k) for k in ("reason", "detail", "ts", "needs_ack")} if stops else None,
         "needs_ack": pending["reason"] if pending else None,
         "agent_group": journal.agent_group(run_dir),
@@ -114,14 +118,16 @@ def _round(value: object, digits: int) -> object:
     return round(value, digits) if isinstance(value, float) else value
 
 
-def export_record(r: Dict[str, Any], agent: Optional[str] = None) -> Dict[str, Any]:
-    """The compact form of one final session (see the README for the fields)."""
+def export_record(r: Dict[str, Any], agent: Optional[str] = None, manifest: Optional[str] = None) -> Dict[str, Any]:
+    """The compact form of one final session (see the README for the fields); `manifest` is the
+    `manifest_sha256` of the invocation that ran it."""
     first = r.get("first_read")
     judged = (first or {}).get("judgement") or {}
     tool_calls = [t for t in r.get("tool_calls") or [] if isinstance(t, dict)]
     result = r.get("result") or {}
     answer = r.get("answer") or {}
     price = r.get("price") or {}
+    all_reads = r.get("all_reads") if isinstance(r.get("all_reads"), dict) else {}
     return {
         "n": r.get("n"), "agent": agent, "qid": r["key"].get("qid"), "arm": r["key"].get("arm"),
         "stratum": r.get("stratum"),
@@ -135,16 +141,34 @@ def export_record(r: Dict[str, Any], agent: Optional[str] = None) -> Dict[str, A
         "f1_final": _round(answer.get("f1_final"), 4), "f1_full": _round(answer.get("f1_full"), 4),
         "has_final": answer.get("has_final"), "num_turns": result.get("num_turns"),
         "total_cost_usd": result.get("total_cost_usd"), "usd": _round(price.get("usd"), 8),
-        "wall_s": r.get("wall_s"),
+        "wall_s": r.get("wall_s"), "units": price.get("units"), "side": r.get("side_calls"),
+        "whole_by_end": all_reads.get("whole"), "reads": sum(1 for t in tool_calls if not t.get("error")),
+        "manifest_sha256": manifest,
     }
 
 
+def manifests(records: List[Dict[str, Any]]) -> Dict[int, Optional[str]]:
+    """For every session record (by `id`), the `manifest_sha256` of the `run_start` before it in the journal:
+    that of the invocation that ran it, or None when there is none or it holds no SHA-256 string."""
+    out: Dict[int, Optional[str]] = {}
+    current: Optional[str] = None
+    for r in records:
+        if r.get("type") == "run_start":
+            sha = r.get("manifest_sha256")
+            current = sha if isinstance(sha, str) else None
+        elif r.get("type") == "session":
+            out[id(r)] = current
+    return out
+
+
 def export_lines(run_dir: Path) -> List[str]:
-    """One compact JSON line per final session, in plan order."""
+    """One compact JSON line per final session, in plan order, each with the manifest SHA-256 of the
+    invocation that ran it (`manifests`)."""
     records, _ = _read(run_dir)
     kinds = agents(records)
     agent = kinds[-1] if kinds else None
-    return [json.dumps(export_record(r, agent), ensure_ascii=True, separators=(",", ":"))
+    sha = manifests(records)
+    return [json.dumps(export_record(r, agent, sha.get(id(r))), ensure_ascii=True, separators=(",", ":"))
             for r in final_sessions(records)]
 
 

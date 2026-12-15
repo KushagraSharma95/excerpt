@@ -1,18 +1,21 @@
 """`python -m ogbench cc <command>` and the reports behind status, export and calibrate."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any, Dict
 
 import pytest
 
-from conftest import write_data
+from conftest import write_data, write_live_data
 from test_cc_support import IDENTIFIERS, MODEL, make_config, sessions
 
-from ogbench import tokens
+from ogbench import datasets, tokens
+from ogbench.readers import Prepared
 from ogbench.cc import cli, journal, report
 from ogbench.cc import plan as plans
 from ogbench.cc.spec import TOLERATED_PLUGINS, TOLERATED_TOOLS, Config
@@ -99,6 +102,27 @@ def test_check_config_errors(tmp_path, capsys):
     assert code == 2 and "absolute path" in err
 
 
+@pytest.mark.parametrize("change, words", [
+    (lambda text: b"\xff\xfe" + text.encode("utf-8"), "is not UTF-8 text"),
+    (lambda text: ("[" * 100000).encode("ascii"), "nested too deeply"),
+    (lambda text: (text[:-1].rstrip() + ', "max_turns": 9}').encode("utf-8"), "the key 'max_turns' occurs twice"),
+    (lambda text: text.replace('"max_budget_usd": 0.25', '"max_budget_usd": NaN').encode("utf-8"),
+     "NaN is not a number"),
+    (lambda text: text.replace('"timeout_s": 300', '"timeout_s": 1e999').encode("utf-8"),
+     "1e999 is not a finite number"),
+])
+def test_a_configuration_is_read_strictly(tmp_path, capsys, change, words):
+    path = tmp_path / "config.json"
+    text = make_config(tmp_path).to_json()
+    data = change(text)
+    assert data != text.encode("utf-8")
+    path.write_bytes(data)
+    for command in (["check", "--config", path], ["smoke", "--config", path, "--run-dir", tmp_path / "run"]):
+        code, out, err = call(capsys, *command)
+        assert (code, out) == (2, "") and words in err and err.count("\n") == 1, err
+    assert not (tmp_path / "run").exists() and not (tmp_path / "cwd").exists()
+
+
 def test_init_config(tmp_path, capsys):
     out_file = tmp_path / "configs" / "c.json"
     code, out, err = call(capsys, "init-config", "--claude", sys.executable, "--session-cwd", tmp_path / "s",
@@ -123,6 +147,23 @@ def test_init_config_tolerates_more_tools(tmp_path, capsys):
     code, out, err = call(capsys, "init-config", "--claude", sys.executable, "--session-cwd", tmp_path / "s",
                           "--model", "haiku", "--tolerate", "a,b")
     assert code == 2 and out == "" and "tolerated_tools" in err
+
+
+def test_init_config_budget_and_helper_models(tmp_path, capsys):
+    base = ["init-config", "--claude", sys.executable, "--session-cwd", tmp_path / "s", "--model", "haiku"]
+    code, out, err = call(capsys, *base)
+    assert code == 0 and Config.from_json(out).max_budget_usd == 0.25 and Config.from_json(out).helper_models == ()
+    code, out, err = call(capsys, *base, "--max-budget-usd", "0.5", "--helper-model", "sonnet", "fable",
+                          "--helper-model", "opus")
+    assert code == 0, err
+    cfg = Config.from_json(out)
+    assert cfg.max_budget_usd == 0.5
+    assert cfg.helper_models == ("claude-sonnet-5-5", "claude-fable-5-2", "claude-opus-5-5")
+    for bad, words in ((["--max-budget-usd", "0"], "max_budget_usd must be a finite number above 0"),
+                       (["--max-budget-usd", "nan"], "max_budget_usd"), (["--max-budget-usd", "x"], "invalid float"),
+                       (["--helper-model", "gpt"], "invalid choice")):
+        code, out, err = call(capsys, *base, *bad)
+        assert code == 2 and out == "" and words in err and err.count("\n") == 1
 
 
 @pytest.mark.parametrize("claude", ["claude", "./claude", "/nowhere/claude"])
@@ -236,6 +277,56 @@ def test_run_break_lock(tmp_path, capsys):
     assert code == 2 and "stop it first" in err
 
 
+@pytest.mark.parametrize("ceiling", ["0", "1.5", "-1", "x"])
+def test_run_refuses_a_bad_ceiling(tmp_path, capsys, ceiling):
+    code, out, err = call(capsys, "run", "--config", "c", "--plan", "p", "--data", "d", "--run-dir", tmp_path / "r",
+                          "--stop-at-utilization", ceiling)
+    assert code == 2 and out == "" and "above 0 and at most 1" in err and not (tmp_path / "r").exists()
+
+
+@pytest.mark.parametrize("ceiling", ["0", "-1", "-0.5", "x", "", "nan", "inf"])
+def test_run_refuses_a_bad_spending_ceiling(tmp_path, capsys, ceiling):
+    code, out, err = call(capsys, "run", "--config", "c", "--plan", "p", "--data", "d", "--run-dir", tmp_path / "r",
+                          "--stop-at-usd", ceiling)
+    assert code == 2 and out == "" and "expected a number of USD above 0" in err and err.count("\n") == 1
+    assert not (tmp_path / "r").exists()
+
+
+def test_run_with_both_ceilings_and_its_status(tmp_path, capsys):
+    data = write_data(tmp_path / "data")
+    cfg = config_file(tmp_path, {"weekly": 0.25})
+    code, _, err = call(capsys, "plan-trial", "--data", data, "--seed", 0, "--questions", 2, "--out",
+                        tmp_path / "p.json")
+    assert code == 0, err
+    code, out, err = call(capsys, "run", "--config", cfg, "--plan", tmp_path / "p.json", "--data", data, "--run-dir",
+                          tmp_path / "run", "--stop-at-utilization", "0.9", "--stop-at-usd", "0.000001")
+    assert (code, err) == (0, "")
+    records = journal.read(tmp_path / "run")[0]
+    recs = sessions(tmp_path / "run")
+    assert len(recs) == 1 and recs[0]["price"]["usd"] > 0.000001  # the first session is over the ceiling
+    assert out.splitlines()[-1] == (f"stopped: spend (spend {recs[0]['price']['usd']:.6f} USD is at or over the "
+                                    f"ceiling 0.000001 USD); sessions done 1 of 4, this run 1")
+    start = [r for r in records if r["type"] == "run_start"][0]
+    assert (start["stop_at_utilization"], start["stop_at_usd"]) == (0.9, 0.000001)
+    code, out, _ = call(capsys, "status", "--run-dir", tmp_path / "run")
+    st = json.loads(out)
+    assert code == 0 and st["price"]["usd"] == journal.spend(records) == recs[0]["price"]["usd"]
+    assert st["weekly_utilization"] == 0.25 and st["last_stop"]["reason"] == "spend" and st["needs_ack"] is None
+
+
+def test_a_refused_run_leaves_a_stale_lock_alone(tmp_path, capsys):
+    data = write_live_data(tmp_path / "data")
+    study_plan_file(tmp_path / "main.json", data, n=1)
+    (tmp_path / "run").mkdir()
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    (tmp_path / "run" / journal.LOCK).write_text(f"{dead.pid}\n", encoding="utf-8")
+    code, out, err = call(capsys, "run", "--config", config_file(tmp_path, {}), "--plan", tmp_path / "main.json",
+                          "--data", data, "--run-dir", tmp_path / "run", "--break-lock")
+    assert code == 2 and "runs only with --predictions" in err and out == ""
+    assert sorted(p.name for p in (tmp_path / "run").iterdir()) == [journal.LOCK]
+
+
 def test_run_refuses_a_plan_for_unknown_data(tmp_path, capsys):
     data = write_data(tmp_path / "data")
     plan = {"protocol": "cc-1", "kind": "smoke", "seed": 0, "dataset": "smoke", "split": "synthetic", "model": MODEL,
@@ -259,6 +350,8 @@ def test_status(finished, capsys):
     assert st["tokens"]["read"] == sum(c["read"] for r in recs for c in r["calls"])
     assert st["price"]["usd"] == pytest.approx(sum(r["price"]["usd"] for r in recs))
     assert st["last_rate_limit"]["status"] == "allowed" and st["last_stop"]["reason"] == "done"
+    assert st["price"]["usd"] == journal.spend(journal.read(finished)[0])  # exactly what the spending ceiling counts
+    assert st["weekly_utilization"] == "none"  # the stand-in reports a five-hour window only
 
 
 def test_export(finished, capsys):
@@ -271,15 +364,34 @@ def test_export(finished, capsys):
         row = json.loads(line)
         assert list(row) == ["n", "agent", "qid", "arm", "stratum", "status", "flags", "calls", "identity",
                              "tools", "first_read", "fallback", "tool_tokens", "f1_final", "f1_full", "has_final",
-                             "num_turns", "total_cost_usd", "usd", "wall_s"]
-        assert row["agent"] == "stand-in" and row["has_final"] is True
+                             "num_turns", "total_cost_usd", "usd", "wall_s", "units", "side", "whole_by_end", "reads",
+                             "manifest_sha256"]
+        assert row["agent"] == "stand-in" and row["has_final"] is True and row["manifest_sha256"] is None
         assert all(len(c) == 5 for c in row["calls"])
         assert set(row["first_read"]) == {"whole", "hit", "strict", "any", "coverage"}
     rows = [json.loads(x) for x in lines]
     assert [r["n"] for r in rows] == [0, 1, 2, 3]
     read_more = [r for r in rows if r["n"] == 1][0]
     assert read_more["tools"] == ["read_file", "read_more"] and read_more["fallback"] is True
+    assert read_more["reads"] == 2 and read_more["whole_by_end"] is True
     assert "final" not in read_more
+    for row, rec in zip(rows, sorted(sessions(finished), key=lambda r: r["n"])):
+        assert row["units"] == rec["price"]["units"] and isinstance(row["units"], float)
+        assert row["side"] == rec["side_calls"] == 0
+        assert row["whole_by_end"] == rec["all_reads"]["whole"]
+        assert row["reads"] == sum(1 for t in rec["tool_calls"] if not t["error"])
+
+
+def test_export_out(finished, capsys, tmp_path):
+    out_file = tmp_path / "exports" / "run.jsonl"
+    code, printed, err = call(capsys, "export", "--run-dir", finished, "--out", out_file)
+    assert (code, err) == (0, "")
+    text = out_file.read_text(encoding="ascii")
+    assert text == "".join(line + "\n" for line in report.export_lines(finished))
+    digest = hashlib.sha256(text.encode("ascii")).hexdigest()
+    assert printed == f"{out_file}: 4 sessions, sha256 {digest}\n"
+    code, printed, err = call(capsys, "export", "--run-dir", finished, "--out", out_file)
+    assert code == 2 and printed == "" and "exists" in err and out_file.read_text(encoding="ascii") == text
 
 
 def test_calibrate(finished, capsys):
@@ -325,6 +437,62 @@ def test_export_keeps_the_first_final_record(tmp_path):
     assert report.calibrate(tmp_path, allow_stand_in=True)["all"]["sessions"] == 0
     with pytest.raises(report.ReportError, match="--allow-stand-in"):
         report.calibrate(tmp_path)
+
+
+def test_export_names_the_predictions_each_session_ran_with(tmp_path, capsys):
+    a, b = "a" * 64, "b" * 64
+    with journal.Journal.open(tmp_path) as jr:
+        def session(n):
+            return {"type": "session", "n": n, "key": {"qid": f"q{n}", "arm": "whole"}, "status": "ok",
+                    "final": True, "attempt": 1, "calls": []}
+        jr.write(session(0))  # before any run_start
+        jr.write({"type": "run_start", "manifest_sha256": a})
+        jr.write(session(1))
+        jr.write(session(2))
+        jr.write({"type": "run_stop", "reason": "limit"})
+        jr.write({"type": "run_start"})  # written before the key existed
+        jr.write(session(3))
+        jr.write({"type": "run_start", "manifest_sha256": None})
+        jr.write(session(4))
+        jr.write({"type": "run_start", "manifest_sha256": b})
+        jr.write(session(5))
+    code, out, err = call(capsys, "export", "--run-dir", tmp_path)
+    assert (code, err) == (0, "")
+    rows = [json.loads(x) for x in out.splitlines()]
+    assert [(r["n"], r["manifest_sha256"]) for r in rows] == [(0, None), (1, a), (2, a), (3, None), (4, None), (5, b)]
+    assert all(list(r)[-1] == "manifest_sha256" for r in rows)
+
+
+def test_a_main_run_exports_the_sha256_of_its_manifest(tmp_path, capsys):
+    data = write_live_data(tmp_path / "data")
+    plan = study_plan_file(tmp_path / "main.plan", data, n=1)
+    pred = hand_predictions(tmp_path / "pred", plan)
+    code, out, err = call(capsys, "run", "--config", config_file(tmp_path, {}), "--plan", tmp_path / "main.plan",
+                          "--data", data, "--run-dir", tmp_path / "run", "--predictions", pred)
+    assert code == 0 and "stopped: done" in out, err
+    code, out, err = call(capsys, "export", "--run-dir", tmp_path / "run")
+    sha = hashlib.sha256((pred / "manifest.json").read_bytes()).hexdigest()
+    assert code == 0 and [json.loads(x)["manifest_sha256"] for x in out.splitlines()] == [sha, sha]
+
+
+def test_export_counts_only_the_reads_that_did_not_fail(tmp_path):
+    with journal.Journal.open(tmp_path) as jr:
+        jr.write({"type": "session", "n": 0, "key": {"qid": "q", "arm": "nodes"}, "status": "ok", "final": True,
+                  "attempt": 1, "calls": [], "tool_calls": [{"error": False}, {"error": True}, {"error": False},
+                                                            {"error": True}]})
+    assert [json.loads(x)["reads"] for x in report.export_lines(tmp_path)] == [2]
+
+
+@pytest.mark.parametrize("all_reads, expected", [({"whole": True}, True), ({"whole": False}, False),
+                                                 ({"whole": None}, None), (None, None), ("absent", None)])
+def test_whole_by_end_keeps_a_missing_judgement_null(tmp_path, all_reads, expected):
+    rec = {"type": "session", "n": 0, "key": {"qid": "q", "arm": "nodes"}, "status": "ok", "final": True,
+           "attempt": 1, "calls": [], "all_reads": all_reads}
+    if all_reads == "absent":
+        del rec["all_reads"]
+    with journal.Journal.open(tmp_path) as jr:
+        jr.write(rec)
+    assert [json.loads(x)["whole_by_end"] for x in report.export_lines(tmp_path)] == [expected]
 
 
 # ---------------------------------------------------------------- identifiers never leave (6.6)
@@ -464,7 +632,10 @@ def test_smoke_prints_the_shape(tmp_path, capsys):
     code, out, err = call(capsys, "smoke", "--config", config_file(tmp_path, {}), "--run-dir", tmp_path / "r")
     assert code == 0, err
     shape = json.loads(out)["shape"]
-    assert shape["lines"]["system/init"] == 1 and shape["lines"]["result/success"] == 1
+    lines = shape["lines"]  # [type, count] pairs sorted by type, so the type `user` keeps its count
+    assert lines == sorted(lines) and all(isinstance(n, int) for _, n in lines)
+    assert dict(lines)["system/init"] == 1 and dict(lines)["result/success"] == 1 and dict(lines)["user"] == 1
+    assert dict(lines)["assistant"] == 2 and dict(lines)["rate_limit_event"] == 1
     assert shape["init"]["model"] == MODEL and shape["init"]["servers"] == [["docstore", "connected"]]
     assert shape["init"]["plugins"] == len(TOLERATED_PLUGINS) and shape["init"]["version"] == "2.1.326"
     assert "account_info" in shape["init_keys"] and "account_info.email" not in shape["init_keys"]
@@ -480,3 +651,100 @@ def test_status_and_export_name_the_agent(finished, capsys):
     assert json.loads(out)["agent"] == "stand-in"
     start = [r for r in journal.read(finished)[0] if r["type"] == "run_start"][0]
     assert start["agent"] == "stand-in" and start["preflight"]["agent"] == "stand-in"
+
+
+# ---------------------------------------------------------------- check-plan
+
+def study_plan_file(path: Path, data: Path, kind: str = "main", n: int = 3) -> Dict[str, Any]:
+    """A plan of the first `n` questions of the synthetic QASPER test split, with the offline sizes."""
+    split = datasets.load("qasper", data, "test")
+    sessions = []
+    for q in split.questions[:n]:
+        for arm in ("whole", "nodes"):
+            sessions.append({"n": len(sessions), "qid": q.qid, "doc_id": q.doc_id, "arm": arm, "stratum": 0,
+                             "file_tokens": Prepared(split.docs[q.doc_id]).file_tokens})
+    plan = {"protocol": "cc-1", "kind": kind, "seed": 1, "dataset": "qasper", "split": "test", "model": MODEL,
+            "thresholds": [0, 0], "sessions": sessions, "instructions": "neutral", "source": {}}
+    plans.dump(plan, path)
+    return plan
+
+
+def hand_predictions(directory: Path, plan: Dict[str, Any], skip: int = 0, variants: bool = True) -> Path:
+    """Hand-written predictions for `plan`; their manifest names the plan's variant for both instruction keys
+    unless `variants` is false."""
+    directory.mkdir()
+    qids = list(dict.fromkeys(s["qid"] for s in plan["sessions"]))[skip:]
+    lines = "".join(json.dumps({"qid": q, "hit": True, "M": {"whole": 2.0, "nodes": 1.0},
+                                "C": {"whole": 2.0, "nodes": 1.5}}) + "\n" for q in qids)
+    (directory / "predictions.jsonl").write_text(lines, encoding="ascii")
+    manifest = {"protocol": "cc-1", "kind": "predictions", "plan_sha256": plans.plan_hash(plan),
+                "predictions_sha256": hashlib.sha256(lines.encode("ascii")).hexdigest()}
+    if variants:
+        manifest.update(instructions=plans.variant(plan), params_instructions=plans.variant(plan))
+    (directory / "manifest.json").write_text(json.dumps(manifest), encoding="ascii")
+    return directory
+
+
+def test_check_plan(tmp_path, capsys):
+    data = write_live_data(tmp_path / "data")
+    plan = study_plan_file(tmp_path / "main.plan", data)
+    documents = len({s["doc_id"] for s in plan["sessions"]})
+    before = sorted(str(p) for p in tmp_path.rglob("*"))
+    code, out, err = call(capsys, "check-plan", "--plan", tmp_path / "main.plan", "--data", data)
+    assert (code, err) == (0, "")
+    assert out == (f"{tmp_path / 'main.plan'}: 3 questions, 6 sessions, {documents} documents, plan sha256 "
+                   f"{plans.plan_hash(plan)}\n")
+    assert sorted(str(p) for p in tmp_path.rglob("*")) == before  # nothing written
+    pred = hand_predictions(tmp_path / "pred", plan)
+    before = sorted(str(p) for p in tmp_path.rglob("*"))
+    code, out, err = call(capsys, "check-plan", "--plan", tmp_path / "main.plan", "--data", data, "--predictions",
+                          pred)
+    assert (code, err) == (0, "") and out.startswith(f"{tmp_path / 'main.plan'}: 3 questions")
+    assert sorted(str(p) for p in tmp_path.rglob("*")) == before  # nothing written
+
+
+def test_check_plan_refusals(tmp_path, capsys):
+    data = write_live_data(tmp_path / "data")
+    plan = study_plan_file(tmp_path / "main.plan", data)
+    s = plan["sessions"]
+    cases = [("doc", dict(plan, sessions=[dict(s[0], doc_id="G2.99")] + s[1:]), None,
+              f"question {s[0]['qid']} with document G2.99 is not in the data"),
+             ("size", dict(plan, sessions=[dict(s[0], file_tokens=s[0]["file_tokens"] + 1)] + s[1:]), None,
+              f"has {s[0]['file_tokens']} tokens as the offline stage counts them; the plan says "
+              f"{s[0]['file_tokens'] + 1}"),
+             ("other", plan, hand_predictions(tmp_path / "other", dict(plan, seed=2)), "are for the plan"),
+             ("short", plan, hand_predictions(tmp_path / "short", plan, skip=1), "has no prediction for question"),
+             ("kind", dict(plan, kind="calibration", split="train"), hand_predictions(tmp_path / "kind", plan),
+              "--predictions is only for plans of the kinds"),
+             ("variants", plan, hand_predictions(tmp_path / "variants", plan, variants=False),
+              "manifest.json has no instructions; a plan of the kinds main and secondary runs only against "
+              "predictions whose manifest names both instruction variants")]
+    for name, bad, pred, words in cases:
+        plans.dump(bad, tmp_path / f"{name}.plan")
+        argv = ["check-plan", "--plan", tmp_path / f"{name}.plan", "--data", data]
+        code, out, err = call(capsys, *argv, *(["--predictions", pred] if pred else []))
+        assert code == 2 and out == "" and words in err and err.count("\n") == 1, (name, err)
+
+
+@pytest.mark.parametrize("kind", ["main", "secondary"])
+def test_a_main_plan_refuses_predictions_from_another_variants_parameters(tmp_path, capsys, kind):
+    data = write_live_data(tmp_path / "data")
+    plan = study_plan_file(tmp_path / "study.plan", data, kind=kind)  # instructions neutral
+    cfg = config_file(tmp_path, {})
+    own = hand_predictions(tmp_path / "own", plan)  # both variants neutral
+    foreign = hand_predictions(tmp_path / "foreign", plan)
+    manifest = json.loads((foreign / "manifest.json").read_text(encoding="ascii"))
+    (foreign / "manifest.json").write_text(json.dumps(dict(manifest, instructions="neutral",
+                                                           params_instructions="urged")), encoding="ascii")
+    before = sorted(str(p) for p in tmp_path.rglob("*"))
+    words = f"were made from the parameters of the instructions urged, and this {kind} plan runs neutral"
+    code, out, err = call(capsys, "check-plan", "--plan", tmp_path / "study.plan", "--data", data, "--predictions",
+                          foreign)
+    assert code == 2 and out == "" and words in err and err.count("\n") == 1
+    code, out, err = call(capsys, "run", "--config", cfg, "--plan", tmp_path / "study.plan", "--data", data,
+                          "--run-dir", tmp_path / "run", "--predictions", foreign)
+    assert code == 2 and out == "" and words in err and err.count("\n") == 1
+    assert sorted(str(p) for p in tmp_path.rglob("*")) == before  # nothing written
+    code, out, err = call(capsys, "check-plan", "--plan", tmp_path / "study.plan", "--data", data, "--predictions",
+                          own)
+    assert (code, err) == (0, "") and out.startswith(f"{tmp_path / 'study.plan'}: 3 questions")

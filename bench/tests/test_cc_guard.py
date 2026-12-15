@@ -12,6 +12,7 @@ from test_cc_support import IDENTIFIERS, EMAIL, ORG_ID, ORG_NAME, make_config
 
 from ogbench.cc import command, guard
 from ogbench.cc.guard import AuthInfo, GuardError, NotSubscription
+from ogbench.cc.spec import INSTRUCTION_VARIANTS
 
 SUBSCRIPTION = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "email": EMAIL,
                 "orgId": ORG_ID, "orgName": ORG_NAME, "subscriptionType": "pro",
@@ -180,6 +181,14 @@ def test_preflight_with_the_stand_in(tmp_path):
     text = json.dumps(out)
     assert not any(x in text for x in IDENTIFIERS)
     assert os.listdir(cfg.session_cwd) == []
+
+
+def test_the_template_hides_either_instruction_variant(tmp_path):
+    cfg = make_config(tmp_path, {})
+    neutral = guard.session_argv_template(cfg)
+    urged = guard.session_argv_template(cfg, INSTRUCTION_VARIANTS["urged"])
+    assert urged == neutral and neutral.count("<instructions>") == 1
+    assert not any(text in neutral for text in INSTRUCTION_VARIANTS.values())
 
 
 @pytest.mark.parametrize("auth_data", [dict(SUBSCRIPTION, authMethod="api_key"), dict(SUBSCRIPTION, loggedIn=False),

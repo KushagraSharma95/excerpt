@@ -38,6 +38,23 @@ def test_instructions_come_from_the_live_study():
     assert len(paragraphs) == 3
 
 
+URGED = ("When the user asks a question about a file, the file is not in your context. Read it with the tools you "
+         "have been given, then answer from what you read. The first line of a tool result says whether you got the "
+         "whole file or selected sections. If you got selected sections and they do not clearly contain the answer, "
+         "read the rest of the file with read_more before you answer. Say that the file does not contain the answer "
+         "only after you have read the whole file.")
+
+
+def test_instruction_variants():
+    assert sorted(spec.INSTRUCTION_VARIANTS) == ["neutral", "urged"] and spec.DEFAULT_VARIANT == "neutral"
+    assert spec.INSTRUCTION_VARIANTS["neutral"] is spec.INSTRUCTIONS
+    neutral = spec.INSTRUCTIONS.split("\n\n")
+    urged = spec.INSTRUCTION_VARIANTS["urged"].split("\n\n")
+    assert urged == [neutral[0], URGED, neutral[2]]
+    assert spec.INSTRUCTION_VARIANTS["urged"] == neutral[0] + "\n\n" + URGED + "\n\n" + neutral[2]
+    assert neutral[1] != URGED
+
+
 def test_a_missing_paragraph_is_an_error(monkeypatch):
     monkeypatch.setattr(live_prompts, "INSTRUCTIONS", "First.\n\nAnswer briefly. One.\n\nAnswer briefly. Two.")
     with pytest.raises(RuntimeError, match="When the user asks"):

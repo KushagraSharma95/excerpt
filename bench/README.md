@@ -1114,10 +1114,11 @@ read delivers the whole file; in `nodes` it delivers the four sections that best
 match the agent's query, and `read_more` delivers the rest.
 
 Status: the runner has been tested against a stand-in for the agent
-(`ogbench/cc/fake_claude.py`). It has started one real session (agent version
-2.1.326), which its own guard stopped at the init line before any model call. Run
-`check` and `smoke` first, and compare what they print with the assumptions at the end of this
-section.
+(`ogbench/cc/fake_claude.py`) and with the real agent, version 2.1.326: three smoke
+sessions and twenty trial sessions on train questions ran to the end, all with
+status `ok` and two model calls each, and in every session the price computed here
+equals the agent's own figure. Run `check` and `smoke` first, and compare what they
+print with the assumptions at the end of this section.
 
 It needs Python 3.9 or later and nothing else: no package has to be installed. From
 the repository root:
@@ -1198,14 +1199,20 @@ tokens, gets no price and sets the flag `unpriced_call`.
 
 | Command | Does |
 | --- | --- |
-| `init-config` | writes a configuration: the agent's absolute path, the session directory, the model (`haiku`, `sonnet`, `opus`, `fable`), the cache lifetime (`5m`, `1h`, `default`) and the isolation (`sources`, `safe`, `both`); `--tolerate NAME ...` adds tool names to its `tolerated_tools` |
+| `init-config` | writes a configuration: the agent's absolute path, the session directory, the model (`haiku`, `sonnet`, `opus`, `fable`), the cache lifetime (`5m`, `1h`, `default`) and the isolation (`sources`, `safe`, `both`); `--tolerate NAME ...` adds tool names to its `tolerated_tools`; `--max-budget-usd X` sets `max_budget_usd` (default 0.25); `--helper-model NAME ...` (the same model names) sets `helper_models` |
 | `check` | the preflight alone: the kind of agent (`claude` or `stand-in`), version, login (with `plan_tier`, the login's `planTier`, for information only), environment names, the command line of a session; exit 3 when it fails; `--keys` adds the key names of the login check's JSON with the type of each value, never a value, even when the login check refuses |
 | `smoke` | one session on a built-in document of six short sections (`--big N` pads it to about N tokens), then a JSON summary with a `shape` object; `--tolerate NAME ...` adds tool names to `tolerated_tools` for this session only |
 | `plan-trial` | a trial plan from QASPER train: questions round-robin over three size strata, one document each, both arms adjacent in an order fixed by the seed; `--max-file-tokens N` (default 1000000) leaves out documents above N tokens |
-| `run` | runs or resumes a plan; `--limit N` finishes at most N sessions; `--break-lock` removes a stale lock; `--ack-stop REASON` answers a stop that needs one |
-| `status` | the kind of agent, counts by status and arm, tokens by kind, price, the last rate-limit reading, the last stop, a stop waiting for `--ack-stop`, the agent's process group if one was left behind, whether the plan is complete |
-| `export` | one compact JSON line per final session |
+| `offline-rows` | the study's offline table from the offline stage's rows (see "The study" below) |
+| `plan-study` | a study plan (`calibration`, `exploratory`, `main`, `secondary`) from the offline table (see below) |
+| `check-plan` | checks a plan against the data and, with `--predictions DIR`, its predictions (see "Checks before a run" below); no preflight, no session, nothing written |
+| `run` | runs or resumes a plan; `--limit N` finishes at most N sessions; `--break-lock` removes a stale lock; `--ack-stop REASON` answers a stop that needs one; `--predictions DIR` gives a `main` or `secondary` plan its predictions (required for those kinds, refused for the others); `--stop-at-utilization U` stops at a weekly utilization of U or more; `--stop-at-usd X` stops once the run's spend is X USD or more (see below for both) |
+| `status` | the kind of agent, counts by status and arm, tokens by kind, price (its `usd` is the run's spend as `--stop-at-usd` counts it), the last rate-limit reading and its weekly utilization (`weekly_utilization`, or `none`), the last stop, a stop waiting for `--ack-stop`, the agent's process group if one was left behind, whether the plan is complete |
+| `export` | one compact JSON line per final session; `--out FILE` writes the lines to FILE, which must not exist, and prints `<file>: N sessions, sha256 <hex>` |
 | `calibrate` | medians and ranges per arm for sizing a study (see below); refuses (exit 2) a run made with the stand-in unless `--allow-stand-in` is given |
+| `params` | the parameters of the predictions from export files of a plan on the split train (see below) |
+| `predict` | the predicted session costs of a plan and their manifest; `--allow-other-instructions` takes parameters of another instruction variant than the plan's (see below) |
+| `analyse` | the study's measures from export files, the plan and its predictions (see below) |
 
 ```
 PYTHONPATH=bench:src python3 -m ogbench cc init-config --claude /opt/homebrew/bin/claude --session-cwd ~/cc-sessions --model haiku --out cc.json
@@ -1218,10 +1225,18 @@ PYTHONPATH=bench:src python3 -m ogbench cc export --run-dir runs/trial > trial.j
 PYTHONPATH=bench:src python3 -m ogbench cc calibrate --run-dir runs/trial
 ```
 
-Every command exits 2 with one line on stderr on a usage error or a refusal (a
-locked run directory, a stop that needs an answer). `run` and `smoke` exit 0 when
-the plan is complete or the limit is reached, 3 on a stop (the preflight included),
-4 when two sessions in a row ended as `error` or `timeout` after their retries, 5
+Every command exits 2 with one line on stderr on a usage error or a refusal: an
+input file that cannot be read or is not accepted (not UTF-8, not valid JSON, a
+number that is not finite or has more than 15 digits, a key repeated in one object,
+a value of the wrong type or out of range, a plan and predictions that do not belong
+together), a locked run directory, a stop that needs an answer. The journal is the
+exception: it is read as the runner writes it, a line that is not a journal record
+is refused, and a record edited by hand into another shape can end in a traceback.
+`run` and `smoke` exit 0 when
+the plan is complete, the limit is reached, or the weekly ceiling of
+`--stop-at-utilization` or the spending ceiling of `--stop-at-usd` is met, 3 on a
+stop (the preflight included), 4 when two sessions in a row ended as `error` or
+`timeout` after their retries, 5
 when the agent's version changed during the run, 6 when a session record could not
 be built or written, 130 on Ctrl-C, 143 on SIGTERM and 129 on SIGHUP. An unexpected
 exception writes a `run_stop` with reason `crash` and the exception's class name
@@ -1269,10 +1284,17 @@ to `retries` more times, each attempt with its own nonce, directory and record.
 **Run directory.**
 
 - `config.json`, `plan.json`: written by the first invocation; a later invocation
-  must bring the same ones.
+  must bring the same ones, and the same predictions: the SHA-256 of its
+  `--predictions` manifest (none without the option) must equal the
+  `manifest_sha256` of every earlier `run_start` (a `run_start` without that key
+  counts as none). Otherwise `run` exits 2 with one line that names both values,
+  cut to 12 characters, and writes nothing.
 - `docs/<dataset>/<document>.md`: the files the server reads.
-- `journal.jsonl`: `run_start` (kind of agent, configuration, hashes, preflight, and
-  `acked` after an answered stop), one `session` record per attempt, `run_stop`
+- `journal.jsonl`: `run_start` (kind of agent, configuration, hashes, the instruction
+  variant `instructions`, `manifest_sha256` (the SHA-256 of the predictions'
+  manifest, or null), the ceilings `stop_at_utilization` and `stop_at_usd` (each
+  null when not given), preflight, and `acked` after an answered stop), one `session`
+  record per attempt, `run_stop`
   (reason, detail, counts, `needs_ack`). Every line is ASCII JSON, redacted and
   synced. `journal.lock` keeps a second runner out: it holds the runner's pid and
   that process's start time (from `/bin/ps -o lstart=`), so a lock whose pid now
@@ -1299,7 +1321,8 @@ to `retries` more times, each attempt with its own nonce, directory and record.
 output of every command and what `status`, `export` and `calibrate` print. It is
 built from whitelists only (numbers, booleans, the runner's own words, document and
 question ids, and names that pass the name test below); the home directory at the
-start of a path is printed as `~`, and `export` and `calibrate` print no path at all.
+start of a path is printed as `~`, and `export` and `calibrate` print no path at all
+(except the file that `export --out` wrote).
 Second, the journal: records are built field by field from known fields, then every
 value whose key is identifying is replaced by `[redacted]` and every string is
 scrubbed. A key is identifying when, split into words at `_`, `-`, `.`, spaces and
@@ -1332,7 +1355,14 @@ it read and wrote; `tools`, the tool names in order; `first_read` (`whole`, `hit
 `strict`, `any`, `coverage`); `fallback`; `tool_tokens`, the server's estimate per
 tool result; `f1_final`, `f1_full`, `has_final` (whether the answer had a
 `Final answer:` line; the text itself stays in `answer.txt`); `num_turns` and `total_cost_usd` from
-the agent; `usd`, the bench's price; `wall_s`.
+the agent; `usd`, the bench's price; `wall_s`; `units`, the bench's price in the
+profile's units (`live.meter.price`, not rounded); `side`, the number of side calls;
+`whole_by_end`, whether the session had the whole file by its end (in `whole`, the
+file was delivered; in `nodes`, every section was; null when no read delivered
+anything); `reads`, the number of tool calls without an error; `manifest_sha256`,
+the SHA-256 of the predictions' manifest of the invocation that ran the session (the
+`run_start` before the session in the journal), null when that invocation had no
+predictions, wrote no such key, or when no `run_start` comes before the session.
 
 **Calibration.** Only for a run made with the real agent throughout (the stand-in's
 numbers are made up; `--allow-stand-in` overrides this for testing). Per arm and
@@ -1354,9 +1384,11 @@ strictly, and each one is marked UNVERIFIED in the code.
 - Confirmed on a subscription login with version 2.1.326: `apiKeySource` is `none`;
   `claude auth status` has `loggedIn`, `authMethod`, `apiProvider`,
   `subscriptionType` and `planTier`, and it finds the login with the clean
-  environment alone. Still to confirm: that a session's model calls work in that
-  environment, and that the init line lists `mcp_servers` with a `status` once the
-  server connects.
+  environment alone. Since then three smoke sessions and twenty trial sessions on
+  train questions ran to the end with that version, all with status `ok` and two
+  model calls each, and in every session the price computed here equals the agent's
+  own figure. In the smoke sessions the init line listed the server `docstore` with
+  the status `connected` and exactly the two tools.
 - `workspace` is a reserved MCP server name in the agent: a server of that name is
   refused, and the init line shows an `mcp_server_errors` entry of type
   `reserved_name`, with no tools and no servers. That is why the server is called
@@ -1371,8 +1403,9 @@ strictly, and each one is marked UNVERIFIED in the code.
   `unifiedWindows` and `usageScopes`); the runner reads any object under a key that
   contains `ratelimit`, or that has `isUsingOverage` or `overageStatus`, on any line.
   The `shape` object of `smoke` shows what the real agent prints: line counts by
-  type, key names and value types of the init line, the result, `usage` and each
-  rate-limit object, and the values the guards look at.
+  type (a list of `[type, count]` pairs sorted by type, so that no count sits under
+  an identifying key such as `user`), key names and value types of the init line,
+  the result, `usage` and each rate-limit object, and the values the guards look at.
 - `ENABLE_TOOL_SEARCH=false` loads the MCP tools up front;
   `ENABLE_CLAUDEAI_MCP_SERVERS=false` keeps account connectors away;
   `MAX_MCP_OUTPUT_TOKENS=1000000` lets a whole file through in one tool result
@@ -1391,3 +1424,385 @@ strictly, and each one is marked UNVERIFIED in the code.
   `sources` for that reason.
 - The agent's directory on `PATH` is enough for it to start (for example, `node`
   sits next to `claude`).
+
+### The study: plans, predictions and measures
+
+The study runs both arms on questions drawn from an offline table, with the cost
+of every session predicted before the sessions run. Its commands run in this
+order. Each writes new files only and refuses (exit 2) when an output file exists,
+so nothing is ever overwritten. The JSON they read (the offline stage's rows, the
+offline table, plans, export files, parameters, predictions and their manifest, and
+the configuration file) goes through `ogbench/cc/strictjson.py`, which refuses
+`NaN`, `Infinity` and `-Infinity`, a number too large for a float (`1e999`), an
+integer of more than 15 digits, a key repeated in one object and nesting too deep;
+the message names the file, and the line in a file of JSON lines.
+
+```
+PYTHONPATH=bench:src python3 -m ogbench cc offline-rows --rows confirm_rows.jsonl --out study/offline.jsonl
+PYTHONPATH=bench:src python3 -m ogbench cc plan-study --offline study/offline.jsonl --split train --kind calibration --seed 11 --per-stratum 4 --out study/calibration.plan
+PYTHONPATH=bench:src python3 -m ogbench cc check-plan --plan study/calibration.plan --data /path/to/data
+PYTHONPATH=bench:src python3 -m ogbench cc run --config cc.json --plan study/calibration.plan --data /path/to/data --run-dir runs/calibration --stop-at-utilization 0.8
+PYTHONPATH=bench:src python3 -m ogbench cc export --run-dir runs/calibration --out study/calibration.jsonl
+PYTHONPATH=bench:src python3 -m ogbench cc params --export study/calibration.jsonl --plan study/calibration.plan --offline study/offline.jsonl --out study/params.json
+PYTHONPATH=bench:src python3 -m ogbench cc plan-study --offline study/offline.jsonl --split test --kind main --seed 12 --per-stratum 100 --out study/main.plan
+PYTHONPATH=bench:src python3 -m ogbench cc predict --plan study/main.plan --offline study/offline.jsonl --params study/params.json --out study/predictions
+PYTHONPATH=bench:src python3 -m ogbench cc check-plan --plan study/main.plan --data /path/to/data --predictions study/predictions
+PYTHONPATH=bench:src python3 -m ogbench cc run --config cc.json --plan study/main.plan --data /path/to/data --run-dir runs/main --predictions study/predictions --stop-at-utilization 0.8
+PYTHONPATH=bench:src python3 -m ogbench cc export --run-dir runs/main --out study/main.jsonl
+PYTHONPATH=bench:src python3 -m ogbench cc analyse --export study/main.jsonl --plan study/main.plan --predictions study/predictions --out study/analysis
+```
+
+An exploratory plan with the instructions `urged` gets its predictions before it
+runs, from the parameters of the calibration run (instructions `neutral`); it runs
+without `--predictions`, and `analyse` takes them afterwards:
+
+```
+PYTHONPATH=bench:src python3 -m ogbench cc plan-study --offline study/offline.jsonl --split train --kind exploratory --instructions urged --seed 13 --per-stratum 20 --exclude study/calibration.plan --out study/exploratory.plan
+PYTHONPATH=bench:src python3 -m ogbench cc predict --plan study/exploratory.plan --offline study/offline.jsonl --params study/params.json --allow-other-instructions --out study/exploratory-predictions
+PYTHONPATH=bench:src python3 -m ogbench cc run --config cc.json --plan study/exploratory.plan --data /path/to/data --run-dir runs/exploratory --stop-at-usd 5
+PYTHONPATH=bench:src python3 -m ogbench cc export --run-dir runs/exploratory --out study/exploratory.jsonl
+PYTHONPATH=bench:src python3 -m ogbench cc analyse --export study/exploratory.jsonl --plan study/exploratory.plan --predictions study/exploratory-predictions --out study/exploratory-analysis
+```
+
+The seeds, sizes and ceilings above are examples. `params` and `analyse` refuse a
+record whose `agent` is not `claude` unless `--allow-stand-in` is given (for tests).
+
+**The offline table.** `offline-rows --rows FILE --out FILE` reads the offline
+stage's rows (`confirm_rows.jsonl`, one row per question, reader and query variant)
+and keeps the rows of the readers `whole` and `bm25-nodes@4` of qasper with the
+variant `question`, of every split, with exactly the keys `split`, `qid`, `doc_id`,
+`reader`, `file_tokens`, `tokens`, `hit`, `strict`, `any` and `coverage`: one compact
+ASCII JSON line each, keys sorted, lines sorted by (split, qid, reader). Every
+(split, qid) must have exactly one row of each of the two readers, with the same
+`doc_id` and `file_tokens`; otherwise the error names the question. It prints the
+number of questions per split and the file's SHA-256. The other commands read
+either file (other readers, data sets, variants and keys are ignored, with the same
+checks). Per question they use `doc_id`, `file_tokens` and, of the `bm25-nodes@4`
+row, `nodes_tokens` (its `tokens`), `hit` and `strict`.
+
+**Plans.** `plan-study --offline FILE --split train|test --kind KIND --seed S
+--per-stratum N [--model haiku] [--instructions neutral|urged] [--exclude PLAN ...]
+[--within PLAN] --out FILE`.
+
+- The kinds `calibration` and `exploratory` are drawn from the split `train`, the
+  kinds `main` and `secondary` from `test`. A `secondary` plan is a main plan for a
+  condition added later: what this section says of `main` holds for it too. The
+  instructions `urged` are allowed only with `exploratory` and `secondary`.
+- Every plan file holds to this (`plan.validate`, so `run`, `check-plan` and every
+  command that reads a plan refuse it otherwise): a plan of one of these four kinds
+  names its kind's split, and a plan of another kind (`trial`, `smoke`) does not
+  name the split `test`. The seed is an integer of at most 15 digits, `thresholds` a
+  list of non-negative integers, and each session's `stratum` null or 0, 1 or 2 and
+  its `file_tokens` null or a non-negative integer (`true` and `false` are not
+  numbers).
+- Size strata come from all of the split's questions in the table, by the rule of
+  `live.prepare.corpus`: with `sizes` the sorted `file_tokens`,
+  `t1 = sizes[len(sizes) // 3]` and `t2 = sizes[(2 * len(sizes)) // 3]`; a question
+  is in stratum 0 when its size is below `t1`, in 1 when it is below `t2`, else in 2.
+- The candidates are the split's questions in the order of
+  `live.prepare.order_key(seed, "qasper", qid)`, less the questions that appear in
+  the `--exclude` plans (exclusions never move the strata or the thresholds). With
+  `--within PLAN` the candidates are that plan's questions in its order of first
+  appearance; that plan must be of the same data set and split, with the same seed.
+  This gives a nested subsample (for another model, say) with the same arm order.
+- Pick k (k = 0, 1, ..., 3N - 1) is candidate k // 3 of stratum k % 3; a stratum
+  with fewer than N candidates is an error. Several questions may share a document.
+  Each question gives two adjacent sessions, the arm `plan.first_arm(seed, qid)`
+  first.
+- The plan is the usual plan object (sessions numbered from 0) with two more keys:
+  `instructions`, the variant's name, and `source`, which holds `offline_sha256`,
+  `per_stratum`, `kept` (the questions of the split in the table), `excluded` (the
+  candidates that the `--exclude` plans removed) and `within` (the hash of the
+  `--within` plan, or null). Plans without these keys stay valid and keep their
+  hash; a plan without `instructions` runs `neutral`.
+- It prints the file, the questions, the sessions, the questions per stratum, the
+  thresholds and the plan's SHA-256. Study plans are saved as `.plan` files (JSON
+  inside); nothing depends on the extension.
+
+Plan files hold the data set's own document ids and question ids, exactly as the
+data has them. So does the offline table.
+
+**Instruction variants.** `spec.INSTRUCTION_VARIANTS` holds `neutral`, the
+instructions of every session so far, byte for byte, and `urged`, the same text
+with the paragraph that starts "When the user asks a question about a file"
+replaced by one that ends: "If you got selected sections and they do not clearly
+contain the answer, read the rest of the file with read_more before you answer. Say
+that the file does not contain the answer only after you have read the whole file."
+The runner gives both arms the plan's variant; `command.argv` refuses any other
+text; the preflight's command line shows `<instructions>` for either; `run_start`
+records the variant's name.
+
+**Checks before a run.** `check-plan --plan PLAN --data DIR [--predictions DIR]`
+checks, without writing anything: the plan file (`plan.validate`, above); the plan's
+data set and split; every question with its document in the data; and, for every
+session with an integer `file_tokens`, that this number equals the document's size
+as the offline stage counts it (`readers.Prepared(doc).file_tokens`). With
+`--predictions` it also checks the predictions as `run` does (below), and it refuses
+that option for a plan that is neither `main` nor `secondary`. It does not run the
+preflight (no configuration, no agent, no login check), does not check predictions
+unless `--predictions` is given (so it does not refuse a main plan without them, as
+`run` does), does not look at a run directory (a locked one, a stop that needs an
+answer, the predictions an earlier invocation used) and runs no session. On success
+it prints one line (questions, sessions, documents, the plan's SHA-256); otherwise
+it exits 2 with a message that names the first mismatch. `run` makes the same size
+check, before anything is written, for every plan with a `source` key.
+
+**Which sessions count.** A session is usable when its status is one of
+`runner.FINAL`: `ok`, `no_final_line`, `max_turns` or `budget`. Sessions of any other
+status (`error`, `timeout`, `guard`, `interrupted`, `record_error`) are counted by
+status and arm, never dropped silently. `params` and `analyse` merge their export
+files by (qid, arm): the same record twice counts once, and two different records of
+one (qid, arm) are an error. Every record must have the shape of an export line, the
+keys it lacks aside: `calls`, `n`, `reads`, `num_turns`, `side` and the entries of
+`tool_tokens` are counts (non-negative integers); `units`, `usd` and `wall_s` are
+not below 0; `f1_final`, `f1_full` and `first_read.coverage` are from 0 to 1;
+`has_final`, `fallback`, `whole_by_end`, the entries of `identity` and the four
+judgements of `first_read` are true, false or null; every number is finite and below
+10^15 in magnitude, and a boolean never stands for a number. Otherwise the command
+names the file, the line and the key, and writes nothing.
+
+**Parameters.** `params --export FILE [FILE ...] --plan PLAN --offline FILE [--out
+FILE] [--allow-stand-in]`, for a plan of the kind `calibration`, `trial` or
+`exploratory` on the split `train`. A call is `[input, write_5m, write_1h, read,
+output]`, and its write is `write_5m + write_1h`. The records used are the usable
+records of the plan's sessions with at least two entries in `calls` and a
+`tool_tokens` list whose first entry is a count (a non-negative integer; a first
+entry that is null does not count, `forecast.has_read`); the plan's other usable
+records are counted as `no_read`. Medians are `statistics.median` of exact values.
+
+| Parameter | Definition |
+| --- | --- |
+| `input` | median of call 1's input |
+| `prefix_read` | median of call 1's cache read |
+| `call1_write` | median of call 1's write |
+| `out_call` | median output of every call that is not its session's last call |
+| `out_answer` | median output of each session's last call |
+| `ratio` | median of (call 2's write - call 1's output) / `tool_tokens[0]`, over the records with `tool_tokens[0]` > 0 |
+| `header_whole` | median over the `whole` records of `tool_tokens[0]` - the question's `file_tokens` |
+| `header_nodes` | median over the `nodes` records of `tool_tokens[0]` - the question's `nodes_tokens` |
+| `p_more_whole` | share of the `whole` records with more than one entry in `tools` |
+| `p_back_hit` | share of the `nodes` records with more than one entry in `tools`, among the questions whose offline `hit` is true |
+| `p_back_miss` | the same, among the questions whose offline `hit` is false |
+
+A share over an empty group is 0. Fewer than 2 records in either arm, or no record
+with `tool_tokens[0]` > 0, is an error. Each parameter is rounded half up to 6
+decimals. The output also has `model`, `profile`, `instructions` (the plan's
+variant), the counts `sessions`, `whole`, `nodes`, `offline_hit` and `offline_miss`
+(records of the `nodes` arm in each group) and `no_read`, `statuses` (the usable
+records by status), `unusable` (the plan's other records by status and arm),
+`foreign` (records of sessions the plan does not have), `missing` (planned sessions
+without a record), `second_tool` (for each arm, how many records have `read_file`
+and how many have `read_more` as the second entry of `tools`; a description that no
+prediction uses), `export_sha256` (one per file, in the order given),
+`plan_sha256` and `offline_sha256`. It is always printed (JSON with sorted keys);
+`--out` also writes it.
+
+**Predicted cost.** With `i = input`, `r0 = prefix_read`, `w1 = call1_write`,
+`oc = out_call`, `oa = out_answer`, `k = ratio` and `E(x) = k * x`, a session is a
+list of predicted calls `[input, write_5m, write_1h, read, output]`:
+
+- with one tool result, estimated at T1 tokens: call 1 `[i, w1, 0, r0, oc]` and call
+  2 `[i, oc + E(T1), 0, r0 + w1, oa]`;
+- with a second tool result, estimated at T2 tokens: call 1 as above, call 2
+  `[i, oc + E(T1), 0, r0 + w1, oc]` and call 3
+  `[i, oc + E(T2), 0, r0 + w1 + oc + E(T1), oa]`.
+
+Each count is computed exactly and then rounded half up to an integer. Each call is
+priced by `live.meter.price` with the model's profile, as the runner prices measured
+calls, and the session's cost is the sum of its calls' units. For a question with
+`F = file_tokens` and `S = nodes_tokens`:
+
+- `whole0`: T1 = F + `header_whole`;
+- `whole1`: T1 = F + `header_whole` and T2 =
+  `live.tools.result_tokens(live.tools.NOTHING_LEFT)` (in `whole`, a `read_more`
+  after the file returns that one line);
+- `nodes0`: T1 = S + `header_nodes`;
+- `nodes1`: T1 = S + `header_nodes` and T2 = max(F - S, 0) + `header_nodes` (a
+  further read is priced as `read_more`, which returns the rest of the file).
+
+The two predictions:
+
+- `M`, the cost model's main scenario: `whole = whole0`; `nodes = nodes0` when the
+  offline `hit` is true, else `nodes1`. It assumes that the agent goes back for the
+  rest of the file after a first read that missed and never after one that hit,
+  that the live first read hits exactly when the offline reader's does, and that
+  the agent never reads again in `whole`.
+- `C`, calibrated behaviour: `whole = (1 - p_more_whole) * whole0 + p_more_whole *
+  whole1`; `nodes = (1 - p) * nodes0 + p * nodes1`, with `p = p_back_hit` when the
+  offline `hit` is true, else `p_back_miss`. It assumes that the agent reads again
+  as often as it did in the calibration sessions, separately after offline hits and
+  after offline misses.
+
+Both assume at most two tool results per session, and the token counts of every
+call at the medians of the calibration sessions.
+
+`predict --plan PLAN --offline FILE --params FILE --out DIR` writes
+`DIR/predictions.jsonl`, one compact ASCII line with sorted keys per question of the
+plan, in order of first appearance: `qid`, `stratum`, `file_tokens`,
+`nodes_tokens`, `hit`, `strict`, and `M` and `C`, each `{"whole", "nodes"}` in units
+rounded half up to 2 decimals. It also writes `DIR/manifest.json`: `protocol`
+(`cc-1`), `kind` (`predictions`), `plan_sha256`, `offline_sha256`, `params_sha256`,
+`predictions_sha256`, `questions`, `model`, `profile`, `instructions` (the plan's
+instruction variant), `params_instructions` (the variant named in the parameters
+file) and `nodes_cheaper` (for `M` and for `C`, how many questions have a written
+`nodes` cost strictly below the `whole` cost). It reads the decimals of the
+parameters file as exact fractions, and refuses a parameter of 10^15 or more in
+magnitude. It refuses when either output file exists, when
+the parameters are for another model, or for another instruction variant than the
+plan's (unless `--allow-other-instructions` is given, below), or when a question of
+the plan is not in the table's split with the plan's document. Any plan kind is
+accepted. It prints one line.
+
+With `--allow-other-instructions`, `predict` takes parameters whose `instructions`
+differ from the plan's variant; the model must still be the plan's, and the
+manifest's two variants then differ. Without the option the refusal names it. The
+variant does not enter the computation. The option is for a plan on the split
+`train`, such as the exploratory plan above, whose predictions come from the
+calibration run's parameters; a `main` or `secondary` plan never runs against such
+predictions (below). A parameters file whose `instructions` is neither `neutral` nor
+`urged` is refused, with the option or without it.
+
+**A main plan runs only with its predictions.** `run` refuses (exit 2) a plan of
+the kind `main` or `secondary` without `--predictions DIR`, and refuses
+`--predictions` for every other kind. It also refuses unless `DIR/manifest.json`
+names the plan's hash, `DIR/predictions.jsonl` has the manifest's
+`predictions_sha256`, and that file holds exactly one prediction for every question
+of the plan and none for any other question. The manifest must have both
+`instructions`, the plan's variant, and `params_instructions`, the same variant, as
+`predict` writes them; so `run` refuses predictions made with
+`--allow-other-instructions`, and a manifest without either key. These checks run
+before the preflight and before anything is written, and `run_start` records the
+SHA-256 of the manifest file. A run is resumed only with the predictions it started
+with (the same manifest SHA-256, see "Run directory"), and every exported session
+carries that SHA-256 as `manifest_sha256`. `analyse` measures a main or secondary
+plan only from export records that carry the SHA-256 of the manifest it is given
+(below). `check-plan --predictions` makes the same checks of the predictions as
+`run`.
+
+**The utilization ceiling.** `run --stop-at-utilization U`, with 0 < U <= 1. After
+every session (every attempt counts), the last rate-limit record of that session
+gives the weekly reading: the largest numeric `utilization` among the entries of
+`unifiedWindows` whose key starts with `seven_day`, else the record's own
+`utilization` when its `rateLimitType` starts with `seven_day`. When the reading is
+a number at or over U, the run stops before the next session like a `--limit` stop:
+reason `utilization`, a detail with the reading and the ceiling (on the console line
+too), `needs_ack` false, exit code 0. No reading means no stop. The reading is not
+kept from one invocation to the next, so a resumed run starts one session before it
+can stop on the ceiling again.
+
+**The spending ceiling.** `run --stop-at-usd X`, with X a number above 0 (`inf` and
+`nan` are refused). It depends only on the runner's own prices, not on a reading
+from the agent. The run's spend is the sum of `price.usd` over every `session`
+record in the run directory's journal: every attempt, final or not, of this
+invocation and of the earlier ones, with the main-loop calls and the side calls at
+the bench's list prices. A record without a priced `usd` (a `record_error`, say)
+adds 0, and so does a call whose model has no price profile (flag `unpriced_call`).
+The runner reads the spend from the journal when it starts and adds each attempt's
+price once the attempt is written. Before every attempt, retries included, it stops
+when the spend is at or over X, like a `--limit` stop: reason `spend`, a detail with
+the spend and the ceiling in USD to 6 decimals, for example `spend 0.002000 USD is
+at or over the ceiling 0.001500 USD` (on the console line too), `needs_ack` false,
+exit code 0. So a resumed run whose journal is already at or over the ceiling starts
+no session. Both ceilings may be given; the weekly one is checked first. `run_start`
+records `stop_at_utilization` and `stop_at_usd`, each null when not given. `status`
+prints exactly this spend as `price.usd` (`journal.spend`, which adds the records up
+one by one in the journal's order, as the runner does), and `weekly_utilization`, the
+weekly reading of the last rate-limit record as above, or `"none"` when there is
+none.
+
+**Measures.** `analyse --export FILE [FILE ...] --plan PLAN --predictions DIR --out
+DIR [--resamples 10000] [--seed 20261215] [--allow-stand-in]` works from export
+files alone, never from a run directory, so it gives the same result on another
+machine. It checks the predictions as `run` does for a plan of the kind `main` or
+`secondary`; for a plan of another kind it also takes predictions made from the
+parameters of another instruction variant (an exploratory plan's, say) and a
+manifest without the two variant keys. Records whose (qid, arm) is not in the plan
+are counted (`foreign`) and left out. Export files that hold no record of the plan's
+sessions are refused. For a `main` or `secondary` plan, every record of the plan's
+sessions must have a `manifest_sha256` equal to the SHA-256 of `DIR/manifest.json`;
+otherwise the command names the first such (qid, arm) and both values, cut to 12
+characters, and exits 2. Either refusal is one line, and nothing is written. A pair
+(a question) is complete
+when both of its sessions are usable. A session's measured cost is its `units`; a
+record without that number (an older export) is priced from its `calls` with the
+plan model's profile by `live.meter.price` (counted as `priced_from_calls`). Every
+interval of a mean is a 95% percentile bootstrap over the plan's documents
+(`stats.Bootstrap(n, clusters, resamples, seed)`), with the same resamples and seed
+throughout. Every bar compares its numbers rounded to 12 decimals
+(`analyse.BAR_DECIMALS`), so that floating-point noise such as 0.15000000000000002
+against the bar 0.15 does not decide it; the numbers reported are not changed.
+
+- B1, cache accounting, over all usable sessions: the number of `identity` entries,
+  the share that is true, the (qid, arm) of every session with a false entry, and the
+  same counts by arm.
+- B2, predicted against measured cost, for `M` and for `C` separately, over the
+  complete pairs. A pair is right when the predicted `whole - nodes` and the measured
+  `whole - nodes` are both non-zero and have the same sign; a zero on either side
+  counts as wrong and is also counted as `zero`. `sign_right` is the share of right
+  pairs, with its interval; `right`, `wrong` and `zero` are the counts.
+  `median_abs_error` is the median of `|predicted - measured| / measured` over the
+  two sessions of every pair (a session measured at 0 is left out and counted as
+  `measured_zero`), also by arm, by stratum and, for `nodes`, by offline `hit`. The
+  bar passes when `sign_right >= 0.80` and `median_abs_error <= 0.15`.
+- B3, going back for the whole file, over the `nodes` sessions of the complete pairs
+  whose `first_read.whole` is exactly false (sessions whose first read was already
+  the whole file are counted as `first_read_whole`, those without a first read as
+  `no_first_read`, and those whose `first_read.whole` is null, or false with no
+  `hit`, as `no_judgement`; none of these enters a rate). A miss
+  is `first_read.hit` false, a hit is `first_read.hit` true, and the event is
+  `whole_by_end` true (`fallback` true in an older record without that key). It
+  reports both rates with their counts and Wilson 95% intervals,
+  `(p + z^2 / 2n -/+ z * sqrt(p (1 - p) / n + z^2 / 4n^2)) / (1 + z^2 / n)` with z the
+  97.5% normal quantile, kept within 0 and 1; the difference rate(miss) - rate(hit);
+  and `lower_97_5`, the 2.5th percentile (`stats.percentile`) of the bootstrap
+  difference. One `Bootstrap` gives, per resample, the events among misses over the
+  misses and the events among hits over the hits (`Bootstrap.resampled_ratios`); the
+  difference is taken per resample, and resamples without a miss or without a hit
+  are left out and counted (`left_out`). The bar passes when `lower_97_5 > 0`; with no
+  miss or no hit it is not evaluable (`evaluable` false) and fails. The same is
+  reported, as a description, for any further read (`reads > 1`, or more than one
+  entry in `tools` in an older record).
+- B4, answer quality. A session's score is `f1_final`, or 0 when it is null or
+  `has_final` is false. Over the complete pairs: the mean score of each arm times
+  100, and the mean paired difference `nodes - whole` times 100 with its interval
+  and the number of pairs. `claim_allowed` needs 870 pairs or more; `equal_within_3`
+  needs the claim allowed and the interval strictly inside -3 to 3. The same
+  difference by offline `hit`, by the `nodes` session's live `first_read.hit` and by
+  stratum, without a claim; and, labelled secondary, the same difference with
+  `f1_full` (null counts as 0).
+- Description: planned and complete pairs, sessions by status and arm (all, and
+  usable), usable sessions without a first read, the share of complete pairs in
+  which `nodes` cost less (a tie is not less), the median of measured `nodes` /
+  measured `whole`, the mean measured cost by arm and by stratum, the number of calls
+  per session and the sequences of tool names joined with a comma (for example
+  `read_file,read_more`), by arm and each with its count, the share of sessions
+  whose call 1 read from the cache, the 2 x 2 count of the live `first_read.hit` of
+  `nodes` against the offline `hit`, and the total units and USD (at the profile's
+  list price) of the plan's sessions.
+
+`DIR/analysis.json` holds everything, with sorted keys and floats rounded to 6
+decimals, and adds `export_sha256` and `manifest_sha256`; its `params_instructions`
+is the manifest's (null when the manifest has none). `DIR/analysis.md` has short
+tables and says which bar passed and which failed; when `params_instructions` is
+present and not the plan's variant, one sentence under the model line says so, for
+example "The predictions were made from the parameters of the instruction variant
+neutral, not of this plan's variant urged." Neither file may exist. A measure that
+is not a finite number (a measured cost close to 0 can give an infinite relative
+error) is refused, and nothing is written. The command
+prints three lines: both files with their SHA-256, the complete pairs with
+how each bar came out, and B4's difference with its interval. No measure says which
+prediction counts: each has its own bar.
+
+### The study of December 2026
+
+The live part of the preregistration (its Part B) is fixed by an addendum that the
+author signed off on 14 December 2026. Its frozen copy is `prereg/addendum-1.md`:
+the sample sizes, the two predictions, how each measure is computed, the fixed
+settings and the stop rules, with the notes added before the first run. It changes
+no bar of `prereg/preregistration.md`.
+
+The study's files are in `results/cc-study/`. So far it holds the trial that the
+addendum reports: `trial/trial.plan`, the plan of ten QASPER train questions (seed
+20261214), and `trial/export.jsonl`, the export lines of its twenty sessions with
+Claude Haiku 5.5 (agent version 2.1.326, 14 December 2026). The trial enters no
+measure. No session has run on a test question.
