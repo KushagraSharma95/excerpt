@@ -1,0 +1,366 @@
+{
+ "B1": {
+  "by_arm": {
+   "nodes": {
+    "entries": 1377,
+    "sessions": 960,
+    "share_true": 1.0,
+    "true": 1377
+   },
+   "whole": {
+    "entries": 963,
+    "sessions": 960,
+    "share_true": 1.0,
+    "true": 963
+   }
+  },
+  "entries": 2340,
+  "false_sessions": [],
+  "sessions": 1920,
+  "share_true": 1.0,
+  "true": 2340
+ },
+ "B2": {
+  "C": {
+   "measured_zero": 0,
+   "median_abs_error": 0.087586,
+   "median_abs_error_by_arm": {
+    "nodes": 0.299092,
+    "whole": 0.042182
+   },
+   "median_abs_error_by_stratum": {
+    "0": 0.093282,
+    "1": 0.087756,
+    "2": 0.084
+   },
+   "median_abs_error_nodes_by_offline_hit": {
+    "offline_hit": 0.234703,
+    "offline_miss": 0.376598
+   },
+   "pairs": 960,
+   "pass": false,
+   "right": 670,
+   "sign_right": 0.697917,
+   "sign_right_interval": [
+    0.667384,
+    0.727779
+   ],
+   "wrong": 290,
+   "zero": 0
+  },
+  "M": {
+   "measured_zero": 0,
+   "median_abs_error": 0.07125,
+   "median_abs_error_by_arm": {
+    "nodes": 0.171335,
+    "whole": 0.042182
+   },
+   "median_abs_error_by_stratum": {
+    "0": 0.079235,
+    "1": 0.071233,
+    "2": 0.061614
+   },
+   "median_abs_error_nodes_by_offline_hit": {
+    "offline_hit": 0.140752,
+    "offline_miss": 0.447065
+   },
+   "pairs": 960,
+   "pass": false,
+   "right": 633,
+   "sign_right": 0.659375,
+   "sign_right_interval": [
+    0.629067,
+    0.68905
+   ],
+   "wrong": 327,
+   "zero": 0
+  }
+ },
+ "B3": {
+  "first_read_whole": 0,
+  "further_read": {
+   "difference": 0.4427,
+   "evaluable": true,
+   "hit_events": 165,
+   "hits": 715,
+   "left_out": 0,
+   "lower_97_5": 0.371592,
+   "miss_events": 165,
+   "misses": 245,
+   "pass": true,
+   "rate_hit": 0.230769,
+   "rate_hit_interval": [
+    0.201375,
+    0.263041
+   ],
+   "rate_miss": 0.673469,
+   "rate_miss_interval": [
+    0.612465,
+    0.729118
+   ]
+  },
+  "no_first_read": 0,
+  "no_judgement": 0,
+  "sessions": 960,
+  "whole_by_end": {
+   "difference": 0.299015,
+   "evaluable": true,
+   "hit_events": 151,
+   "hits": 715,
+   "left_out": 0,
+   "lower_97_5": 0.229129,
+   "miss_events": 125,
+   "misses": 245,
+   "pass": true,
+   "rate_hit": 0.211189,
+   "rate_hit_interval": [
+    0.182855,
+    0.242609
+   ],
+   "rate_miss": 0.510204,
+   "rate_miss_interval": [
+    0.447936,
+    0.572157
+   ]
+  }
+ },
+ "B4": {
+  "by_live_first_hit": {
+   "live_hit": {
+    "difference": 1.562587,
+    "interval": [
+     -0.059656,
+     3.236283
+    ],
+    "pairs": 715
+   },
+   "live_miss": {
+    "difference": -0.573755,
+    "interval": [
+     -2.562064,
+     1.439054
+    ],
+    "pairs": 245
+   },
+   "no_judgement": 0
+  },
+  "by_offline_hit": {
+   "offline_hit": {
+    "difference": 1.420735,
+    "interval": [
+     -0.284701,
+     3.045968
+    ],
+    "pairs": 653
+   },
+   "offline_miss": {
+    "difference": 0.159414,
+    "interval": [
+     -1.869502,
+     2.151245
+    ],
+    "pairs": 307
+   }
+  },
+  "by_stratum": {
+   "0": {
+    "difference": 2.4735,
+    "interval": [
+     -0.079666,
+     5.094116
+    ],
+    "pairs": 320
+   },
+   "1": {
+    "difference": 1.299719,
+    "interval": [
+     -0.818827,
+     3.437973
+    ],
+    "pairs": 320
+   },
+   "2": {
+    "difference": -0.721094,
+    "interval": [
+     -3.086748,
+     1.509541
+    ],
+    "pairs": 320
+   }
+  },
+  "claim_allowed": true,
+  "difference": 1.017375,
+  "equal_within_3": true,
+  "interval": [
+   -0.294199,
+   2.370125
+  ],
+  "mean_nodes": 55.929333,
+  "mean_whole": 54.911958,
+  "pairs": 960,
+  "secondary_f1_full": {
+   "difference": -0.013104,
+   "interval": [
+    -0.44953,
+    0.415927
+   ],
+   "pairs": 960
+  }
+ },
+ "description": {
+  "agreement": {
+   "live_hit_offline_hit": 588,
+   "live_hit_offline_miss": 127,
+   "live_miss_offline_hit": 65,
+   "live_miss_offline_miss": 180
+  },
+  "call1_cached_share": 0.999479,
+  "calls": {
+   "nodes": [
+    [
+     2,
+     630
+    ],
+    [
+     3,
+     252
+    ],
+    [
+     4,
+     71
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     6,
+     2
+    ]
+   ],
+   "whole": [
+    [
+     2,
+     957
+    ],
+    [
+     3,
+     3
+    ]
+   ]
+  },
+  "complete_pairs": 960,
+  "cost_ratio_left_out": 0,
+  "foreign": 0,
+  "mean_cost": {
+   "nodes": {
+    "0": 7788.538594,
+    "1": 9757.686563,
+    "2": 11911.93625,
+    "all": 9819.387135
+   },
+   "whole": {
+    "0": 9026.911875,
+    "1": 12898.187969,
+    "2": 17567.831875,
+    "all": 13164.310573
+   }
+  },
+  "median_cost_ratio": 0.656827,
+  "missing": 0,
+  "no_first_read": {
+   "nodes": 0,
+   "whole": 0
+  },
+  "nodes_cheaper_share": 0.695833,
+  "planned_pairs": 960,
+  "priced_from_calls": 0,
+  "sessions": {
+   "ok": {
+    "nodes": 960,
+    "whole": 960
+   }
+  },
+  "tool_sequences": {
+   "nodes": [
+    [
+     "read_file",
+     630
+    ],
+    [
+     "read_file,read_file",
+     53
+    ],
+    [
+     "read_file,read_file,read_file",
+     1
+    ],
+    [
+     "read_file,read_file,read_file,read_more",
+     1
+    ],
+    [
+     "read_file,read_file,read_more",
+     19
+    ],
+    [
+     "read_file,read_file,read_more,read_file",
+     3
+    ],
+    [
+     "read_file,read_file,read_more,read_more",
+     1
+    ],
+    [
+     "read_file,read_file,read_more,read_more,read_file",
+     2
+    ],
+    [
+     "read_file,read_more",
+     199
+    ],
+    [
+     "read_file,read_more,read_file",
+     3
+    ],
+    [
+     "read_file,read_more,read_more",
+     48
+    ]
+   ],
+   "whole": [
+    [
+     "read_file",
+     957
+    ],
+    [
+     "read_file,read_more",
+     3
+    ]
+   ]
+  },
+  "total": {
+   "profile": "haiku-5.5",
+   "units": 22064349.8,
+   "usd": 2.206435
+  },
+  "usable": {
+   "ok": {
+    "nodes": 960,
+    "whole": 960
+   }
+  }
+ },
+ "export_sha256": [
+  "b3abd088ccff0d359aabe896f17b5a60e84170d9d20fd0514aed13adf9bc40c9"
+ ],
+ "instructions": "neutral",
+ "kind": "main",
+ "manifest_sha256": "ccf3babd301c96839aa7fda6fb0f10fe8bdf484ff897390468df00d596f752b4",
+ "model": "claude-haiku-5-5",
+ "params_instructions": "neutral",
+ "plan_sha256": "e864bc54d47ff7e969e51744698c4ee8e2380fb3985088d1103a21c59fb485f6",
+ "profile": "haiku-5.5",
+ "resamples": 10000,
+ "seed": 20261215
+}
