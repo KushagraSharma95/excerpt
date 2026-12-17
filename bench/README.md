@@ -2245,6 +2245,56 @@ byte on Python 3.9 and 3.13. All 960 pairs are complete.
   `neutral`, priced at list prices from the token counts the agent reports. No bill
   was involved, and none of this says what a longer session or another model costs.
 
+**What the same records say beyond the measures.** `cc picks` computed
+`picks/main/` from the export lines of the main run, its predictions,
+`params/haiku.json` and the calibration in `results/confirm/confirm_summary.json`
+(`picks.json`, SHA-256
+`88c903fc5bf31b005a37b7a0cdc09361df7ca79c1c125634da96523fee68ca11`; `picks.md`,
+SHA-256 `747462fa81e83536d5e5dc3adb64c563f697b65faf34d9066b88236ea254b427`), the same
+byte for byte on Python 3.9 and 3.13. Every analysis in it was chosen after the
+sessions ran and their results were known. Nothing in it has a bar, and it changes no
+verdict. Its intervals resample the 389 documents of the 960 pairs. A cost percentage
+below compares two totals of session costs.
+
+- The constant guess that `nodes` is the cheaper arm is right in 668 of the 960 pairs
+  (69.6%, 95% interval 66.5% to 72.6%), and prediction M in 633 (65.9%). M minus the
+  guess is -3.65 points (interval -7.23 to 0.00): prediction M names the cheaper arm
+  no more often than the constant guess does. In the 307 pairs for which M calls for
+  `whole`, M is right in 136 and the guess in 171. Prediction C calls for `nodes` in
+  952 pairs and is right in 670. The guess is chosen on the pairs it is judged on. The
+  two runs on train questions had pointed the same way: in their export lines `nodes`
+  is the cheaper arm in 118 of the 150 pairs of the calibration run and in 108 of the
+  150 of the exploratory run.
+- `always nodes` cost 9,819 units per pair and `always whole` 13,164, so `always nodes`
+  cost 25.4% less (interval 23.0% to 27.8%). The cheaper arm of each pair, which is
+  known only afterwards, cost 8,986 units, 8.5% below `always nodes` (interval 7.6% to
+  9.4%). Following prediction M cost 10,611 units, 8.1% above `always nodes` (interval
+  5.8% to 10.4%), and following prediction C 9,818.
+- The size rule of the offline test, replayed with the predicted session costs,
+  starts 11 of the 960 questions from the whole file, each with a file of at most
+  1,984 tokens, and costs 9,821 units per pair, 0.01% above `always nodes` (interval
+  -0.06% to 0.09%). Told the calibrated shares of reading again, it starts 8 questions
+  from the whole file and costs 9,819. In these sessions the rule cannot be told from
+  `always nodes`, so they do not test its switch to the whole file.
+- The predicted costs say why. Starting from `nodes` stays cheaper in expectation up to
+  a probability of the follow-up read that is above 0.5 for 915 of the 960 questions
+  (median 0.80), and the miss rates that the rule takes from the offline calibration
+  lie between 29.0% and 48.1%.
+- A threshold on the file size gains nothing either. Whole up to 1,200 tokens starts
+  no question from the whole file, whole up to 4,000 costs 0.63% more than `always
+  nodes`, and the best threshold in hindsight, 1,664 tokens, costs 0.03% less.
+- `nodes` was the cheaper arm in 668 of the 684 pairs whose session of `nodes` did not
+  have the whole file by its end, and in none of the 276 whose session had it. In the
+  first group a session of `nodes` cost 7,347 units against 13,181 for `whole` (44.3%
+  less), and in the second 15,946 against 13,122 (21.5% more).
+- The cost formulas with more context have no session behind them. With 100,000 more
+  tokens of context the size rule starts 739 of the 960 questions from the whole file,
+  and with 150,000 more 948. At these two contexts and in both scenarios the two
+  starts differ by 0.7% to 3.2%, and the rule ends between 0.5% below and 0.8% above
+  the better of the two. At the context 0 the same formulas put `always nodes` at
+  9,676 units per pair in the scenario `main` and at 9,238 in the scenario `measured`,
+  where the sessions measured 9,819. Nothing was measured at a larger context.
+
 **The offline results with the measured rates.** The frozen plan says that B3
 measures how far real behaviour is from the main scenario of the cost model, in which
 the agent reads the rest of the file after every miss and after no hit, and that the

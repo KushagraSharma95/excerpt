@@ -1,0 +1,888 @@
+{
+ "break_even": {
+  "above": [
+   {
+    "above": 0.3,
+    "questions": 941
+   },
+   {
+    "above": 0.4,
+    "questions": 933
+   },
+   {
+    "above": 0.5,
+    "questions": 915
+   },
+   {
+    "above": 0.6,
+    "questions": 888
+   },
+   {
+    "above": 0.7,
+    "questions": 777
+   },
+   {
+    "above": 0.8,
+    "questions": 502
+   },
+   {
+    "above": 0.9,
+    "questions": 51
+   }
+  ],
+  "calibration_miss_rate": 0.391242,
+  "group_miss_rate_max": 0.481132,
+  "group_miss_rate_min": 0.289855,
+  "largest": 0.956162,
+  "percentiles": [
+   {
+    "percentile": 1,
+    "value": 0.206728
+   },
+   {
+    "percentile": 5,
+    "value": 0.508974
+   },
+   {
+    "percentile": 25,
+    "value": 0.732109
+   },
+   {
+    "percentile": 50,
+    "value": 0.804715
+   },
+   {
+    "percentile": 75,
+    "value": 0.861839
+   },
+   {
+    "percentile": 95,
+    "value": 0.900763
+   },
+   {
+    "percentile": 99,
+    "value": 0.922899
+   }
+  ],
+  "questions": 960,
+  "smallest": 0.026926,
+  "undefined": 0
+ },
+ "calibration_sha256": "c4a731f613836a8a82951d5b102eef003b735143335468eb252f6933eca64fe1",
+ "checks": {
+  "forecast_at_0": {
+   "equal": true,
+   "nodes": {
+    "M": 9675.639896,
+    "forecast": 9675.639896
+   },
+   "whole": {
+    "M": 13092.167708,
+    "forecast": 13092.167708
+   }
+  },
+  "predicted_values": 3840
+ },
+ "contexts": [
+  0,
+  20000,
+  50000,
+  100000,
+  150000
+ ],
+ "endings": {
+  "groups": {
+   "not_whole_by_end": {
+    "mean_nodes": 7347.338158,
+    "mean_whole": 13181.310526,
+    "nodes_cheaper": 668,
+    "nodes_over_whole": -0.442594,
+    "pairs": 684
+   },
+   "whole_by_end": {
+    "mean_nodes": 15945.769384,
+    "mean_whole": 13122.180254,
+    "nodes_cheaper": 0,
+    "nodes_over_whole": 0.215177,
+    "pairs": 276
+   }
+  },
+  "offline": {
+   "hit": {
+    "not_whole_by_end": 507,
+    "whole_by_end": 146
+   },
+   "miss": {
+    "not_whole_by_end": 177,
+    "whole_by_end": 130
+   }
+  },
+  "rates": {
+   "offline_hit": {
+    "interval": [
+     0.193296,
+     0.257104
+    ],
+    "rate": 0.223583,
+    "sessions": 653,
+    "whole_by_end": 146
+   },
+   "offline_miss": {
+    "interval": [
+     0.369462,
+     0.479336
+    ],
+    "rate": 0.423453,
+    "sessions": 307,
+    "whole_by_end": 130
+   }
+  }
+ },
+ "export_sha256": [
+  "b3abd088ccff0d359aabe896f17b5a60e84170d9d20fd0514aed13adf9bc40c9"
+ ],
+ "forecast": [
+  {
+   "context": 0,
+   "main": {
+    "always_nodes": 9675.639896,
+    "always_whole": 13092.167708,
+    "best start per question": {
+     "mean": 9262.35,
+     "over_better": -0.042714
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.26096,
+    "size rule": {
+     "mean": 9674.261094,
+     "over_better": -0.000143
+    },
+    "size rule, told the shares": {
+     "mean": 9675.395469,
+     "over_better": -2.5e-05
+    }
+   },
+   "measured": {
+    "always_nodes": 9238.428347,
+    "always_whole": 13092.167708,
+    "best start per question": {
+     "mean": 9236.267992,
+     "over_better": -0.000234
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.294355,
+    "size rule": {
+     "mean": 9239.203153,
+     "over_better": 8.4e-05
+    },
+    "size rule, told the shares": {
+     "mean": 9238.356465,
+     "over_better": -8e-06
+    }
+   },
+   "prefix_read": 3268.0,
+   "whole_starts": {
+    "size rule": 11,
+    "size rule, told the shares": 8
+   }
+  },
+  {
+   "context": 20000,
+   "main": {
+    "always_nodes": 14315.223229,
+    "always_whole": 17092.167708,
+    "best start per question": {
+     "mean": 13262.35,
+     "over_better": -0.073549
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.162469,
+    "size rule": {
+     "mean": 14328.619167,
+     "over_better": 0.000936
+    },
+    "size rule, told the shares": {
+     "mean": 14312.698594,
+     "over_better": -0.000176
+    }
+   },
+   "measured": {
+    "always_nodes": 13813.428347,
+    "always_whole": 17092.167708,
+    "best start per question": {
+     "mean": 13795.685176,
+     "over_better": -0.001284
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.191827,
+    "size rule": {
+     "mean": 13809.778893,
+     "over_better": -0.000264
+    },
+    "size rule, told the shares": {
+     "mean": 13807.134845,
+     "over_better": -0.000456
+    }
+   },
+   "prefix_read": 23268.0,
+   "whole_starts": {
+    "size rule": 35,
+    "size rule, told the shares": 22
+   }
+  },
+  {
+   "context": 50000,
+   "main": {
+    "always_nodes": 21274.598229,
+    "always_whole": 23092.167708,
+    "best start per question": {
+     "mean": 19262.35,
+     "over_better": -0.094585
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.078709,
+    "size rule": {
+     "mean": 21280.124271,
+     "over_better": 0.00026
+    },
+    "size rule, told the shares": {
+     "mean": 21269.59849,
+     "over_better": -0.000235
+    }
+   },
+   "measured": {
+    "always_nodes": 20675.928347,
+    "always_whole": 23092.167708,
+    "best start per question": {
+     "mean": 20561.90087,
+     "over_better": -0.005515
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.104635,
+    "size rule": {
+     "mean": 20696.755734,
+     "over_better": 0.001007
+    },
+    "size rule, told the shares": {
+     "mean": 20642.82588,
+     "over_better": -0.001601
+    }
+   },
+   "prefix_read": 53268.0,
+   "whole_starts": {
+    "size rule": 180,
+    "size rule, told the shares": 42
+   }
+  },
+  {
+   "context": 100000,
+   "main": {
+    "always_nodes": 164367.782812,
+    "always_whole": 165460.838542,
+    "best start per question": {
+     "mean": 146311.75,
+     "over_better": -0.109851
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.006606,
+    "size rule": {
+     "mean": 163538.53724,
+     "over_better": -0.005045
+    },
+    "size rule, told the shares": {
+     "mean": 163034.227604,
+     "over_better": -0.008113
+    }
+   },
+   "measured": {
+    "always_nodes": 160567.141736,
+    "always_whole": 165460.838542,
+    "best start per question": {
+     "mean": 157594.019194,
+     "over_better": -0.018516
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.029576,
+    "size rule": {
+     "mean": 161782.912605,
+     "over_better": 0.007572
+    },
+    "size rule, told the shares": {
+     "mean": 158898.479745,
+     "over_better": -0.010392
+    }
+   },
+   "prefix_read": 103268.0,
+   "whole_starts": {
+    "size rule": 739,
+    "size rule, told the shares": 315
+   }
+  },
+  {
+   "context": 150000,
+   "main": {
+    "always_nodes": 222362.574479,
+    "always_whole": 215460.838542,
+    "best start per question": {
+     "mean": 196311.75,
+     "over_better": -0.088875
+    },
+    "better": "whole",
+    "nodes_over_whole": 0.032032,
+    "size rule": {
+     "mean": 215082.998438,
+     "over_better": -0.001754
+    },
+    "size rule, told the shares": {
+     "mean": 216900.851823,
+     "over_better": 0.006683
+    }
+   },
+   "measured": {
+    "always_nodes": 217754.641736,
+    "always_whole": 215460.838542,
+    "best start per question": {
+     "mean": 210566.900353,
+     "over_better": -0.022714
+    },
+    "better": "whole",
+    "nodes_over_whole": 0.010646,
+    "size rule": {
+     "mean": 214853.465109,
+     "over_better": -0.002819
+    },
+    "size rule, told the shares": {
+     "mean": 212648.824161,
+     "over_better": -0.013051
+    }
+   },
+   "prefix_read": 153268.0,
+   "whole_starts": {
+    "size rule": 948,
+    "size rule, told the shares": 512
+   }
+  }
+ ],
+ "guess": {
+  "arms": {
+   "nodes": {
+    "interval": [
+     0.664994,
+     0.726116
+    ],
+    "right": 668,
+    "share": 0.695833
+   },
+   "whole": {
+    "interval": [
+     0.273884,
+     0.335006
+    ],
+    "right": 292,
+    "share": 0.304167
+   }
+  },
+  "best": "nodes",
+  "predictions": {
+   "C": {
+    "calls": {
+     "neither": 0,
+     "nodes": 952,
+     "whole": 8
+    },
+    "differs": {
+     "best_right": 3,
+     "pairs": 8,
+     "prediction_right": 5
+    },
+    "interval": [
+     0.667384,
+     0.727779
+    ],
+    "minus_best": 0.002083,
+    "minus_best_interval": [
+     -0.002121,
+     0.007495
+    ],
+    "right": 670,
+    "share": 0.697917
+   },
+   "M": {
+    "calls": {
+     "neither": 0,
+     "nodes": 653,
+     "whole": 307
+    },
+    "differs": {
+     "best_right": 171,
+     "pairs": 307,
+     "prediction_right": 136
+    },
+    "interval": [
+     0.629067,
+     0.68905
+    ],
+    "minus_best": -0.036458,
+    "minus_best_interval": [
+     -0.072302,
+     0.0
+    ],
+    "right": 633,
+    "share": 0.659375
+   }
+  }
+ },
+ "instructions": "neutral",
+ "kind": "main",
+ "manifest_sha256": "ccf3babd301c96839aa7fda6fb0f10fe8bdf484ff897390468df00d596f752b4",
+ "model": "claude-haiku-5-5",
+ "pairs": {
+  "complete": 960,
+  "documents": 389,
+  "planned": 960,
+  "ties": 0
+ },
+ "params_sha256": "93dfd1797ae745da7a7600667ae766a0ddb96b85da14a3bf67536a4c03355c77",
+ "picks": [
+  {
+   "against_nodes": {
+    "interval": [
+     0.299024,
+     0.384227
+    ],
+    "ratio": 0.340645
+   },
+   "against_whole": {
+    "interval": [
+     0.0,
+     0.0
+    ],
+    "ratio": 0.0
+   },
+   "cheaper_arm": 292,
+   "mean": 13164.310573,
+   "name": "always whole",
+   "over_hindsight": {
+    "interval": [
+     0.427289,
+     0.504196
+    ],
+    "ratio": 0.464988
+   },
+   "whole": 960
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     0.0,
+     0.0
+    ],
+    "ratio": 0.0
+   },
+   "against_whole": {
+    "interval": [
+     -0.277575,
+     -0.230191
+    ],
+    "ratio": -0.25409
+   },
+   "cheaper_arm": 668,
+   "mean": 9819.387135,
+   "name": "always nodes",
+   "over_hindsight": {
+    "interval": [
+     0.082351,
+     0.103744
+    ],
+    "ratio": 0.092749
+   },
+   "whole": 0
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     -0.093993,
+     -0.076086
+    ],
+    "ratio": -0.084876
+   },
+   "against_whole": {
+    "interval": [
+     -0.335193,
+     -0.299371
+    ],
+    "ratio": -0.3174
+   },
+   "cheaper_arm": 960,
+   "mean": 8985.952604,
+   "name": "hindsight",
+   "over_hindsight": {
+    "interval": [
+     0.0,
+     0.0
+    ],
+    "ratio": 0.0
+   },
+   "whole": 292
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     0.058387,
+     0.103945
+    ],
+    "ratio": 0.080579
+   },
+   "against_whole": {
+    "interval": [
+     -0.214542,
+     -0.172857
+    ],
+    "ratio": -0.193986
+   },
+   "cheaper_arm": 633,
+   "mean": 10610.618646,
+   "name": "follows M",
+   "over_hindsight": {
+    "interval": [
+     0.158197,
+     0.204568
+    ],
+    "ratio": 0.180801
+   },
+   "whole": 307
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     -0.000457,
+     0.000281
+    ],
+    "ratio": -0.000102
+   },
+   "against_whole": {
+    "interval": [
+     -0.277651,
+     -0.23025
+    ],
+    "ratio": -0.254167
+   },
+   "cheaper_arm": 670,
+   "mean": 9818.380729,
+   "name": "follows C",
+   "over_hindsight": {
+    "interval": [
+     0.082195,
+     0.103606
+    ],
+    "ratio": 0.092637
+   },
+   "whole": 8
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     -0.000644,
+     0.0009
+    ],
+    "ratio": 0.000124
+   },
+   "against_whole": {
+    "interval": [
+     -0.277451,
+     -0.230163
+    ],
+    "ratio": -0.253997
+   },
+   "cheaper_arm": 667,
+   "mean": 9820.609062,
+   "name": "size rule",
+   "over_hindsight": {
+    "interval": [
+     0.082467,
+     0.103841
+    ],
+    "ratio": 0.092885
+   },
+   "whole": 11
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     -0.000736,
+     0.000754
+    ],
+    "ratio": -4e-06
+   },
+   "against_whole": {
+    "interval": [
+     -0.277622,
+     -0.23026
+    ],
+    "ratio": -0.254094
+   },
+   "cheaper_arm": 668,
+   "mean": 9819.343333,
+   "name": "size rule, told the shares",
+   "over_hindsight": {
+    "interval": [
+     0.082331,
+     0.103721
+    ],
+    "ratio": 0.092744
+   },
+   "whole": 8
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     0.0,
+     0.0
+    ],
+    "ratio": 0.0
+   },
+   "against_whole": {
+    "interval": [
+     -0.277575,
+     -0.230191
+    ],
+    "ratio": -0.25409
+   },
+   "cheaper_arm": 668,
+   "mean": 9819.387135,
+   "name": "whole up to 1,200",
+   "over_hindsight": {
+    "interval": [
+     0.082351,
+     0.103744
+    ],
+    "ratio": 0.092749
+   },
+   "whole": 0
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     -0.000683,
+     0.013327
+    ],
+    "ratio": 0.006302
+   },
+   "against_whole": {
+    "interval": [
+     -0.272807,
+     -0.225607
+    ],
+    "ratio": -0.24939
+   },
+   "cheaper_arm": 639,
+   "mean": 9881.269219,
+   "name": "whole up to 4,000",
+   "over_hindsight": {
+    "interval": [
+     0.088845,
+     0.11086
+    ],
+    "ratio": 0.099635
+   },
+   "whole": 143
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     -0.000854,
+     0.0001
+    ],
+    "ratio": -0.000264
+   },
+   "against_whole": {
+    "interval": [
+     -0.27781,
+     -0.230393
+    ],
+    "ratio": -0.254287
+   },
+   "cheaper_arm": 670,
+   "mean": 9816.792448,
+   "name": "best threshold in hindsight",
+   "over_hindsight": {
+    "interval": [
+     0.082015,
+     0.10345
+    ],
+    "ratio": 0.09246
+   },
+   "threshold": 1664,
+   "whole": 6
+  }
+ ],
+ "plan_sha256": "e864bc54d47ff7e969e51744698c4ee8e2380fb3985088d1103a21c59fb485f6",
+ "profile": "haiku-5.5",
+ "resamples": 10000,
+ "seed": 20261215,
+ "size_rule": {
+  "calibration_sha256": "c4a731f613836a8a82951d5b102eef003b735143335468eb252f6933eca64fe1",
+  "groups": [
+   {
+    "count": 207,
+    "fallback": false,
+    "hi": 3916,
+    "lo": 0,
+    "miss_rate": 0.289855,
+    "questions": 128,
+    "read": 1705.61,
+    "whole": {
+     "size rule": 11,
+     "size rule, told the shares": 8
+    }
+   },
+   {
+    "count": 213,
+    "fallback": false,
+    "hi": 4730,
+    "lo": 3916,
+    "miss_rate": 0.361502,
+    "questions": 138,
+    "read": 1910.85,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 207,
+    "fallback": false,
+    "hi": 5497,
+    "lo": 4730,
+    "miss_rate": 0.338164,
+    "questions": 80,
+    "read": 2390.12,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 211,
+    "fallback": false,
+    "hi": 6482,
+    "lo": 5497,
+    "miss_rate": 0.42654,
+    "questions": 109,
+    "read": 2311.57,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 212,
+    "fallback": false,
+    "hi": 7355,
+    "lo": 6482,
+    "miss_rate": 0.396226,
+    "questions": 118,
+    "read": 2578.6,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 210,
+    "fallback": false,
+    "hi": 8015,
+    "lo": 7355,
+    "miss_rate": 0.338095,
+    "questions": 94,
+    "read": 2657.93,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 206,
+    "fallback": false,
+    "hi": 8752,
+    "lo": 8015,
+    "miss_rate": 0.456311,
+    "questions": 94,
+    "read": 2821.57,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 213,
+    "fallback": false,
+    "hi": 9469,
+    "lo": 8752,
+    "miss_rate": 0.366197,
+    "questions": 57,
+    "read": 3144.77,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 210,
+    "fallback": false,
+    "hi": 11309,
+    "lo": 9469,
+    "miss_rate": 0.457143,
+    "questions": 80,
+    "read": 3556.7,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 212,
+    "fallback": false,
+    "hi": null,
+    "lo": 11309,
+    "miss_rate": 0.481132,
+    "questions": 62,
+    "read": 4413.23,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   }
+  ],
+  "min_group": 30,
+  "miss_rate": 0.391242,
+  "read": 2751.54,
+  "rules": {
+   "size rule": {
+    "largest_whole": 1984,
+    "smallest_nodes": 2049
+   },
+   "size rule, told the shares": {
+    "largest_whole": 1826,
+    "smallest_nodes": 1984
+   }
+  }
+ },
+ "totals": {
+  "nodes_over_whole": {
+   "C": -0.315472,
+   "M": -0.26096,
+   "measured": -0.25409
+  },
+  "predicted_over_measured": {
+   "C": {
+    "nodes": -0.087321,
+    "whole": -0.00548
+   },
+   "M": {
+    "nodes": -0.014639,
+    "whole": -0.00548
+   }
+  }
+ }
+}
