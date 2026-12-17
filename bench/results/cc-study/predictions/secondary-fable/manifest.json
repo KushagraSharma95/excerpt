@@ -1,0 +1,17 @@
+{
+ "instructions": "neutral",
+ "kind": "predictions",
+ "model": "claude-fable-5-2",
+ "nodes_cheaper": {
+  "C": 60,
+  "M": 32
+ },
+ "offline_sha256": "3dfb74cb00add51d3fca6881384138609a09594613c76b7d910576cc70c3113c",
+ "params_instructions": "neutral",
+ "params_sha256": "277250f52a275f81b1c1e6aa3cc90484d2dc1b86a336b49bb211660600c9875c",
+ "plan_sha256": "9ea10986e55dec4666c4e174da933040292d49c874de3c90f38831bce9de7d8e",
+ "predictions_sha256": "167fb74f2c1a2c81bfb00b87f6056f486454c80d93619d30587f9c3868eeb6f0",
+ "profile": "fable-5.2",
+ "protocol": "cc-1",
+ "questions": 60
+}

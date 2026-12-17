@@ -1,0 +1,43 @@
+{
+ "call1_write": 663.0,
+ "export_sha256": [
+  "de9a6d58813b078115d5dc98304ca1144db54aa457d15858014c4cf036eb7bfd"
+ ],
+ "foreign": 0,
+ "header_nodes": 39.0,
+ "header_whole": 15.0,
+ "input": 2.0,
+ "instructions": "neutral",
+ "missing": 0,
+ "model": "claude-fable-5-2",
+ "no_read": 0,
+ "nodes": 15,
+ "offline_hit": 11,
+ "offline_miss": 4,
+ "offline_sha256": "3dfb74cb00add51d3fca6881384138609a09594613c76b7d910576cc70c3113c",
+ "out_answer": 187.5,
+ "out_call": 100.5,
+ "p_back_hit": 0.181818,
+ "p_back_miss": 0.5,
+ "p_more_whole": 0.0,
+ "plan_sha256": "83d46cb913c7ae9890ec0802a20a1f344dbbaf07f16db851f2025096a245b77c",
+ "prefix_read": 3899.0,
+ "profile": "fable-5.2",
+ "ratio": 1.114758,
+ "second_tool": {
+  "nodes": {
+   "read_file": 3,
+   "read_more": 1
+  },
+  "whole": {
+   "read_file": 0,
+   "read_more": 0
+  }
+ },
+ "sessions": 30,
+ "statuses": {
+  "ok": 30
+ },
+ "unusable": {},
+ "whole": 15
+}

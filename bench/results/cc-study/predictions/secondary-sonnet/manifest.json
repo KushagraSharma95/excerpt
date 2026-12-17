@@ -1,0 +1,17 @@
+{
+ "instructions": "neutral",
+ "kind": "predictions",
+ "model": "claude-sonnet-5-5",
+ "nodes_cheaper": {
+  "C": 60,
+  "M": 32
+ },
+ "offline_sha256": "3dfb74cb00add51d3fca6881384138609a09594613c76b7d910576cc70c3113c",
+ "params_instructions": "neutral",
+ "params_sha256": "4accde3490b6fea9fd638f2b4da63aa5acc2881a05929062d160b18bd70e002a",
+ "plan_sha256": "8f64047a3ac1f03c033db0bbc6211e05ef16a88803371fd3e27b8a2f7ddf66aa",
+ "predictions_sha256": "35c2d871910ac669d547b15a4c2e32761f7927a5905b6ea176c39381f99a008f",
+ "profile": "sonnet-5.5",
+ "protocol": "cc-1",
+ "questions": 60
+}

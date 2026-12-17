@@ -1,0 +1,43 @@
+{
+ "call1_write": 665.5,
+ "export_sha256": [
+  "6fd2d7796cad9f4a3deec5531d2019b6d93c5c3a7346a626c49ff11123bb0293"
+ ],
+ "foreign": 0,
+ "header_nodes": -39.0,
+ "header_whole": 15.0,
+ "input": 2.0,
+ "instructions": "neutral",
+ "missing": 0,
+ "model": "claude-sonnet-5-5",
+ "no_read": 0,
+ "nodes": 15,
+ "offline_hit": 11,
+ "offline_miss": 4,
+ "offline_sha256": "3dfb74cb00add51d3fca6881384138609a09594613c76b7d910576cc70c3113c",
+ "out_answer": 194.5,
+ "out_call": 94.0,
+ "p_back_hit": 0.0,
+ "p_back_miss": 0.5,
+ "p_more_whole": 0.0,
+ "plan_sha256": "071cf185976b72bbc89910520ed493bc48d6c6507aa55b50baa84f64d52aaa7d",
+ "prefix_read": 2465.0,
+ "profile": "sonnet-5.5",
+ "ratio": 1.114078,
+ "second_tool": {
+  "nodes": {
+   "read_file": 0,
+   "read_more": 2
+  },
+  "whole": {
+   "read_file": 0,
+   "read_more": 0
+  }
+ },
+ "sessions": 30,
+ "statuses": {
+  "ok": 30
+ },
+ "unusable": {},
+ "whole": 15
+}

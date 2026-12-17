@@ -1,0 +1,17 @@
+{
+ "instructions": "neutral",
+ "kind": "predictions",
+ "model": "claude-opus-5-5",
+ "nodes_cheaper": {
+  "C": 60,
+  "M": 32
+ },
+ "offline_sha256": "3dfb74cb00add51d3fca6881384138609a09594613c76b7d910576cc70c3113c",
+ "params_instructions": "neutral",
+ "params_sha256": "93cb874c21a46a0129dd31f26936099205d04a3b203db523a7d1f5ed87b7ce16",
+ "plan_sha256": "c645b464187ca2a4cb93c971501d02b7dd33c1d43580640468d7bd1a163831b5",
+ "predictions_sha256": "d7e27c2e52fdb0a71b3aea1f12d59664a74e183d061ac38201856cfc5e391439",
+ "profile": "opus-5.5",
+ "protocol": "cc-1",
+ "questions": 60
+}
