@@ -7,10 +7,12 @@ confirmatory stage's session-length report on a pilot run's evaluation
 splits, share, each excess also as a share of the session's cost,
 token-scale, each policy's max excess with its interval and those two
 reports at a confirmatory run's token scale, sensitivity, the sensitivity
-scenarios of a confirmatory run over every regime, and annotators, the
-number of annotators per question of each QASPER split in --data.
-session-length, share, token-scale and sensitivity read only files in
---out. confirm and the five stages after it refuse --limit and --seed.
+scenarios of a confirmatory run over every regime, reread, the main results
+of a confirmatory run recomputed with the rates of reading again of the
+session study in --study DIR, and annotators, the number of annotators per
+question of each QASPER split in --data. session-length, share, token-scale
+and sensitivity read only files in --out, and reread only files in --out
+and --study. confirm and the six stages after it refuse --limit and --seed.
 Result files are deterministic; run timestamps go only to manifest.json. A
 missing or malformed input ends the run with a one-line error and status 2.
 """
@@ -31,8 +33,8 @@ from . import __version__
 from .fetch import FetchError
 from .files import InputError, sha256
 
-STAGES = ("fetch", "retrieval", "predict", "simulate", "report", "pilot", "confirm", "session-length",
-          "share", "token-scale", "sensitivity", "annotators")
+STAGES = ("fetch", "retrieval", "predict", "simulate", "report", "pilot", "confirm", "session-length", "share",
+          "token-scale", "sensitivity", "reread", "annotators")
 PILOT = ("retrieval", "predict", "simulate", "report")
 NEEDS_DATA = ("fetch", "retrieval", "pilot", "confirm", "annotators")
 # The stages that refuse --limit and --seed, and why.
@@ -43,11 +45,12 @@ NO_LIMIT_OR_SEED = {
     "share": "nothing in it is random or partial",
     "token-scale": "the seed is the one the bars in confirm_summary.json fix, and a limit would make a partial run",
     "sensitivity": "the seed is the one the bars in confirm_summary.json fix, and a limit would make a partial run",
+    "reread": "the seed is the one the bars in confirm_summary.json fix, and a limit would make a partial run",
     "annotators": "nothing in it is random or partial",
 }
 # The stages whose entries record the code state, so that their outputs on real data name the commit they
 # were computed at.
-CODE_STATE = ("confirm", "token-scale", "sensitivity", "annotators")
+CODE_STATE = ("confirm", "token-scale", "sensitivity", "reread", "annotators")
 MANIFEST = "manifest.json"
 
 
@@ -61,9 +64,10 @@ def _inputs(data: Path) -> dict:
 def _args(stage: str, args: argparse.Namespace, data: Optional[Path]) -> dict:
     """The arguments a stage uses beyond --out: the data and limit for
     retrieval, the seed for retrieval and predict, the data and frozen inputs
-    for confirm, the data for annotators, and none for the others
-    (session-length takes its seed from predict_summary.json, token-scale
-    and sensitivity from the bars in confirm_summary.json)."""
+    for confirm, the study for reread, the data for annotators, and none for
+    the others (session-length takes its seed from predict_summary.json,
+    token-scale, sensitivity and reread from the bars in
+    confirm_summary.json)."""
     if stage == "retrieval":
         return {"data": str(data), "limit": args.limit, "seed": args.seed}
     if stage == "predict":
@@ -71,6 +75,8 @@ def _args(stage: str, args: argparse.Namespace, data: Optional[Path]) -> dict:
     if stage == "confirm":
         return {"data": str(data), "bars": str(args.bars), "bars_sha256": args.bars_sha256,
                 "pilot": str(args.pilot)}
+    if stage == "reread":
+        return {"study": str(args.study)}
     if stage == "annotators":
         return {"data": str(data)}
     return {}
@@ -167,6 +173,9 @@ def run_stage(stage: str, data: Optional[Path], args: argparse.Namespace) -> Non
     elif stage == "sensitivity":
         from . import sensitivity
         sensitivity.run(args.out)
+    elif stage == "reread":
+        from . import reread
+        reread.run(args.out, args.study)
     elif stage == "annotators":
         from . import annotators
         annotators.run(data, args.out)
@@ -201,6 +210,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--bars", type=Path, default=None, help="confirm: the bars file")
     parser.add_argument("--bars-sha256", default=None, help="confirm: the SHA-256 of the bars file")
     parser.add_argument("--pilot", type=Path, default=None, help="confirm: the pilot's predict_summary.json")
+    parser.add_argument("--study", type=Path, default=None, help="reread: the directory of the session study")
     args = parser.parse_args(argv)
     data = args.data or (Path(os.environ["OGBENCH_DATA"]) if os.environ.get("OGBENCH_DATA") else None)
     if args.stage in NEEDS_DATA and data is None:
@@ -212,6 +222,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.error("this stage needs --bars FILE, --bars-sha256 HEX and --pilot FILE")
     if args.stage != "confirm" and frozen != (None, None, None):
         parser.error("--bars, --bars-sha256 and --pilot are for the confirm stage only")
+    if args.stage == "reread" and args.study is None:
+        parser.error("this stage needs --study DIR")
+    if args.stage != "reread" and args.study is not None:
+        parser.error("--study is for the reread stage only")
     if args.stage not in NO_LIMIT_OR_SEED and args.seed is None:
         args.seed = 0
     stages = PILOT if args.stage == "pilot" else (args.stage,)
@@ -221,6 +235,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         problem = _check_data(args.stage, data) if args.stage in NEEDS_DATA else None
         if problem:
             raise InputError(problem)
+        if args.stage == "reread" and not args.study.is_dir():
+            raise InputError(f"no study directory {args.study}" if not args.study.exists()
+                             else f"--study {args.study} is not a directory")
         if args.stage != "fetch":
             args.out.mkdir(parents=True, exist_ok=True)
         for stage in stages:

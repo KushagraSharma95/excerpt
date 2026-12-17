@@ -633,4 +633,4 @@ def test_the_command_line_lists_the_stage_after_token_scale(capsys):
     with pytest.raises(SystemExit) as done:
         main(["--help"])
     assert done.value.code == 0
-    assert ",share,token-scale,sensitivity,annotators}" in capsys.readouterr().out
+    assert ",share,token-scale,sensitivity,reread,annotators}" in capsys.readouterr().out

@@ -118,9 +118,12 @@ options of its own: see Confirmatory run. `session-length`, `share`, `token-scal
 `sensitivity` also run only alone, in the directory of a finished run, and read only
 files in `--out`; they refuse `--limit` and `--seed` and ignore `--data`, as the other
 stages that read no data do: see Session length and share of the session, and Token
-scale, sensitivity and annotators. `annotators` also runs only alone; it reads the
-QASPER split files in `--data` and refuses `--limit` and `--seed`: see Token scale,
-sensitivity and annotators.
+scale, sensitivity and annotators. `reread` also runs only alone, in the directory of a
+finished `confirm` run, and reads only files in `--out` and in the directory of a
+session study, which it takes with `--study`; it refuses `--limit` and `--seed` and
+ignores `--data`: see Rates of reading again. `annotators` also runs only alone; it
+reads the QASPER split files in `--data` and refuses `--limit` and `--seed`: see Token
+scale, sensitivity and annotators.
 
 | Stage | Reads | Writes |
 | --- | --- | --- |
@@ -133,6 +136,7 @@ sensitivity and annotators.
 | `share` | `session_length_summary.json` or `confirm_summary.json` | `share_summary.json`, `share.md` |
 | `token-scale` | `confirm_rows.jsonl`, `confirm_summary.json` | `token_scale_summary.json`, `token_scale.md` |
 | `sensitivity` | `confirm_rows.jsonl`, `confirm_summary.json` | `sensitivity_summary.json`, `sensitivity.md` |
+| `reread` | `confirm_rows.jsonl`, `confirm_summary.json`, and in `--study` the plans, exports, predictions, parameters, offline table and analysis of the session study | `reread_summary.json`, `reread.md` |
 | `annotators` | the QASPER split files in the data | `annotators.json`, `annotators.md` |
 
 The retrieval summary records the SHA-256 of `retrieval.jsonl`, and the predict
@@ -150,19 +154,19 @@ about 4 minutes in one process, most of it in `retrieval`.
 Every stage also updates `manifest.json`, which holds versions, input and output
 digests, timings and the arguments the stage uses (the data directory and limit for
 `retrieval`, the seed for `retrieval` and `predict`, the data directory and frozen
-inputs for `confirm`, the data directory for `annotators`; none for `session-length`,
-which takes its seed from `predict_summary.json`, for `token-scale` and `sensitivity`,
-which take it from the bars in `confirm_summary.json`, or for `share`). The entries of
-`confirm`, `token-scale`, `sensitivity` and `annotators` also record the code state:
-the git commit and whether the work tree was clean. Each stage's entry also records
-the versions (`ogbench`, `objectgraph`, `python`) and the platform of its own run; the
-top-level ones are those of the last stage run in the directory. Entries written
-before this was added, such as those of the four pilot stages in `results/pilot/`,
-do not have them. The manifest is the only file with
-timestamps. The same inputs and seed give byte-identical result files whatever
-`PYTHONHASHSEED` is:
-the engine's BM25 adds query terms in sorted order, so near-equal scores rank the
-same way in every run.
+inputs for `confirm`, the study directory for `reread`, which takes its seed from the
+bars in `confirm_summary.json`, the data directory for `annotators`; none for
+`session-length`, which takes its seed from `predict_summary.json`, for `token-scale`
+and `sensitivity`, which take it from the bars in `confirm_summary.json`, or for
+`share`). The entries of `confirm`, `token-scale`, `sensitivity`, `reread` and
+`annotators` also record the code state: the git commit and whether the work tree was
+clean. Each stage's entry also records the versions (`ogbench`, `objectgraph`,
+`python`) and the platform of its own run; the top-level ones are those of the last
+stage run in the directory. Entries written before this was added, such as those of the
+four pilot stages in `results/pilot/`, do not have them. The manifest is the only file
+with timestamps. The same inputs and seed give byte-identical result files whatever
+`PYTHONHASHSEED` is: the engine's BM25 adds query terms in sorted order, so near-equal
+scores rank the same way in every run.
 
 `results/pilot/` holds the compact files of one full run: `summary.md`, the three
 JSON summaries, the files of `session-length` and `share` run on it
@@ -438,13 +442,17 @@ three missing reports from the reader rows the run saved. `confirm` was not run 
 test split again. Of the modules it uses only the command line was changed, to add the
 new stages, and a replay of `confirm` on the dev split at the commit of those stages
 gives the same report, summary and rows, byte for byte, as the replay made before the
-run.
+run. The command line was changed again later, to add `reread` (see Rates of reading
+again).
 
 **Added after the run.** These analyses were made after the test split had been
 opened. None has a bar, and none changes a verdict. `token-scale` and `sensitivity`
 read only the files the run saved. `annotators` reads the split files, that of the
 test split included, counts the answers each question has and runs no reader (see
-Token scale, sensitivity and annotators).
+Token scale, sensitivity and annotators). `reread`, added after the sessions of the
+study with the command-line agent, reads the files the run saved and those of the
+study, and recomputes the main results with the rates of reading again the sessions
+measured (see Rates of reading again).
 
 - With every size multiplied by 1.15 (`results/confirm/token_scale.md`) the 95%
   interval of the max excess of `break-even, blind` runs from 1.37% to 6.82%, so it
@@ -605,7 +613,8 @@ of each QASPER split. All three run alone and refuse `--limit` and `--seed`. A r
 by the stage itself ends the run with a one-line error and exit status 2 before the
 stage writes any output file. `manifest.json` is read afterwards, as for every stage,
 so a manifest that cannot be read is reported when the stage's files are already
-written.
+written. A fourth stage, `reread`, was added after the sessions of the study with the
+command-line agent and is described in the next section, Rates of reading again.
 
 ```
 cd /some/work/dir
@@ -742,6 +751,154 @@ neither is a share of a bill. The share figures come from rounded costs, so a fi
 can differ in its last printed digit from one computed from unrounded costs.
 `annotators` counts answers; it says nothing about how much of a difference in miss
 rates they explain.
+
+## Rates of reading again
+
+The cost model prices a passage read as the reader's calls, plus one follow-up call
+that reads the rest of the file after an offline miss and none after an offline hit.
+The sessions of the study with the command-line agent (see Sessions with the
+command-line agent) measure how often the agent goes back and reads again after each.
+The stage `reread` recomputes the main results of a confirmatory run with those rates
+of reading again. It runs alone, needs `--study`, which every other stage refuses,
+refuses `--limit` and `--seed`, and ignores `--data`. Every refusal of the stage itself
+comes before it writes an output file and ends the run with a one-line error and exit
+status 2. The command line, as for every stage, reads `manifest.json` afterwards, so a
+manifest it cannot read is reported after the stage's two files are written, with exit
+status 2.
+
+```
+cd /some/work/dir
+python -I -m ogbench reread --out /path/to/confirm-out --study /path/to/cc-study
+```
+
+It reads `confirm_summary.json` and `confirm_rows.jsonl` in the directory of a
+finished `confirm` run, and in the study's directory `plans/main.plan`,
+`plans/calibration.plan`, `exports/main.jsonl`, `exports/calibration.jsonl`,
+`predictions/main/manifest.json`, `predictions/main/predictions.jsonl`,
+`params/haiku.json`, `offline.jsonl` and `analysis/main/analysis.json`: nothing else
+and no data. It runs no session. It writes `reread_summary.json` and `reread.md` to
+`--out` and leaves the run's other files as they are; `manifest.json` gains the
+stage's entry, which records the study directory and, as for `sensitivity`, the code
+state.
+
+**Definitions.** A pair of rates (r_hit, r_miss) is the probability of the one
+follow-up call after an offline hit and after an offline miss; the main scenario is the
+pair (0, 1). For a question in a setting, w is the cost of the whole read, c0 that of
+the reader's calls and c1 that of the same calls and the follow-up call. A charged pair
+charges a passage read (1 - r) c0 + r c1, with r the pair's rate for the question's
+offline judgement, and a whole read w. A decision pair is what the rules are told: the
+price-blind policies do not change; each break-even rule takes q r_miss + (1 - q) r_hit
+as the probability of a follow-up call, with q the miss rate it uses (the reader's, its
+share bin's or its size group's); the tuned threshold is the one with the lowest mean
+cost on the calibration questions charged at the decision pair, with the candidates and
+the tie rule of `predict`; and the hindsight oracle pays the smaller of w and the
+passage cost at the charged pair. Told the pair (0, 1) and charged at it, every policy
+decides and pays as in the main results.
+
+Each counted pair is counted over passage sessions of a plan, grouped by a judgement of
+the question; its rate after a hit is the share of the hit group's sessions with the
+event, its rate after a miss that of the miss group's, each with its 95% Wilson
+interval:
+
+| Pair | Used as | Sessions | Event | Judgement |
+| --- | --- | --- | --- | --- |
+| as frozen | decision | none: the pair (0, 1) | none | none |
+| told the calibrated shares | decision | the calibration plan's usable passage sessions with a read, as `cc params` takes them | a second tool call | the hit in `offline.jsonl`; the rates are `p_back_hit` and `p_back_miss` of the parameters file |
+| told the whole-file rates of the calibration run | decision | the passage sessions of the calibration plan's complete pairs | whole file by the end | the hit in `offline.jsonl` |
+| main scenario | charged | none: the pair (0, 1) | none | none |
+| whole file by the end, live judgement | charged | those that measure B3 counts | whole file by the end | the session's `first_read.hit` |
+| whole file by the end, offline judgement | charged | the passage sessions of the main plan's complete pairs | whole file by the end | the hit in `predictions.jsonl` |
+| any further read, offline judgement | charged | the passage sessions of the main plan's complete pairs | any further read | the hit in `predictions.jsonl` |
+
+The complete pairs are those of `cc analyse`: the questions whose sessions in both arms
+are usable. Whole file by the end is `whole_by_end` (`fallback` in an older record), and
+any further read is `reads` above 1 (more than one tool in an older record), as
+`cc analyse` reads them. A counted pair whose hit or miss group has no session is
+refused. The three decision pairs and the four charged pairs make 12 combinations,
+each over the 324 settings of the main scenario (inner reader, profile and regime).
+Before computing them, the stage checks, in order:
+
+1. The confirm run, as `sensitivity` checks it first: `confirm_summary.json` and
+   `confirm_rows.jsonl` pass steps 1 and 2 of `token-scale` for the fields this stage
+   reads (`bars`, `policies`, `price_blind`, `resamples`, `bars_sha256`, `rows_sha256`,
+   `calibration`, `blocks` and the `replay` record), and the calibration records and
+   the main-scenario blocks recomputed from the rows equal those of the summary, after
+   the same rounding, each value of the same type; a run whose blocks are empty is
+   refused once they are compared.
+2. In every distinct setting, the stage's own decisions under the pair (0, 1) are those
+   of `predict` for every policy and question; then its own blocks for the decision pair
+   as frozen and the charged pair of the main scenario equal the summary's blocks.
+3. The study's files are read with the functions of the `cc` commands and pass their
+   checks: the two plans, the offline table, the two exports, the predictions, which
+   must be for the main plan, with every main session run against them, and the
+   parameters. The parameters recomputed from the calibration export give the parameters
+   file's `p_back_hit`, `p_back_miss`, `offline_hit` and `offline_miss`; measure B3
+   recomputed from the main export has the counts of `analysis.json`; `analysis.json`
+   names the hash of the main plan and the SHA-256 of the main export read; the two
+   plans and the parameters name the same model; the calibration plan's dataset is the
+   main plan's; the parameters file names the hash of the calibration plan read and, if
+   it records one, the SHA-256 of `offline.jsonl` read; and the predictions' manifest
+   names, as `offline_sha256` and `params_sha256`, the SHA-256 of `offline.jsonl` and of
+   `params/haiku.json` read, each hash as `cc params` and `cc predict` compute it.
+4. The main plan's dataset and split are the dataset and the test split of the bars, on
+   which the offline results are.
+
+A difference in step 1 or 2 is reported as `token-scale` reports one; any other
+refusal of the study names the file and what differs: an error of a reader or check of
+the `cc` commands that names none of the files it is about gets them in front. Then,
+for each combination, the stage computes each policy's max excess over the settings,
+the first setting where it occurs, a 95% bootstrap interval of its excess there, drawn
+as `confirm` draws those of the main results, its mean excess over the settings, how
+many settings have an excess above A1's bar, a reference line and not a verdict, its
+max excess over the settings of each value of a and of each inner reader, and the
+quantities of A1, A2 and A4 without their bars. For each measured charged pair it also
+computes each policy's smallest and largest max excess at the corners. The corners are
+the four pairs made of the ends of the charged pair's two 95% Wilson intervals, with
+the decisions kept. With the decisions kept, the mean cost of every policy but the
+hindsight oracle is linear in the two rates, so its excess in a setting, that cost over
+the smallest of the price-blind mean costs, is quasi-convex in them and largest at a
+corner of the box of the two intervals. For those policies the largest of the max
+excess over the four corners is therefore an upper bound of the max excess over the
+whole box; the smallest of the four is not a lower bound; and the box of two separate
+95% intervals is not a joint 95% region. Every percentage of the report is a share of
+the read's cost, as in the other reports. The profiles sonnet-5.5 and opus-5.5 have the
+same price ratios and no price tier, so their settings count twice in each count and
+mean, and the stage computes their costs once.
+
+**Outputs.**
+
+| File | Holds |
+| --- | --- |
+| `reread_summary.json` | `seed`, that of the bars in `confirm_summary.json`; `resamples`, `policies`, `price_blind`, `bars` and `bars_sha256` as that file holds them; `source` (as in `token_scale_summary.json`); `study` (each study file read with its SHA-256, the model, and the hashes of the main plan and the calibration plan); `checks` (`main`, `decisions`, `as_frozen` and `study`: how many values or decisions each step compared and that they are equal); `rates`, one record per pair in the order of the table above (name, role, plan, sessions counted, event and judgement, and the counts, rates and Wilson intervals with the names `cc analyse` gives them; for a fixed pair, the pair (0, 1), the rates are 0 and 1 and only the plan, sessions counted, event, judgement, counts and intervals are null); `a_values` and `settings`; and `combinations`, the 12 combinations in order, decision pair by decision pair, each with `decision`, `charged`, `max_excess` (each policy's record with its worst setting, interval, `mean_excess` and `above_a1_bar`), `max_excess_by_a`, `max_excess_by_inner` (per inner reader, each policy's max excess and count of settings above A1's bar), `quantities` (A1, A2 and A4, with `bar` null), `corners` (the four pairs, and each policy's smallest and largest max excess over them; null for the main scenario) and `blocks` (each setting's dataset and costs, in order) |
+| `reread.md` | the source and the kind of result, the study's files with their SHA-256, what the stage computes, the four checks and the limits; the rates; an overview of the policy of A1 in each combination, its max excess with its worst setting, interval, mean excess and count of settings above A1's bar, and its max excess per inner reader; then for each combination each policy's max excess with its worst setting, interval, mean excess, count of settings above A1's bar and corners, and its max excess at each a |
+
+Both files are byte-identical across runs on the same inputs with one Python. That is
+not guaranteed between a Python before 3.12 and one from 3.12 on: the ledger adds
+floats with the built-in `sum`, which is more accurate from Python 3.12 on, so a cost
+priced on the ledger can differ in its last bits between versions, and a value of the
+summary that sits on a rounding boundary can then differ in its last printed digit.
+The report is rendered from the rounded values of the summary file, so it can be
+rendered again from that file alone.
+
+**Limits.** The frozen test plan says that measure B3 measures how far real behaviour
+is from the main scenario and that the write-up recomputes the offline results with
+the measured rates. The combination of the decision pair as frozen with the charged
+pair whole file by the end, live judgement is that recomputation: the two rates of B3,
+with the rules as they were frozen. The plan did not say how a rate grouped by the
+live judgement enters a model whose hits and misses are offline ones; here the rate of
+B3 after a live hit is charged after an offline hit, and its rate after a live miss
+after an offline miss. Every other pair and every other combination was chosen after
+the sessions had been seen. This stage was added to ogbench after the preregistered
+confirmatory run had been made, so for that run its report is an analysis added
+afterwards. Nothing here has a bar, and nothing here judges a hypothesis. The rates
+were measured with one reader, bm25-nodes@4, one model and one question per session,
+and the stage applies them to every inner reader, profile and regime; for the two
+other inner readers that is an assumption. The cost model still has two shapes of
+passage session, the reader's calls alone or followed by one call that reads the rest
+of the file, so a further read that is not the rest of the file is either ignored or
+priced as the rest. The intervals resample the test documents and do not include the
+uncertainty of the rates; the corners give a rough view of it. Costs are predictions
+from the cost model at list prices, not metered bills.
 
 ## Test
 
