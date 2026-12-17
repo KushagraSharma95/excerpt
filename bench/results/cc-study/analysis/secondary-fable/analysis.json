@@ -1,0 +1,322 @@
+{
+ "B1": {
+  "by_arm": {
+   "nodes": {
+    "entries": 87,
+    "sessions": 60,
+    "share_true": 1.0,
+    "true": 87
+   },
+   "whole": {
+    "entries": 60,
+    "sessions": 60,
+    "share_true": 1.0,
+    "true": 60
+   }
+  },
+  "entries": 147,
+  "false_sessions": [],
+  "sessions": 120,
+  "share_true": 1.0,
+  "true": 147
+ },
+ "B2": {
+  "C": {
+   "measured_zero": 0,
+   "median_abs_error": 0.126811,
+   "median_abs_error_by_arm": {
+    "nodes": 0.330218,
+    "whole": 0.040754
+   },
+   "median_abs_error_by_stratum": {
+    "0": 0.136432,
+    "1": 0.090052,
+    "2": 0.134964
+   },
+   "median_abs_error_nodes_by_offline_hit": {
+    "offline_hit": 0.330218,
+    "offline_miss": 0.32806
+   },
+   "pairs": 60,
+   "pass": false,
+   "right": 40,
+   "sign_right": 0.666667,
+   "sign_right_interval": [
+    0.542373,
+    0.789474
+   ],
+   "wrong": 20,
+   "zero": 0
+  },
+  "M": {
+   "measured_zero": 0,
+   "median_abs_error": 0.072927,
+   "median_abs_error_by_arm": {
+    "nodes": 0.136619,
+    "whole": 0.040754
+   },
+   "median_abs_error_by_stratum": {
+    "0": 0.07916,
+    "1": 0.072927,
+    "2": 0.068061
+   },
+   "median_abs_error_nodes_by_offline_hit": {
+    "offline_hit": 0.136084,
+    "offline_miss": 0.150255
+   },
+   "pairs": 60,
+   "pass": false,
+   "right": 40,
+   "sign_right": 0.666667,
+   "sign_right_interval": [
+    0.540984,
+    0.783333
+   ],
+   "wrong": 20,
+   "zero": 0
+  }
+ },
+ "B3": {
+  "first_read_whole": 0,
+  "further_read": {
+   "difference": 0.531136,
+   "evaluable": true,
+   "hit_events": 9,
+   "hits": 39,
+   "left_out": 0,
+   "lower_97_5": 0.302208,
+   "miss_events": 16,
+   "misses": 21,
+   "pass": true,
+   "rate_hit": 0.230769,
+   "rate_hit_interval": [
+    0.126458,
+    0.383363
+   ],
+   "rate_miss": 0.761905,
+   "rate_miss_interval": [
+    0.549088,
+    0.89372
+   ]
+  },
+  "no_first_read": 0,
+  "no_judgement": 0,
+  "sessions": 60,
+  "whole_by_end": {
+   "difference": 0.413919,
+   "evaluable": true,
+   "hit_events": 8,
+   "hits": 39,
+   "left_out": 0,
+   "lower_97_5": 0.140512,
+   "miss_events": 13,
+   "misses": 21,
+   "pass": true,
+   "rate_hit": 0.205128,
+   "rate_hit_interval": [
+    0.107797,
+    0.35534
+   ],
+   "rate_miss": 0.619048,
+   "rate_miss_interval": [
+    0.408787,
+    0.79249
+   ]
+  }
+ },
+ "B4": {
+  "by_live_first_hit": {
+   "live_hit": {
+    "difference": 0.412821,
+    "interval": [
+     -1.150507,
+     1.825755
+    ],
+    "pairs": 39
+   },
+   "live_miss": {
+    "difference": 2.900476,
+    "interval": [
+     -0.551429,
+     7.341905
+    ],
+    "pairs": 21
+   },
+   "no_judgement": 0
+  },
+  "by_offline_hit": {
+   "offline_hit": {
+    "difference": 0.87875,
+    "interval": [
+     -0.930975,
+     2.499098
+    ],
+    "pairs": 32
+   },
+   "offline_miss": {
+    "difference": 1.746071,
+    "interval": [
+     -0.989333,
+     5.426207
+    ],
+    "pairs": 28
+   }
+  },
+  "by_stratum": {
+   "0": {
+    "difference": -0.2615,
+    "interval": [
+     -3.309571,
+     2.991579
+    ],
+    "pairs": 20
+   },
+   "1": {
+    "difference": 0.3355,
+    "interval": [
+     0.0,
+     0.862105
+    ],
+    "pairs": 20
+   },
+   "2": {
+    "difference": 3.7765,
+    "interval": [
+     0.24665,
+     8.192141
+    ],
+    "pairs": 20
+   }
+  },
+  "claim_allowed": false,
+  "difference": 1.2835,
+  "equal_within_3": false,
+  "interval": [
+   -0.422842,
+   3.285928
+  ],
+  "mean_nodes": 61.545,
+  "mean_whole": 60.2615,
+  "pairs": 60,
+  "secondary_f1_full": {
+   "difference": 0.15,
+   "interval": [
+    -1.175973,
+    1.411766
+   ],
+   "pairs": 60
+  }
+ },
+ "description": {
+  "agreement": {
+   "live_hit_offline_hit": 30,
+   "live_hit_offline_miss": 9,
+   "live_miss_offline_hit": 2,
+   "live_miss_offline_miss": 19
+  },
+  "call1_cached_share": 1.0,
+  "calls": {
+   "nodes": [
+    [
+     2,
+     35
+    ],
+    [
+     3,
+     23
+    ],
+    [
+     4,
+     2
+    ]
+   ],
+   "whole": [
+    [
+     2,
+     60
+    ]
+   ]
+  },
+  "complete_pairs": 60,
+  "cost_ratio_left_out": 0,
+  "foreign": 0,
+  "mean_cost": {
+   "nodes": {
+    "0": 7185.93125,
+    "1": 7879.12375,
+    "2": 9723.1975,
+    "all": 8262.750833
+   },
+   "whole": {
+    "0": 8034.3525,
+    "1": 11637.4125,
+    "2": 15845.07875,
+    "all": 11838.947917
+   }
+  },
+  "median_cost_ratio": 0.595962,
+  "missing": 0,
+  "no_first_read": {
+   "nodes": 0,
+   "whole": 0
+  },
+  "nodes_cheaper_share": 0.666667,
+  "planned_pairs": 60,
+  "priced_from_calls": 0,
+  "sessions": {
+   "ok": {
+    "nodes": 60,
+    "whole": 60
+   }
+  },
+  "tool_sequences": {
+   "nodes": [
+    [
+     "read_file",
+     35
+    ],
+    [
+     "read_file,read_file",
+     4
+    ],
+    [
+     "read_file,read_file,read_more",
+     2
+    ],
+    [
+     "read_file,read_more",
+     19
+    ]
+   ],
+   "whole": [
+    [
+     "read_file",
+     60
+    ]
+   ]
+  },
+  "total": {
+   "profile": "fable-5.2",
+   "units": 1206101.925,
+   "usd": 9.648815
+  },
+  "usable": {
+   "ok": {
+    "nodes": 60,
+    "whole": 60
+   }
+  }
+ },
+ "export_sha256": [
+  "86ed79eb3a45d8c51b367a8bbdc46635ddc55e4d40b4f77dfcd8690cbfdf33e7"
+ ],
+ "instructions": "neutral",
+ "kind": "secondary",
+ "manifest_sha256": "691b6895b0b8d3649a49023079372421992d1f7edaa9f8dad3ef493d132afd01",
+ "model": "claude-fable-5-2",
+ "params_instructions": "neutral",
+ "plan_sha256": "9ea10986e55dec4666c4e174da933040292d49c874de3c90f38831bce9de7d8e",
+ "profile": "fable-5.2",
+ "resamples": 10000,
+ "seed": 20261215
+}

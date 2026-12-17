@@ -2180,10 +2180,15 @@ each pushed before its plan ran:
 | --- | --- | --- | --- | --- |
 | `exploratory.plan` | 150 | 101, 148 | `def415ce6d60678b9bee77be4a4dbce2c08a55b4fe74dc2fdcf25f91a49d4555` | `27c8a167f73faa641ed9f511e39470b3dc5353fc856e87edef585fa0ba169879` |
 | `main.plan` | 960 | 653, 952 | `ba75a8250c3ca4d51da788f47e66bcff558951a19d684749c024a306f0f07b12` | `ccf3babd301c96839aa7fda6fb0f10fe8bdf484ff897390468df00d596f752b4` |
+| `secondary-sonnet.plan` | 60 | 32, 60 | `35c2d871910ac669d547b15a4c2e32761f7927a5905b6ea176c39381f99a008f` | `383898b218410aa9109e5cabf8c780b4c1410c238c4dd83e3dfdd63097c0209c` |
+| `secondary-opus.plan` | 60 | 32, 60 | `d7e27c2e52fdb0a71b3aea1f12d59664a74e183d061ac38201856cfc5e391439` | `017b29ff7505cfbf187ad83f4c2293b29ff87b11da0e272321ae5c2d81609ff8` |
+| `secondary-fable.plan` | 60 | 32, 60 | `167fb74f2c1a2c81bfb00b87f6056f486454c80d93619d30587f9c3868eeb6f0` | `691b6895b0b8d3649a49023079372421992d1f7edaa9f8dad3ef493d132afd01` |
 
 The predictions of the exploratory plan use the constants of the neutral
-instructions (note 4 of the addendum). When these files were pushed, no session had
-run on a test question.
+instructions (note 4 of the addendum). When the first two were pushed, no session had
+run on a test question. Those of the three secondary plans use each model's own
+constants (see The samples of the other models) and were pushed on 17 December
+2026, each before the first session of its plan.
 
 The exploratory run (17 December 2026, agent version 2.1.326): the 150 calibration
 questions again, with the instructions `urged`, 300 sessions, all with the status
@@ -2294,6 +2299,113 @@ below compares two totals of session costs.
   the better of the two. At the context 0 the same formulas put `always nodes` at
   9,676 units per pair in the scenario `main` and at 9,238 in the scenario `measured`,
   where the sessions measured 9,819. Nothing was measured at a larger context.
+
+**The samples of the other models.** The addendum gives Claude Sonnet 5.5, Claude
+Opus 5.5 and Claude Fable 5.2 a smaller sample each, reported with intervals and
+without a verdict: the bars are read on Haiku. On 17 December 2026 one chain of
+commands ran the three in rising order of price, in 36 minutes. For each model it
+checked that the agent's version was 2.1.326, ran one smoke session, which enters
+nothing, and the 30 sessions of the calibration plan, made the constants and the
+predictions, pushed them, and only then ran the 120 sessions of the secondary plan.
+Every run had the ceiling of 40% of the weekly allowance and its own spending
+ceiling, and none reached either. All 450 sessions have the status `ok`, and none
+has a flag or a call to a second model. Together they are worth 21.31 USD at the
+list prices.
+
+| Plan | Sessions | Worth at the list price | SHA-256 of the export lines in `exports/` |
+| --- | --- | --- | --- |
+| `calibration-sonnet.plan` | 30 | 0.66 USD | `6fd2d7796cad9f4a3deec5531d2019b6d93c5c3a7346a626c49ff11123bb0293` |
+| `secondary-sonnet.plan` | 120 | 2.19 USD | `ea7e1d187c01e70d9ccf6695c108ce2983daaae4a3b910d615218325db2d606b` |
+| `calibration-opus.plan` | 30 | 1.33 USD | `25addfa420a8bece30bb5625a16ffc31d72c22a61eac6750b7093cbfb5634709` |
+| `secondary-opus.plan` | 120 | 4.83 USD | `eac5e1704a85220d3515118ede97789854c986f2b05ae31d21c66afc9dddd80d` |
+| `calibration-fable.plan` | 30 | 2.65 USD | `de9a6d58813b078115d5dc98304ca1144db54aa457d15858014c4cf036eb7bfd` |
+| `secondary-fable.plan` | 120 | 9.65 USD | `86ed79eb3a45d8c51b367a8bbdc46635ddc55e4d40b4f77dfcd8690cbfdf33e7` |
+
+The constants are `params/sonnet.json` (SHA-256
+`4accde3490b6fea9fd638f2b4da63aa5acc2881a05929062d160b18bd70e002a`), `params/opus.json`
+(`93cb874c21a46a0129dd31f26936099205d04a3b203db523a7d1f5ed87b7ce16`) and
+`params/fable.json`
+(`277250f52a275f81b1c1e6aa3cc90484d2dc1b86a336b49bb211660600c9875c`). Each rests on 15
+pairs, of which the offline table counts 11 as hits and 4 as misses, so the two
+shares of reading again come from very few sessions (after a hit and after a miss:
+0.0% and 50.0% for Sonnet, 9.1% and 25.0% for Opus, 18.2% and 50.0% for Fable).
+`cc params` and `cc predict`, run again from the commit that was public before the
+chain started, give the same constants and predictions byte for byte on Python 3.9
+and 3.13.
+
+`cc analyse` computed `analysis/secondary-sonnet/`, `analysis/secondary-opus/` and
+`analysis/secondary-fable/` (`analysis.json`, SHA-256
+`2c59be70d7720a1c8f37a469eeab75f587136539b65ba11416c5490ab2e722f3`,
+`3645010ecb70f3196bb9283e54a3622628e78670988b3c48aa9843c4446f8edd` and
+`601e236d961e5690e86366d64e519f1aaa66884ee666f84b0556df99a7b45892`), the same byte for
+byte on Python 3.9 and 3.13. All 60 pairs of each sample are complete. The analysis
+files print `passed` or `failed` against the bars of the main run; for these samples
+those words are no verdict. The intervals resample the 54 documents of the 60 pairs.
+
+| Measure | Sonnet 5.5 | Opus 5.5 | Fable 5.2 |
+| --- | --- | --- | --- |
+| B1: cache identity entries in the 120 sessions | 131, all true | 144, all true | 147, all true |
+| B2, prediction M: cheaper arm named right | 37 of 60 pairs, 61.7% (95% interval 50.0% to 73.2%) | 38, 63.3% (50.8% to 75.4%) | 40, 66.7% (54.1% to 78.3%) |
+| B2, prediction M: median error of the predicted session cost | 6.9% | 8.4% | 7.3% |
+| B2, prediction C: cheaper arm named right | 51 of 60 pairs, 85.0% (76.3% to 93.2%) | 42, 70.0% (57.4% to 82.1%) | 40, 66.7% (54.2% to 78.9%) |
+| B2, prediction C: median error | 7.6% | 10.6% | 12.7% |
+| B3: whole file by the end after a first read that missed the evidence | 4 of 12, 33.3% | 2 of 11, 18.2% | 13 of 21, 61.9% |
+| B3: after a first read that held it | 5 of 48, 10.4% | 12 of 49, 24.5% | 8 of 39, 20.5% |
+| B3: difference, with the 2.5th percentile of the bootstrap | 22.9 points, -5.1 | -6.3 points, -29.8 | 41.4 points, 14.1 |
+| B4: F1 x 100 of the final line, `whole` and `nodes` | 53.05 and 54.40 | 57.48 and 58.21 | 60.26 and 61.55 |
+| B4: difference | 1.35 points (-2.88 to 6.52) | 0.74 points (-2.60 to 3.59) | 1.28 points (-0.42 to 3.29) |
+
+- With 60 pairs no sample can carry the claim of equal answers, which needs 870. By
+  B4's secondary score, the F1 of the full answer, the differences are 0.51 points
+  (interval -1.49 to 2.48), 0.81 (-0.47 to 2.07) and 0.15 (-1.18 to 1.41).
+- A further read of any kind followed 33.3% of the first reads that missed the
+  evidence and 14.6% of those that held it for Sonnet, 54.5% and 30.6% for Opus and
+  76.2% and 23.1% for Fable. In every session the first call read the whole shared
+  prefix from the cache.
+
+`cc picks` computed `picks/secondary-sonnet/`, `picks/secondary-opus/` and
+`picks/secondary-fable/` from the same export lines, predictions and constants
+(`picks.json`, SHA-256
+`2051da8f29145f6b209adbd61d7e3c34e49989ac52d8b1a0fc9d4cdfcb39eb96`,
+`2ec37dfa6026178779429a0946fb2b2b5b73bfc170885db5f07945e0d31e48c8` and
+`4423a074d47fc80b9c6beb1f8d106e0204408f02e54cab826ec80c1e8202bd02`), the same byte for
+byte on both Python versions. As for the main run, every analysis in these files was
+chosen after sessions had been seen, nothing in them has a bar, and a cost
+percentage compares two totals of session costs. In the order Sonnet, Opus, Fable:
+
+- `nodes` was the cheaper arm in 51, 42 and 40 of the 60 pairs. `always nodes` cost
+  6,485, 7,959 and 8,263 units per pair and `always whole` 11,785, 12,168 and 11,839,
+  so the sessions that started from the top 4 sections cost 45.0% less on average
+  (interval 38.2% to 51.0%), 34.6% less (25.1% to 43.3%) and 30.2% less (21.4% to
+  38.5%), on the session's cost, with the agent free to read more. A unit is priced
+  by each model's own list price.
+- Prediction C calls for `nodes` in all 60 pairs of every sample, so it is the
+  constant guess that `nodes` is the cheaper arm. Prediction M calls for `nodes` in
+  the 32 pairs that the offline table counts as hits. M minus the guess is -23.33
+  points (interval -38.33 to -8.47), -6.67 (-25.00 to 10.53) and 0.00 (-18.03 to
+  17.46): in no sample does M name the cheaper arm more often than the guess, and in
+  the sample of Sonnet it does so less often. Following M cost 31.2% more than `always
+  nodes` (interval 16.4% to 49.0%), 18.9% more (5.5% to 36.3%) and 10.9% more (0.9% to
+  23.3%).
+- The size rule of the offline test starts no question of any sample from the whole
+  file, so here it is `always nodes`, and these sessions do not test its switch
+  either. The smallest file of the 60 questions has 2,947 tokens.
+- The session of `nodes` had the whole file by its end in 9, 14 and 21 of the 60
+  pairs, and it was the cheaper one in 0, 0 and 1 of those and in 51 of 51, 42 of 46
+  and 39 of 39 of the others.
+- The totals that prediction M gives for the sessions of `whole` are 1.6%, 1.7% and
+  0.7% above the measured ones, and those for `nodes` 37.5%, 17.1% and 8.8% above: M
+  charges the rest of the file after each of the 28 offline misses, and by the end
+  the whole file had been delivered after 7, 9 and 15 of them.
+- The same 60 questions are the first of the main plan. Counted from
+  `exports/main.jsonl`, the sessions of Claude Haiku 5.5 on them had `nodes` as the
+  cheaper arm in 31 pairs and cost 11,043 units per pair against 12,881 for `whole`,
+  14.3% less; the session of `nodes` had the whole file by its end in 28 of the 60.
+  Over the four models the order of the cost differences is the order of these
+  counts (9, 14, 21 and 28).
+- Each sample is one run of 60 pairs with one model, and its intervals are wide. The
+  samples show the direction of the main run on three more models; they are not a
+  test of it.
 
 **The offline results with the measured rates.** The frozen plan says that B3
 measures how far real behaviour is from the main scenario of the cost model, in which

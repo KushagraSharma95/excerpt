@@ -1,0 +1,322 @@
+{
+ "B1": {
+  "by_arm": {
+   "nodes": {
+    "entries": 84,
+    "sessions": 60,
+    "share_true": 1.0,
+    "true": 84
+   },
+   "whole": {
+    "entries": 60,
+    "sessions": 60,
+    "share_true": 1.0,
+    "true": 60
+   }
+  },
+  "entries": 144,
+  "false_sessions": [],
+  "sessions": 120,
+  "share_true": 1.0,
+  "true": 144
+ },
+ "B2": {
+  "C": {
+   "measured_zero": 0,
+   "median_abs_error": 0.106194,
+   "median_abs_error_by_arm": {
+    "nodes": 0.307348,
+    "whole": 0.050349
+   },
+   "median_abs_error_by_stratum": {
+    "0": 0.178929,
+    "1": 0.086601,
+    "2": 0.081715
+   },
+   "median_abs_error_nodes_by_offline_hit": {
+    "offline_hit": 0.263993,
+    "offline_miss": 0.412185
+   },
+   "pairs": 60,
+   "pass": false,
+   "right": 42,
+   "sign_right": 0.7,
+   "sign_right_interval": [
+    0.57377,
+    0.821429
+   ],
+   "wrong": 18,
+   "zero": 0
+  },
+  "M": {
+   "measured_zero": 0,
+   "median_abs_error": 0.083503,
+   "median_abs_error_by_arm": {
+    "nodes": 0.222763,
+    "whole": 0.050349
+   },
+   "median_abs_error_by_stratum": {
+    "0": 0.094973,
+    "1": 0.07979,
+    "2": 0.062809
+   },
+   "median_abs_error_nodes_by_offline_hit": {
+    "offline_hit": 0.174106,
+    "offline_miss": 0.728308
+   },
+   "pairs": 60,
+   "pass": false,
+   "right": 38,
+   "sign_right": 0.633333,
+   "sign_right_interval": [
+    0.508197,
+    0.754098
+   ],
+   "wrong": 22,
+   "zero": 0
+  }
+ },
+ "B3": {
+  "first_read_whole": 0,
+  "further_read": {
+   "difference": 0.239332,
+   "evaluable": true,
+   "hit_events": 15,
+   "hits": 49,
+   "left_out": 0,
+   "lower_97_5": -0.096317,
+   "miss_events": 6,
+   "misses": 11,
+   "pass": false,
+   "rate_hit": 0.306122,
+   "rate_hit_interval": [
+    0.195155,
+    0.445279
+   ],
+   "rate_miss": 0.545455,
+   "rate_miss_interval": [
+    0.280092,
+    0.787287
+   ]
+  },
+  "no_first_read": 0,
+  "no_judgement": 0,
+  "sessions": 60,
+  "whole_by_end": {
+   "difference": -0.06308,
+   "evaluable": true,
+   "hit_events": 12,
+   "hits": 49,
+   "left_out": 0,
+   "lower_97_5": -0.297872,
+   "miss_events": 2,
+   "misses": 11,
+   "pass": false,
+   "rate_hit": 0.244898,
+   "rate_hit_interval": [
+    0.146023,
+    0.380863
+   ],
+   "rate_miss": 0.181818,
+   "rate_miss_interval": [
+    0.051368,
+    0.476981
+   ]
+  }
+ },
+ "B4": {
+  "by_live_first_hit": {
+   "live_hit": {
+    "difference": 2.781633,
+    "interval": [
+     0.039384,
+     6.353779
+    ],
+    "pairs": 49
+   },
+   "live_miss": {
+    "difference": -8.37,
+    "interval": [
+     -22.158182,
+     1.040909
+    ],
+    "pairs": 11
+   },
+   "no_judgement": 0
+  },
+  "by_offline_hit": {
+   "offline_hit": {
+    "difference": 2.283125,
+    "interval": [
+     -0.256871,
+     5.473881
+    ],
+    "pairs": 32
+   },
+   "offline_miss": {
+    "difference": -1.029643,
+    "interval": [
+     -7.330428,
+     3.839337
+    ],
+    "pairs": 28
+   }
+  },
+  "by_stratum": {
+   "0": {
+    "difference": 2.6635,
+    "interval": [
+     -0.077214,
+     5.683842
+    ],
+    "pairs": 20
+   },
+   "1": {
+    "difference": -0.2525,
+    "interval": [
+     -2.125789,
+     1.242105
+    ],
+    "pairs": 20
+   },
+   "2": {
+    "difference": -0.1995,
+    "interval": [
+     -9.412567,
+     7.39478
+    ],
+    "pairs": 20
+   }
+  },
+  "claim_allowed": false,
+  "difference": 0.737167,
+  "equal_within_3": false,
+  "interval": [
+   -2.60154,
+   3.589706
+  ],
+  "mean_nodes": 58.212667,
+  "mean_whole": 57.4755,
+  "pairs": 60,
+  "secondary_f1_full": {
+   "difference": 0.8075,
+   "interval": [
+    -0.46559,
+    2.072676
+   ],
+   "pairs": 60
+  }
+ },
+ "description": {
+  "agreement": {
+   "live_hit_offline_hit": 32,
+   "live_hit_offline_miss": 17,
+   "live_miss_offline_hit": 0,
+   "live_miss_offline_miss": 11
+  },
+  "call1_cached_share": 1.0,
+  "calls": {
+   "nodes": [
+    [
+     2,
+     39
+    ],
+    [
+     3,
+     18
+    ],
+    [
+     4,
+     3
+    ]
+   ],
+   "whole": [
+    [
+     2,
+     60
+    ]
+   ]
+  },
+  "complete_pairs": 60,
+  "cost_ratio_left_out": 0,
+  "foreign": 0,
+  "mean_cost": {
+   "nodes": {
+    "0": 6979.1575,
+    "1": 7812.31,
+    "2": 9086.8425,
+    "all": 7959.436667
+   },
+   "whole": {
+    "0": 8231.595,
+    "1": 12037.4425,
+    "2": 16236.1775,
+    "all": 12168.405
+   }
+  },
+  "median_cost_ratio": 0.576555,
+  "missing": 0,
+  "no_first_read": {
+   "nodes": 0,
+   "whole": 0
+  },
+  "nodes_cheaper_share": 0.7,
+  "planned_pairs": 60,
+  "priced_from_calls": 0,
+  "sessions": {
+   "ok": {
+    "nodes": 60,
+    "whole": 60
+   }
+  },
+  "tool_sequences": {
+   "nodes": [
+    [
+     "read_file",
+     39
+    ],
+    [
+     "read_file,read_file",
+     7
+    ],
+    [
+     "read_file,read_file,read_more",
+     3
+    ],
+    [
+     "read_file,read_more",
+     11
+    ]
+   ],
+   "whole": [
+    [
+     "read_file",
+     60
+    ]
+   ]
+  },
+  "total": {
+   "profile": "opus-5.5",
+   "units": 1207670.5,
+   "usd": 4.830682
+  },
+  "usable": {
+   "ok": {
+    "nodes": 60,
+    "whole": 60
+   }
+  }
+ },
+ "export_sha256": [
+  "eac5e1704a85220d3515118ede97789854c986f2b05ae31d21c66afc9dddd80d"
+ ],
+ "instructions": "neutral",
+ "kind": "secondary",
+ "manifest_sha256": "017b29ff7505cfbf187ad83f4c2293b29ff87b11da0e272321ae5c2d81609ff8",
+ "model": "claude-opus-5-5",
+ "params_instructions": "neutral",
+ "plan_sha256": "c645b464187ca2a4cb93c971501d02b7dd33c1d43580640468d7bd1a163831b5",
+ "profile": "opus-5.5",
+ "resamples": 10000,
+ "seed": 20261215
+}

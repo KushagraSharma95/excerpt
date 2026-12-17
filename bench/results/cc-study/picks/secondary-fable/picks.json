@@ -1,0 +1,888 @@
+{
+ "break_even": {
+  "above": [
+   {
+    "above": 0.3,
+    "questions": 60
+   },
+   {
+    "above": 0.4,
+    "questions": 60
+   },
+   {
+    "above": 0.5,
+    "questions": 60
+   },
+   {
+    "above": 0.6,
+    "questions": 60
+   },
+   {
+    "above": 0.7,
+    "questions": 58
+   },
+   {
+    "above": 0.8,
+    "questions": 45
+   },
+   {
+    "above": 0.9,
+    "questions": 18
+   }
+  ],
+  "calibration_miss_rate": 0.391242,
+  "group_miss_rate_max": 0.481132,
+  "group_miss_rate_min": 0.289855,
+  "largest": 0.929809,
+  "percentiles": [
+   {
+    "percentile": 1,
+    "value": 0.640764
+   },
+   {
+    "percentile": 5,
+    "value": 0.744735
+   },
+   {
+    "percentile": 25,
+    "value": 0.800582
+   },
+   {
+    "percentile": 50,
+    "value": 0.859545
+   },
+   {
+    "percentile": 75,
+    "value": 0.90747
+   },
+   {
+    "percentile": 95,
+    "value": 0.92302
+   },
+   {
+    "percentile": 99,
+    "value": 0.928931
+   }
+  ],
+  "questions": 60,
+  "smallest": 0.610517,
+  "undefined": 0
+ },
+ "calibration_sha256": "c4a731f613836a8a82951d5b102eef003b735143335468eb252f6933eca64fe1",
+ "checks": {
+  "forecast_at_0": {
+   "equal": true,
+   "nodes": {
+    "M": 8988.0765,
+    "forecast": 8988.0765
+   },
+   "whole": {
+    "M": 11919.238333,
+    "forecast": 11919.238333
+   }
+  },
+  "predicted_values": 240
+ },
+ "contexts": [
+  0,
+  20000,
+  50000,
+  100000,
+  150000
+ ],
+ "endings": {
+  "groups": {
+   "not_whole_by_end": {
+    "mean_nodes": 6296.540385,
+    "mean_whole": 12562.682051,
+    "nodes_cheaper": 39,
+    "nodes_over_whole": -0.49879,
+    "pairs": 39
+   },
+   "whole_by_end": {
+    "mean_nodes": 11914.284524,
+    "mean_whole": 10494.870238,
+    "nodes_cheaper": 1,
+    "nodes_over_whole": 0.135248,
+    "pairs": 21
+   }
+  },
+  "offline": {
+   "hit": {
+    "not_whole_by_end": 26,
+    "whole_by_end": 6
+   },
+   "miss": {
+    "not_whole_by_end": 13,
+    "whole_by_end": 15
+   }
+  },
+  "rates": {
+   "offline_hit": {
+    "interval": [
+     0.088895,
+     0.353092
+    ],
+    "rate": 0.1875,
+    "sessions": 32,
+    "whole_by_end": 6
+   },
+   "offline_miss": {
+    "interval": [
+     0.358127,
+     0.704684
+    ],
+    "rate": 0.535714,
+    "sessions": 28,
+    "whole_by_end": 15
+   }
+  }
+ },
+ "export_sha256": [
+  "86ed79eb3a45d8c51b367a8bbdc46635ddc55e4d40b4f77dfcd8690cbfdf33e7"
+ ],
+ "forecast": [
+  {
+   "context": 0,
+   "main": {
+    "always_nodes": 8988.072917,
+    "always_whole": 11919.233333,
+    "best start per question": {
+     "mean": 8567.483333,
+     "over_better": -0.046794
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.245919,
+    "size rule": {
+     "mean": 8988.072917,
+     "over_better": 0.0
+    },
+    "size rule, told the shares": {
+     "mean": 8988.072917,
+     "over_better": 0.0
+    }
+   },
+   "measured": {
+    "always_nodes": 8249.785893,
+    "always_whole": 11919.233333,
+    "best start per question": {
+     "mean": 8249.785893,
+     "over_better": 0.0
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.307859,
+    "size rule": {
+     "mean": 8249.785893,
+     "over_better": 0.0
+    },
+    "size rule, told the shares": {
+     "mean": 8249.785893,
+     "over_better": 0.0
+    }
+   },
+   "prefix_read": 3899.0,
+   "whole_starts": {
+    "size rule": 0,
+    "size rule, told the shares": 0
+   }
+  },
+  {
+   "context": 20000,
+   "main": {
+    "always_nodes": 10221.40625,
+    "always_whole": 12919.233333,
+    "best start per question": {
+     "mean": 9567.483333,
+     "over_better": -0.063976
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.208823,
+    "size rule": {
+     "mean": 10221.40625,
+     "over_better": 0.0
+    },
+    "size rule, told the shares": {
+     "mean": 10221.40625,
+     "over_better": 0.0
+    }
+   },
+   "measured": {
+    "always_nodes": 9424.785893,
+    "always_whole": 12919.233333,
+    "best start per question": {
+     "mean": 9424.785893,
+     "over_better": 0.0
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.270484,
+    "size rule": {
+     "mean": 9424.785893,
+     "over_better": 0.0
+    },
+    "size rule, told the shares": {
+     "mean": 9424.785893,
+     "over_better": 0.0
+    }
+   },
+   "prefix_read": 23899.0,
+   "whole_starts": {
+    "size rule": 0,
+    "size rule, told the shares": 0
+   }
+  },
+  {
+   "context": 50000,
+   "main": {
+    "always_nodes": 12071.40625,
+    "always_whole": 14419.233333,
+    "best start per question": {
+     "mean": 11067.483333,
+     "over_better": -0.083165
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.162826,
+    "size rule": {
+     "mean": 12071.40625,
+     "over_better": 0.0
+    },
+    "size rule, told the shares": {
+     "mean": 12071.40625,
+     "over_better": 0.0
+    }
+   },
+   "measured": {
+    "always_nodes": 11187.285893,
+    "always_whole": 14419.233333,
+    "best start per question": {
+     "mean": 11181.760744,
+     "over_better": -0.000494
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.224141,
+    "size rule": {
+     "mean": 11187.285893,
+     "over_better": 0.0
+    },
+    "size rule, told the shares": {
+     "mean": 11187.285893,
+     "over_better": 0.0
+    }
+   },
+   "prefix_read": 53899.0,
+   "whole_starts": {
+    "size rule": 0,
+    "size rule, told the shares": 0
+   }
+  },
+  {
+   "context": 100000,
+   "main": {
+    "always_nodes": 15154.739583,
+    "always_whole": 16919.233333,
+    "best start per question": {
+     "mean": 13567.483333,
+     "over_better": -0.104737
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.104289,
+    "size rule": {
+     "mean": 15154.739583,
+     "over_better": 0.0
+    },
+    "size rule, told the shares": {
+     "mean": 15154.739583,
+     "over_better": 0.0
+    }
+   },
+   "measured": {
+    "always_nodes": 14124.785893,
+    "always_whole": 16919.233333,
+    "best start per question": {
+     "mean": 14023.542812,
+     "over_better": -0.007168
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.165164,
+    "size rule": {
+     "mean": 14124.785893,
+     "over_better": 0.0
+    },
+    "size rule, told the shares": {
+     "mean": 14124.785893,
+     "over_better": 0.0
+    }
+   },
+   "prefix_read": 103899.0,
+   "whole_starts": {
+    "size rule": 0,
+    "size rule, told the shares": 0
+   }
+  },
+  {
+   "context": 150000,
+   "main": {
+    "always_nodes": 18238.072917,
+    "always_whole": 19419.233333,
+    "best start per question": {
+     "mean": 16067.483333,
+     "over_better": -0.119014
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.060824,
+    "size rule": {
+     "mean": 18207.47,
+     "over_better": -0.001678
+    },
+    "size rule, told the shares": {
+     "mean": 18284.322917,
+     "over_better": 0.002536
+    }
+   },
+   "measured": {
+    "always_nodes": 17062.285893,
+    "always_whole": 19419.233333,
+    "best start per question": {
+     "mean": 16806.075699,
+     "over_better": -0.015016
+    },
+    "better": "nodes",
+    "nodes_over_whole": -0.121372,
+    "size rule": {
+     "mean": 17068.483534,
+     "over_better": 0.000363
+    },
+    "size rule, told the shares": {
+     "mean": 17085.444174,
+     "over_better": 0.001357
+    }
+   },
+   "prefix_read": 153899.0,
+   "whole_starts": {
+    "size rule": 2,
+    "size rule, told the shares": 1
+   }
+  }
+ ],
+ "guess": {
+  "arms": {
+   "nodes": {
+    "interval": [
+     0.542373,
+     0.789474
+    ],
+    "right": 40,
+    "share": 0.666667
+   },
+   "whole": {
+    "interval": [
+     0.210526,
+     0.457627
+    ],
+    "right": 20,
+    "share": 0.333333
+   }
+  },
+  "best": "nodes",
+  "predictions": {
+   "C": {
+    "calls": {
+     "neither": 0,
+     "nodes": 60,
+     "whole": 0
+    },
+    "differs": {
+     "best_right": 0,
+     "pairs": 0,
+     "prediction_right": 0
+    },
+    "interval": [
+     0.542373,
+     0.789474
+    ],
+    "minus_best": 0.0,
+    "minus_best_interval": [
+     0.0,
+     0.0
+    ],
+    "right": 40,
+    "share": 0.666667
+   },
+   "M": {
+    "calls": {
+     "neither": 0,
+     "nodes": 32,
+     "whole": 28
+    },
+    "differs": {
+     "best_right": 14,
+     "pairs": 28,
+     "prediction_right": 14
+    },
+    "interval": [
+     0.540984,
+     0.783333
+    ],
+    "minus_best": 0.0,
+    "minus_best_interval": [
+     -0.180328,
+     0.174603
+    ],
+    "right": 40,
+    "share": 0.666667
+   }
+  }
+ },
+ "instructions": "neutral",
+ "kind": "secondary",
+ "manifest_sha256": "691b6895b0b8d3649a49023079372421992d1f7edaa9f8dad3ef493d132afd01",
+ "model": "claude-fable-5-2",
+ "pairs": {
+  "complete": 60,
+  "documents": 54,
+  "planned": 60,
+  "ties": 0
+ },
+ "params_sha256": "277250f52a275f81b1c1e6aa3cc90484d2dc1b86a336b49bb211660600c9875c",
+ "picks": [
+  {
+   "against_nodes": {
+    "interval": [
+     0.272375,
+     0.626348
+    ],
+    "ratio": 0.43281
+   },
+   "against_whole": {
+    "interval": [
+     0.0,
+     0.0
+    ],
+    "ratio": 0.0
+   },
+   "cheaper_arm": 20,
+   "mean": 11838.947917,
+   "name": "always whole",
+   "over_hindsight": {
+    "interval": [
+     0.374204,
+     0.704684
+    ],
+    "ratio": 0.525941
+   },
+   "whole": 60
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     0.0,
+     0.0
+    ],
+    "ratio": 0.0
+   },
+   "against_whole": {
+    "interval": [
+     -0.385126,
+     -0.214068
+    ],
+    "ratio": -0.302071
+   },
+   "cheaper_arm": 40,
+   "mean": 8262.750833,
+   "name": "always nodes",
+   "over_hindsight": {
+    "interval": [
+     0.038652,
+     0.092145
+    ],
+    "ratio": 0.064999
+   },
+   "whole": 0
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     -0.084371,
+     -0.037214
+    ],
+    "ratio": -0.061032
+   },
+   "against_whole": {
+    "interval": [
+     -0.413381,
+     -0.272306
+    ],
+    "ratio": -0.344667
+   },
+   "cheaper_arm": 60,
+   "mean": 7758.458333,
+   "name": "hindsight",
+   "over_hindsight": {
+    "interval": [
+     0.0,
+     0.0
+    ],
+    "ratio": 0.0
+   },
+   "whole": 20
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     0.009037,
+     0.232986
+    ],
+    "ratio": 0.10882
+   },
+   "against_whole": {
+    "interval": [
+     -0.310639,
+     -0.147805
+    ],
+    "ratio": -0.226122
+   },
+   "cheaper_arm": 40,
+   "mean": 9161.905,
+   "name": "follows M",
+   "over_hindsight": {
+    "interval": [
+     0.085323,
+     0.298819
+    ],
+    "ratio": 0.180892
+   },
+   "whole": 28
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     0.0,
+     0.0
+    ],
+    "ratio": 0.0
+   },
+   "against_whole": {
+    "interval": [
+     -0.385126,
+     -0.214068
+    ],
+    "ratio": -0.302071
+   },
+   "cheaper_arm": 40,
+   "mean": 8262.750833,
+   "name": "follows C",
+   "over_hindsight": {
+    "interval": [
+     0.038652,
+     0.092145
+    ],
+    "ratio": 0.064999
+   },
+   "whole": 0
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     0.0,
+     0.0
+    ],
+    "ratio": 0.0
+   },
+   "against_whole": {
+    "interval": [
+     -0.385126,
+     -0.214068
+    ],
+    "ratio": -0.302071
+   },
+   "cheaper_arm": 40,
+   "mean": 8262.750833,
+   "name": "size rule",
+   "over_hindsight": {
+    "interval": [
+     0.038652,
+     0.092145
+    ],
+    "ratio": 0.064999
+   },
+   "whole": 0
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     0.0,
+     0.0
+    ],
+    "ratio": 0.0
+   },
+   "against_whole": {
+    "interval": [
+     -0.385126,
+     -0.214068
+    ],
+    "ratio": -0.302071
+   },
+   "cheaper_arm": 40,
+   "mean": 8262.750833,
+   "name": "size rule, told the shares",
+   "over_hindsight": {
+    "interval": [
+     0.038652,
+     0.092145
+    ],
+    "ratio": 0.064999
+   },
+   "whole": 0
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     0.0,
+     0.0
+    ],
+    "ratio": 0.0
+   },
+   "against_whole": {
+    "interval": [
+     -0.385126,
+     -0.214068
+    ],
+    "ratio": -0.302071
+   },
+   "cheaper_arm": 40,
+   "mean": 8262.750833,
+   "name": "whole up to 1,200",
+   "over_hindsight": {
+    "interval": [
+     0.038652,
+     0.092145
+    ],
+    "ratio": 0.064999
+   },
+   "whole": 0
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     -0.01243,
+     0.040069
+    ],
+    "ratio": 0.011027
+   },
+   "against_whole": {
+    "interval": [
+     -0.376372,
+     -0.206257
+    ],
+    "ratio": -0.294375
+   },
+   "cheaper_arm": 42,
+   "mean": 8353.863333,
+   "name": "whole up to 4,000",
+   "over_hindsight": {
+    "interval": [
+     0.043411,
+     0.114402
+    ],
+    "ratio": 0.076743
+   },
+   "whole": 10
+  },
+  {
+   "against_nodes": {
+    "interval": [
+     0.0,
+     0.0
+    ],
+    "ratio": 0.0
+   },
+   "against_whole": {
+    "interval": [
+     -0.385126,
+     -0.214068
+    ],
+    "ratio": -0.302071
+   },
+   "cheaper_arm": 40,
+   "mean": 8262.750833,
+   "name": "best threshold in hindsight",
+   "over_hindsight": {
+    "interval": [
+     0.038652,
+     0.092145
+    ],
+    "ratio": 0.064999
+   },
+   "threshold": 0,
+   "whole": 0
+  }
+ ],
+ "plan_sha256": "9ea10986e55dec4666c4e174da933040292d49c874de3c90f38831bce9de7d8e",
+ "profile": "fable-5.2",
+ "resamples": 10000,
+ "seed": 20261215,
+ "size_rule": {
+  "calibration_sha256": "c4a731f613836a8a82951d5b102eef003b735143335468eb252f6933eca64fe1",
+  "groups": [
+   {
+    "count": 207,
+    "fallback": false,
+    "hi": 3916,
+    "lo": 0,
+    "miss_rate": 0.289855,
+    "questions": 10,
+    "read": 1705.61,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 213,
+    "fallback": false,
+    "hi": 4730,
+    "lo": 3916,
+    "miss_rate": 0.361502,
+    "questions": 8,
+    "read": 1910.85,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 207,
+    "fallback": false,
+    "hi": 5497,
+    "lo": 4730,
+    "miss_rate": 0.338164,
+    "questions": 5,
+    "read": 2390.12,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 211,
+    "fallback": false,
+    "hi": 6482,
+    "lo": 5497,
+    "miss_rate": 0.42654,
+    "questions": 7,
+    "read": 2311.57,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 212,
+    "fallback": false,
+    "hi": 7355,
+    "lo": 6482,
+    "miss_rate": 0.396226,
+    "questions": 8,
+    "read": 2578.6,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 210,
+    "fallback": false,
+    "hi": 8015,
+    "lo": 7355,
+    "miss_rate": 0.338095,
+    "questions": 5,
+    "read": 2657.93,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 206,
+    "fallback": false,
+    "hi": 8752,
+    "lo": 8015,
+    "miss_rate": 0.456311,
+    "questions": 8,
+    "read": 2821.57,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 213,
+    "fallback": false,
+    "hi": 9469,
+    "lo": 8752,
+    "miss_rate": 0.366197,
+    "questions": 2,
+    "read": 3144.77,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 210,
+    "fallback": false,
+    "hi": 11309,
+    "lo": 9469,
+    "miss_rate": 0.457143,
+    "questions": 3,
+    "read": 3556.7,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   },
+   {
+    "count": 212,
+    "fallback": false,
+    "hi": null,
+    "lo": 11309,
+    "miss_rate": 0.481132,
+    "questions": 4,
+    "read": 4413.23,
+    "whole": {
+     "size rule": 0,
+     "size rule, told the shares": 0
+    }
+   }
+  ],
+  "min_group": 30,
+  "miss_rate": 0.391242,
+  "read": 2751.54,
+  "rules": {
+   "size rule": {
+    "largest_whole": null,
+    "smallest_nodes": 2947
+   },
+   "size rule, told the shares": {
+    "largest_whole": null,
+    "smallest_nodes": 2947
+   }
+  }
+ },
+ "totals": {
+  "nodes_over_whole": {
+   "C": -0.31909,
+   "M": -0.245919,
+   "measured": -0.302071
+  },
+  "predicted_over_measured": {
+   "C": {
+    "nodes": -0.017769,
+    "whole": 0.006782
+   },
+   "M": {
+    "nodes": 0.087783,
+    "whole": 0.006782
+   }
+  }
+ }
+}
