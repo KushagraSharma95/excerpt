@@ -471,6 +471,13 @@ measured (see Rates of reading again).
   more annotators answered gives a reader more ways to hit, and the train split
   calibrates every policy. How much of the difference between the dev and the test
   results this explains has not been measured.
+- With the passage reads charged at the two rates of going back that the sessions
+  with the command-line agent measured (measure B3 of the study of December 2026) and
+  the rules as they were frozen, the max excess of `break-even, blind` is 17.24%, with
+  a 95% interval from 14.58% to 19.69% (`results/confirm/reread.md`). It is above 5.00%
+  in 24 of the 324 settings, all of them with the inner reader `best passages`. The
+  frozen plan announced this recomputation; The study of December 2026 gives it in
+  full, with its limits.
 - The profiles sonnet-5.5 and opus-5.5 have the same price ratios and no price tier,
   so they give the same excess in every setting. Every count of settings above, the
   324 included, counts their settings twice.
@@ -2013,3 +2020,118 @@ each pushed before its plan ran:
 The predictions of the exploratory plan use the constants of the neutral
 instructions (note 4 of the addendum). When these files were pushed, no session had
 run on a test question.
+
+The exploratory run (17 December 2026, agent version 2.1.326): the 150 calibration
+questions again, with the instructions `urged`, 300 sessions, all with the status
+`ok`, worth 0.38 USD at the list price. Its export lines are
+`exports/exploratory.jsonl` (SHA-256
+`a11efa2695ef7e04f0f8765bc08fe765635d2f09d3e0f0b019be267419627b45`) and its measures
+are in `analysis/exploratory/`. It enters no bar. By the end the whole file had been
+delivered in 27 of the 51 sessions whose first read missed the evidence and in 14 of
+the 99 whose first read held it.
+
+The main run (17 December 2026, agent version 2.1.326): the 1,920 sessions of
+`main.plan` in one start of `cc run`, never stopped and resumed, all with the status
+`ok`, none with a flag or a call to a second model, worth 2.21 USD at the list price.
+Two sessions did not read the whole shared prefix from the cache on their first call:
+the first of the run, which started cold, and the 613th, which read 1,263 of its
+3,268 tokens. Its export lines are
+`exports/main.jsonl` (SHA-256
+`b3abd088ccff0d359aabe896f17b5a60e84170d9d20fd0514aed13adf9bc40c9`), and each line
+names the manifest of the predictions pushed before the run. `cc analyse` computed the
+measures in `analysis/main/` from them (`analysis.json`, SHA-256
+`321dbee1f5abd9f68d2cbc3488031ac8f69f6c2c127355a18dc2383c5e5a40d5`), the same byte for
+byte on Python 3.9 and 3.13. All 960 pairs are complete.
+
+| Measure | Bar | Observed | Result |
+| --- | --- | --- | --- |
+| B1 | none | 2,340 cache identity entries in 1,920 sessions, all true | description |
+| B2 | with prediction M, the cheaper arm named right in at least 80% of the pairs, and a median error of the predicted session cost of at most 15% | right in 633 of 960 pairs, 65.9% (95% interval 62.9% to 68.9%); median error 7.1% | fail |
+| B3 | 2.5th percentile of the bootstrap difference of the two rates above 0 | whole file by the end in 125 of the 245 sessions whose first read missed the evidence (51.0%) and in 151 of the 715 whose first read held it (21.1%); difference 29.9 points, 2.5th percentile 22.9 points | pass |
+| B4 | equal answers may be claimed with at least 870 complete pairs and the 95% interval of the difference inside -3 to 3 points | F1 x 100 of the final line: `whole` 54.91, `nodes` 55.93, difference 1.02 points (interval -0.29 to 2.37) over 960 pairs | equal within 3 points |
+
+- B2 failed on the sign and met its bar on the error. Prediction C, on which the
+  verdict is not read, named the cheaper arm right in 670 pairs (69.8%), with a median
+  error of 8.8%, and would have failed in the same way. The median error of prediction
+  M is 4.2% for the sessions of `whole` and 17.1% for those of `nodes`.
+- Prediction M names `nodes` as the cheaper arm exactly for the 653 questions whose
+  top 4 sections held the evidence in the offline table, because it assumes that the
+  agent goes back for the rest of the file after an offline miss and never after an
+  offline hit. The sessions departed from that: by the end the whole file had been
+  delivered after 146 of the 653 offline hits, and it had not been after 177 of the
+  307 offline misses, together 323 of the 960 sessions of `nodes` (the counts are in
+  `results/confirm/reread_summary.json`). The offline judgement and the judgement of
+  the session's own first read agree for 768 of the 960 questions.
+- `nodes` was the cheaper arm in 668 of the 960 pairs (69.6%), and the median of the
+  cost of `nodes` over that of `whole` is 0.657. A session of `nodes` cost 9,819 units
+  on average and one of `whole` 13,164, so the sessions that started from the top 4
+  sections cost 25.4% less on average, on the session's cost, with the agent free to
+  read more. By size stratum the mean costs are 7,789 against 9,027 units, 9,758
+  against 12,898 and 11,912 against 17,568. This is a description; it has no bar.
+- Of the 960 sessions of `nodes`, 630 made one tool call, 252 two, 71 three, 5 four
+  and 2 five. A further read followed 165 of the 245 first reads that missed the
+  evidence and 165 of the 715 that held it. In `whole`, 3 sessions asked for more
+  after the whole file.
+- By B4's secondary score, the F1 of the full answer, the difference is -0.01 points
+  (interval -0.45 to 0.42). By size stratum the difference of the final line is 2.47,
+  1.30 and -0.72 points; it is 1.56 points after a first read that held the evidence
+  and -0.57 after one that missed it. Each of these intervals includes 0, and none
+  carries a claim.
+- These are sessions with one model, one question per session and the instructions
+  `neutral`, priced at list prices from the token counts the agent reports. No bill
+  was involved, and none of this says what a longer session or another model costs.
+
+**The offline results with the measured rates.** The frozen plan says that B3
+measures how far real behaviour is from the main scenario of the cost model, in which
+the agent reads the rest of the file after every miss and after no hit, and that the
+write-up recomputes the offline results with the measured rates. The stage `reread`
+does it from the rows the confirmatory run saved (see Rates of reading again). Its
+files are `results/confirm/reread.md` and `results/confirm/reread_summary.json`, from
+a run at the commit that `results/confirm/manifest.json` names. Nothing in it has a
+bar, and it changes no verdict. Every percentage below is a share of the read's cost.
+
+- With the two rates of B3 (21.1% after a hit, 51.0% after a miss) and the rules as
+  they were frozen, the max excess of `break-even, blind` over the 324 settings is
+  17.24%, against 4.10% in the main scenario. The 95% interval at its worst setting
+  runs from 14.58% to 19.69%, its mean excess over the settings is 1.17%, and it is
+  above 5.00%, the bar of A1, in 24 settings. So the rule does not stay within 5.00%
+  of the best price-blind policy once the passage reads are charged at the measured
+  rates. This is the recomputation the plan announced.
+- All 24 settings are those of the inner reader `best passages`, where the max excess
+  is 17.24%. It is 2.92% with `bm25-nodes@4`, the reader of the sessions, and 4.53%
+  with `grep-2call`. The rates were measured with `bm25-nodes@4` only; for the two
+  other readers they are an assumption.
+- At the four corners of the 95% intervals of the two rates, the max excess of
+  `break-even, blind` is between 9.17% and 27.00%.
+- At the same rates `break-even` reaches 9.73%, `break-even, binned q` 16.06%,
+  `tuned threshold` 24.82% and each price-blind policy between 83.98% and 221.80%. The
+  max excess of `break-even, blind` stays 7.59 points below that of `tuned threshold`
+  and far below that of each price-blind policy, the comparisons of A4 and A2.
+- At the rule's worst setting (`best passages`, sonnet-5.5, C = 150,000, T = 1,
+  a = 150) the mean cost per question of `always inner` falls from 9.06 thousand units
+  in the main scenario to 7.66 thousand at the rates of B3, and that of the best
+  price-blind policy from 8.88 thousand to 7.52 thousand. `break-even, blind`, which
+  still expects the rest of the file after every miss, pays 8.81 thousand, close to
+  the 8.99 thousand of `always whole`. There the frozen rule reads the whole file too
+  often: the sessions went back for it after about half of their misses, not after
+  all of them.
+- Counted by the offline judgement, which is the judgement the cost model charges by,
+  the rates give a max excess of 24.10% for the whole file by the end (22.4% and
+  42.3%; 30 settings above 5.00%) and of 11.09% for any further read (26.2% and 51.8%;
+  20 settings). These two countings were chosen after the sessions had been seen.
+- A rule that is told a pair of rates takes q r_miss + (1 - q) r_hit as the
+  probability of a follow-up call. Told the shares `p_back_hit` and `p_back_miss`
+  (12.9% and 49.0%), which were calibrated on the 150 train questions and pushed
+  before any session on a test question, `break-even, blind` has a max excess of
+  1.96% at the rates of B3 and of 2.09% and 2.20% at the two other countings, with no
+  setting above 5.00%; in the main scenario itself, where the agent goes back after
+  every miss, the rule told those shares has 10.57%, with 3 settings above. Told the
+  whole-file rates of the calibration run by the offline judgement (10.9% and 36.7%,
+  11 of 101 and 18 of 49 sessions; the counts given above for that run, 13 of 101 and
+  16 of 49, are by the judgement of the session's first read) it has 2.75%, 2.17% and
+  8.50%, the last with 4 settings above. A rule that is told rates was defined after
+  the sessions had been seen. It is a hypothesis for a new preregistered test, not a
+  result of this one.
+- Limits: the rates come from one reader, one model and one question per session; the
+  cost model still has only a passage read with or without one read of the rest of
+  the file; and the intervals do not include the uncertainty of the rates.

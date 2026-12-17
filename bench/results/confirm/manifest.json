@@ -5,6 +5,8 @@
   "confirm.md": "3b17ea48e7f05fda3cf55deade6fd061c008dda304d509cc09a29cbae2f01628",
   "confirm_rows.jsonl": "09d322bff65cc059b2924505ef6930e447347ed7220debf16425b315b8eab14e",
   "confirm_summary.json": "c4a731f613836a8a82951d5b102eef003b735143335468eb252f6933eca64fe1",
+  "reread.md": "111ca37726b411def32d44be910a704a8d7665f0f7b472396ab843bdbee9557a",
+  "reread_summary.json": "43b92e4d25ac8cffd2c8ba7999251ccd4805a2af33a0a3782a5da24b814a1b77",
   "sensitivity.md": "1d7f2b6a432a770874d7e4e565d371b271f43862660086aa88e8b4459a1b8c26",
   "sensitivity_summary.json": "bba73b5eb65f0c48de333bb511990de70b70738822d168398f8f84788cb0b575",
   "share.md": "d7d69dbff14986dd705a9e6f42d5604bdedfb890f95ea82c24efe1e1b642764a",
@@ -12,7 +14,7 @@
   "token_scale.md": "e2933dc657b7fbb5b84036f7d5c98c09a061abdbbf4e22df31655b02d8d830f7",
   "token_scale_summary.json": "540d83f6bea40dd6b6cf7cdc0165585d0619a93400a24852434f3a9de3dec50c"
  },
- "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+ "platform": "Linux-6.18.44-fc-v2771-x86_64-with-glibc2.39",
  "python": "3.13.18",
  "stages": {
   "confirm": {
@@ -38,6 +40,21 @@
    "python": "3.13.18",
    "seconds": 268.97,
    "started_utc": "2026-12-13T16:02:54+00:00"
+  },
+  "reread": {
+   "args": {
+    "study": "/home/user/kushagrasharma95/objectgraph-plugin/bench/results/cc-study"
+   },
+   "code": {
+    "clean": true,
+    "commit": "63be080223c7cb489eba4eeef6ceaf73dfade3c2"
+   },
+   "objectgraph": "0.1.0",
+   "ogbench": "0.1.0",
+   "platform": "Linux-6.18.44-fc-v2771-x86_64-with-glibc2.39",
+   "python": "3.13.18",
+   "seconds": 123.05,
+   "started_utc": "2026-12-17T06:50:49+00:00"
   },
   "sensitivity": {
    "args": {},
