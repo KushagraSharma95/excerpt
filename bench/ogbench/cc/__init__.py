@@ -11,6 +11,7 @@ F1), `plan` (plans and their checks), `journal` (append-only record with a
 lock), `runner` (runs a plan), `report` (status, export, calibration),
 `study` (the offline table, size strata and study plans), `forecast`
 (parameters, predicted session costs and their manifest), `analyse` (the
-study's measures), `fake_claude` (a stand-in for the agent executable) and
-`cli`.
+study's measures), `picks` (what the same records say beyond the measures,
+all of it chosen after the sessions ran), `fake_claude` (a stand-in for the
+agent executable) and `cli`.
 """

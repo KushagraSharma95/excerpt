@@ -1,8 +1,8 @@
 """Command line of the sessions with the command-line agent: python -m ogbench cc <command> ...
 
 Commands: check, init-config, smoke, plan-trial, offline-rows, plan-study,
-check-plan, run, status, export, calibrate, params, predict, analyse. A
-usage error is one line on stderr with exit code 2, and so is a refused
+check-plan, run, status, export, calibrate, params, predict, analyse, picks.
+A usage error is one line on stderr with exit code 2, and so is a refused
 input. `check` exits 3 when a preflight check fails (for example, the login
 is not a subscription); `smoke` and `run` return the runner's exit code (0
 done, limit reached, or the weekly or the spending ceiling met, 3 guard
@@ -18,6 +18,7 @@ import dataclasses
 import json
 import math
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -25,7 +26,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from .. import datasets, tokens
 from ..datasets import Doc, Question, Split
 from ..files import InputError
-from . import analyse, forecast, guard, journal, report, runner, stream, study
+from . import analyse, forecast, guard, journal, picks, report, runner, stream, study
 from . import plan as plans
 from .command import CommandError
 from .spec import (ARMS, CACHE_TTLS, DEFAULT_VARIANT, INSTRUCTION_VARIANTS, ISOLATIONS, MODELS, PROTOCOL, Config,
@@ -94,6 +95,12 @@ def _usd(text: str) -> float:
     if not (math.isfinite(value) and value > 0):
         raise argparse.ArgumentTypeError(f"expected a number of USD above 0, not {text!r}")
     return value
+
+
+def _context(text: str) -> int:
+    if not re.fullmatch(r"[0-9]{1,15}", text):
+        raise argparse.ArgumentTypeError(f"expected a non-negative integer of at most 15 digits, not {text!r}")
+    return int(text)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -203,6 +210,23 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--plan", type=Path, required=True)
     s.add_argument("--predictions", type=Path, required=True, metavar="DIR")
     s.add_argument("--out", type=Path, required=True, metavar="DIR")
+    s.add_argument("--resamples", type=_positive, default=10000)
+    s.add_argument("--seed", type=int, default=20261215)
+    s.add_argument("--allow-stand-in", action="store_true", help="take sessions of the stand-in agent")
+
+    s = sub.add_parser("picks", help="after the sessions, without bars: constant guesses, picks of one arm per "
+                                     "question, the offline size rule replayed, the cost formulas with more context")
+    s.add_argument("--export", type=Path, nargs="+", required=True, metavar="FILE")
+    s.add_argument("--plan", type=Path, required=True)
+    s.add_argument("--predictions", type=Path, required=True, metavar="DIR")
+    s.add_argument("--params", type=Path, required=True, metavar="FILE",
+                   help="the parameters the predictions were made from")
+    s.add_argument("--calibration", type=Path, required=True, metavar="FILE",
+                   help="the summary of an offline run (confirm_summary.json)")
+    s.add_argument("--out", type=Path, required=True, metavar="DIR")
+    s.add_argument("--context", type=_context, nargs="+", default=list(picks.CONTEXTS), metavar="N",
+                   help="extra tokens of context for the forecast (default: "
+                        f"{' '.join(str(x) for x in picks.CONTEXTS)})")
     s.add_argument("--resamples", type=_positive, default=10000)
     s.add_argument("--seed", type=int, default=20261215)
     s.add_argument("--allow-stand-in", action="store_true", help="take sessions of the stand-in agent")
@@ -484,7 +508,34 @@ def _analyse(args: argparse.Namespace) -> int:
     return 0
 
 
+def _picks(args: argparse.Namespace) -> int:
+    if os.path.lexists(args.out) and not os.path.isdir(args.out):  # a file, or a link that points nowhere
+        raise InputError(f"--out must be a directory; {args.out} exists and is not one")
+    picks.existing_output(args.out)
+    contexts = picks.contexts(args.context)
+    plan = plans.load(args.plan)
+    records, shas = forecast.read_exports(args.export, args.allow_stand_in)
+    manifest_sha, predictions, manifest = forecast.verify_predictions(
+        plan, args.predictions, own_variant=plan["kind"] in plans.MAIN_KINDS)
+    analyse.check_records(records, plan, manifest_sha)
+    params, params_sha = forecast.load_params(args.params)
+    summary, calibration_sha = picks.load_calibration(args.calibration)
+    result = picks.picks(records, plan, predictions, manifest, params, params_sha, summary, calibration_sha,
+                         contexts, args.resamples, args.seed)
+    result.update(export_sha256=shas, manifest_sha256=manifest_sha)
+    json_sha, md_sha = picks.write(result, args.out)
+    pairs, guess = result["pairs"], result["guess"]
+    mean = {x["name"]: x["mean"] for x in result["picks"]}
+    _say(f"{args.out / picks.PICKS_JSON}: sha256 {json_sha}; {args.out / picks.PICKS_MD}: sha256 {md_sha}")
+    _say(f"complete pairs {pairs['complete']} of {pairs['planned']}, ties {pairs['ties']}; right in pairs: the "
+         f"constant guess {guess['best']} {guess['arms'][guess['best']]['right']}, M "
+         f"{guess['predictions']['M']['right']}, C {guess['predictions']['C']['right']}")
+    _say("mean measured cost per pair: " + ", ".join(f"{name} {analyse.fmt(mean[name], 2)}" for name in (
+        "always whole", "always nodes", picks.SIZE_RULE, "hindsight")))
+    return 0
+
+
 COMMANDS = {"check": _check, "init-config": _init_config, "smoke": _smoke, "plan-trial": _plan_trial,
             "offline-rows": _offline_rows, "plan-study": _plan_study, "check-plan": _check_plan, "run": _run,
             "status": _status, "export": _export, "calibrate": _calibrate, "params": _params, "predict": _predict,
-            "analyse": _analyse}
+            "analyse": _analyse, "picks": _picks}

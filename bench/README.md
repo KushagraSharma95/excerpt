@@ -1377,6 +1377,7 @@ tokens, gets no price and sets the flag `unpriced_call`.
 | `params` | the parameters of the predictions from export files of a plan on the split train (see below) |
 | `predict` | the predicted session costs of a plan and their manifest; `--allow-other-instructions` takes parameters of another instruction variant than the plan's (see below) |
 | `analyse` | the study's measures from export files, the plan and its predictions (see below) |
+| `picks` | what the same records say beyond the measures, all of it chosen after the sessions ran and without bars: a constant guess against the predictions, picks of one arm per question, the offline size rule replayed with the session costs, the cost formulas with more context (see below) |
 
 ```
 PYTHONPATH=bench:src python3 -m ogbench cc init-config --claude /opt/homebrew/bin/claude --session-cwd ~/cc-sessions --model haiku --out cc.json
@@ -1595,11 +1596,12 @@ The study runs both arms on questions drawn from an offline table, with the cost
 of every session predicted before the sessions run. Its commands run in this
 order. Each writes new files only and refuses (exit 2) when an output file exists,
 so nothing is ever overwritten. The JSON they read (the offline stage's rows, the
-offline table, plans, export files, parameters, predictions and their manifest, and
-the configuration file) goes through `ogbench/cc/strictjson.py`, which refuses
-`NaN`, `Infinity` and `-Infinity`, a number too large for a float (`1e999`), an
-integer of more than 15 digits, a key repeated in one object and nesting too deep;
-the message names the file, and the line in a file of JSON lines.
+offline table, plans, export files, parameters, predictions and their manifest, the
+calibration summary that `picks` reads, and the configuration file) goes through
+`ogbench/cc/strictjson.py`, which refuses `NaN`, `Infinity` and `-Infinity`, a number
+too large for a float (`1e999`), an integer of more than 15 digits, a key repeated in
+one object and nesting too deep; the message names the file, and the line in a file
+of JSON lines.
 
 ```
 PYTHONPATH=bench:src python3 -m ogbench cc offline-rows --rows confirm_rows.jsonl --out study/offline.jsonl
@@ -1614,6 +1616,7 @@ PYTHONPATH=bench:src python3 -m ogbench cc check-plan --plan study/main.plan --d
 PYTHONPATH=bench:src python3 -m ogbench cc run --config cc.json --plan study/main.plan --data /path/to/data --run-dir runs/main --predictions study/predictions --stop-at-utilization 0.8
 PYTHONPATH=bench:src python3 -m ogbench cc export --run-dir runs/main --out study/main.jsonl
 PYTHONPATH=bench:src python3 -m ogbench cc analyse --export study/main.jsonl --plan study/main.plan --predictions study/predictions --out study/analysis
+PYTHONPATH=bench:src python3 -m ogbench cc picks --export study/main.jsonl --plan study/main.plan --predictions study/predictions --params study/params.json --calibration confirm_summary.json --out study/picks
 ```
 
 An exploratory plan with the instructions `urged` gets its predictions before it
@@ -1628,8 +1631,9 @@ PYTHONPATH=bench:src python3 -m ogbench cc export --run-dir runs/exploratory --o
 PYTHONPATH=bench:src python3 -m ogbench cc analyse --export study/exploratory.jsonl --plan study/exploratory.plan --predictions study/exploratory-predictions --out study/exploratory-analysis
 ```
 
-The seeds, sizes and ceilings above are examples. `params` and `analyse` refuse a
-record whose `agent` is not `claude` unless `--allow-stand-in` is given (for tests).
+The seeds, sizes and ceilings above are examples. `params`, `analyse` and `picks`
+refuse a record whose `agent` is not `claude` unless `--allow-stand-in` is given (for
+tests).
 
 **The offline table.** `offline-rows --rows FILE --out FILE` reads the offline
 stage's rows (`confirm_rows.jsonl`, one row per question, reader and query variant)
@@ -1714,10 +1718,10 @@ check, before anything is written, for every plan with a `source` key.
 **Which sessions count.** A session is usable when its status is one of
 `runner.FINAL`: `ok`, `no_final_line`, `max_turns` or `budget`. Sessions of any other
 status (`error`, `timeout`, `guard`, `interrupted`, `record_error`) are counted by
-status and arm, never dropped silently. `params` and `analyse` merge their export
-files by (qid, arm): the same record twice counts once, and two different records of
-one (qid, arm) are an error. Every record must have the shape of an export line, the
-keys it lacks aside: `calls`, `n`, `reads`, `num_turns`, `side` and the entries of
+status and arm, never dropped silently. `params`, `analyse` and `picks` merge their
+export files by (qid, arm): the same record twice counts once, and two different
+records of one (qid, arm) are an error. Every record must have the shape of an export
+line, the keys it lacks aside: `calls`, `n`, `reads`, `num_turns`, `side` and the entries of
 `tool_tokens` are counts (non-negative integers); `units`, `usd` and `wall_s` are
 not below 0; `f1_final`, `f1_full` and `first_read.coverage` are from 0 to 1;
 `has_final`, `fallback`, `whole_by_end`, the entries of `identity` and the four
@@ -1838,10 +1842,10 @@ of the plan and none for any other question. The manifest must have both
 before the preflight and before anything is written, and `run_start` records the
 SHA-256 of the manifest file. A run is resumed only with the predictions it started
 with (the same manifest SHA-256, see "Run directory"), and every exported session
-carries that SHA-256 as `manifest_sha256`. `analyse` measures a main or secondary
-plan only from export records that carry the SHA-256 of the manifest it is given
-(below). `check-plan --predictions` makes the same checks of the predictions as
-`run`.
+carries that SHA-256 as `manifest_sha256`. `analyse` and `picks` measure a main or
+secondary plan only from export records that carry the SHA-256 of the manifest they
+are given (below). `check-plan --predictions` makes the same checks of the
+predictions as `run`.
 
 **The utilization ceiling.** `run --stop-at-utilization U`, with 0 < U <= 1. After
 every session (every attempt counts), the last rate-limit record of that session
@@ -1956,6 +1960,166 @@ error) is refused, and nothing is written. The command
 prints three lines: both files with their SHA-256, the complete pairs with
 how each bar came out, and B4's difference with its interval. No measure says which
 prediction counts: each has its own bar.
+
+**Picks.** `picks --export FILE [FILE ...] --plan PLAN --predictions DIR --params
+FILE --calibration FILE --out DIR [--context N [N ...]] [--resamples 10000] [--seed
+20261215] [--allow-stand-in]`. `analyse` holds the measures that were set before the
+sessions ran. Both arms ran for every question, so the same records say more: how a
+constant guess of the cheaper arm compares with the predictions, what each way of
+picking one arm per question would have cost, what the size-conditioned break-even
+rule of the offline test would have picked, and what the cost formulas say for a
+larger context. `picks` computes these. Nothing in it has a bar or a verdict, and
+all of it was chosen after the sessions ran; its report says so in its opening.
+
+`--export`, `--plan`, `--predictions`, `--resamples`, `--seed` and
+`--allow-stand-in` are those of `analyse`, read and checked the same way. `--params`
+is the parameters file the predictions were made from. `--calibration` is the
+summary of an offline run (`confirm_summary.json`), read with `strictjson` and its
+decimals as exact fractions; only its list `calibration` is used. `--context` gives
+extra tokens of context for the forecast below: non-negative integers of at most 15
+digits, none twice, taken in increasing order (default `0 20000 50000 100000
+150000`).
+
+Besides the refusals of `analyse`, the command refuses (exit 2, one line, nothing
+written) when `--out` exists and is not a directory (a file, or a link that points
+nowhere), and when `picks.json` or `picks.md` exists in `--out`, a link included, even
+one that points nowhere (both checked before anything is read, with a test that does
+not follow links); when a context is given twice, or raises `prefix_read` to 10^15 or
+more; when the parameters are for another model than the plan's; when the predictions'
+manifest has no `params_sha256`, or names another file's SHA-256 than that of
+`--params`; when a prediction lacks `file_tokens` or `nodes_tokens` as a count, or the
+cost formulas (`forecast.costs` and `forecast.predictions_of`) on the parameters do
+not give one of its M and C values as the predictions file stores them, rounded half
+up to 2 decimals (`checks.predicted_values` counts the values compared); when the
+calibration is not as follows; and when no pair is complete. The list `calibration`
+holds exactly one record whose `reader` is `bm25-nodes@4`, with `miss_rate` from 0 to
+1, `reads` a list of one positive number (the reader makes one call) and `size_groups`
+a non-empty list of records, each with the five keys `lo`, `hi`, `count`, `miss_rate`
+and `reads`. Every group has `lo` and `hi` as numbers, the last `hi` aside, and
+`count` as a count. The groups are contiguous and increasing: the first
+`lo` is 0, each `lo` is the `hi` before it, each `hi` is above its `lo`, and only the
+last `hi` is null (no upper end). A group of at least 30 calibration questions
+(`predict.MIN_GROUP`) also has `miss_rate` from 0 to 1 and `reads` a list of one
+positive number; a smaller group uses the record's overall values (`size_rule` below),
+so its own `miss_rate` and `reads` are not checked, and the offline run writes an
+empty group with a null miss rate and an empty list of reads. Every number of the
+calibration is below 10^15 in magnitude, and a message about `lo`, `hi` or `reads`
+names that limit. The message names the first thing that is wrong.
+
+The pairs are the complete pairs of `analyse`, in the plan's order of questions; a
+session's cost is its measured cost, as in `analyse`. Of a question's prediction,
+`hit` is the offline judgement, `file_tokens` the file size F and `nodes_tokens` its
+own read size S. "Cheaper" always means strictly cheaper in measured cost. One
+resampling plan serves every interval: `stats.Bootstrap` over the documents of the
+pairs, with the pairs in the plan's order, which decides the documents a resample
+draws. An interval of a share or of a mean difference is `Bootstrap.mean_ci`. Every
+ratio is the sum of one cost series over the sum of another, minus 1; its interval is
+the 2.5th and 97.5th percentile (`stats.percentile`) of
+`Bootstrap.resampled_ratios`, minus 1, and null when a resample's denominator sum is
+0.
+
+- `pairs`: the planned and the complete pairs, the documents among the complete
+  pairs, and `ties`, the pairs whose two sessions cost the same.
+- `guess`: for each arm, the constant guess that it is the cheaper one, with the
+  pairs in which it is right (a tie is wrong for both), the share and its interval.
+  `best` is the arm right in more pairs (`whole` on equal counts); it is chosen on the
+  same pairs it is judged on. For `M` and for `C`: the pairs it calls for `nodes`, for
+  `whole` and for neither (a predicted difference of zero); `right`, counted exactly
+  as B2 counts it, with its share and interval; `minus_best`, the mean over the pairs
+  of (prediction right) minus (best guess right), each 1 or 0, with its interval; and
+  `differs`, the pairs in which the prediction does not call for the best guess's
+  arm, with how many of them the prediction gets right and how many the best guess.
+- `picks`: a pick names one arm for every question, and its cost for a question is
+  the measured cost of that arm's session. In order: `always whole`; `always nodes`;
+  `hindsight`, the cheaper arm of each pair (`whole` on a tie); `follows M` and
+  `follows C`, `nodes` where that prediction is strictly cheaper for `nodes`, else
+  `whole`; `size rule` and `size rule, told the shares` (below); `whole up to 1,200`
+  and `whole up to 4,000`, `whole` where F is at most the threshold
+  (`predict.THRESHOLDS`); and `best threshold in hindsight`, the same with the
+  threshold t, among 0 and the file sizes of the pairs, whose total measured cost is
+  the lowest (the smallest such t on a tie; the record holds it as `threshold`). For
+  each: `whole` (the questions it starts from the whole file), `mean` (measured cost
+  per pair), `cheaper_arm` (the pairs in which the picked arm is the cheaper one), and
+  its total over the total of `always nodes` (`against_nodes`), of `always whole`
+  (`against_whole`) and of `hindsight` (`over_hindsight`), each minus 1 with its
+  interval.
+- `size_rule`: the offline test's blind break-even rule knows only the file size. For
+  a file of F tokens it takes the read size and the miss rate of the calibration size
+  group of F, the group with `lo` <= F < `hi` (as `predict.Calibration.blind`); a
+  group of fewer than 30 calibration questions (`predict.MIN_GROUP`) uses the
+  record's overall `reads` and `miss_rate` instead and is marked `fallback`. The
+  replay keeps the rule and replaces the offline prices by the predicted session
+  costs of this study: with `c = forecast.costs(params, F, S_g)`, S_g the group's read
+  size, it starts from `nodes` exactly when `(1 - p) * nodes0 + p * nodes1 < whole0`,
+  in exact arithmetic (a tie starts `whole`). For `size rule`, p is the group's miss
+  rate q (a miss is followed by the rest of the file, a hit by nothing, as the
+  offline test assumes); for `size rule, told the shares`, p = q * `p_back_miss` +
+  (1 - q) * `p_back_hit` with the parameters' two shares. The section holds the
+  calibration's SHA-256, its overall miss rate and read size, and per group `lo`,
+  `hi`, `count`, the `miss_rate` and `read` the rule uses, `fallback`, the questions
+  of the pairs in the group and how many of them each rule starts from the whole
+  file; per rule, the largest file it starts whole and the smallest it starts from
+  `nodes` (null when there is none).
+- `break_even`: for each question, with its own read size S and `c =
+  forecast.costs(params, F, S)`, `q* = (whole0 - nodes0) / (nodes1 - nodes0)`, the
+  probability of the follow-up read up to which starting from `nodes` stays cheaper in
+  expectation (a question with `nodes1 <= nodes0` has none and is counted as
+  `undefined`). The smallest and largest value, the percentiles 1, 5, 25, 50, 75, 95
+  and 99, and for each x of 0.3, 0.4, ..., 0.9 the number of questions with q* above
+  x; beside them, the calibration's overall miss rate and the smallest and largest
+  miss rate the groups use (after the fallback).
+- `endings`: the pairs split by whether the `nodes` session had the whole file by its
+  end (`analyse.whole_by_end`). For each part: the pairs, the pairs in which `nodes`
+  is the cheaper arm, the mean measured cost of the `nodes` and of the `whole`
+  sessions, and the ratio of their totals minus 1. The offline judgement (hit, miss)
+  by ending, and `rates`: the share of `nodes` sessions with the whole file by the end
+  among the offline hits and among the offline misses, each with its two counts and
+  its Wilson 95% interval (null over no session).
+- `totals`: for `M`, `C` and each arm, the sum of the predicted costs of the pairs
+  over the sum of the measured ones, minus 1; and the sum of `nodes` over the sum of
+  `whole`, minus 1, predicted (`M`, `C`) and measured.
+- `forecast`: no sessions are involved here. For each context X, the parameters are
+  the given ones with `prefix_read` (the tokens every call reads from the cache)
+  raised by X. For every question of the pairs, the whole start costs `whole0` of its
+  own `forecast.costs(params_X, F, S)`, and the `nodes` start is charged under two
+  scenarios: `main`, `nodes0` after an offline hit and `nodes1` after an offline miss,
+  and `measured`, `(1 - r) * nodes0 + r * nodes1` with r the rate of `endings` for the
+  question's offline judgement (the scenario is null when either rate is null). Both
+  rules decide again at X. Per X and scenario: the mean cost of always `whole` and of
+  always `nodes`, the ratio `nodes` over `whole` minus 1, `better` (the arm with the
+  lower mean, `whole` on a tie), and for each rule and for the best start per
+  question (the cheaper of the two starts) its mean cost and that mean over the
+  better arm's minus 1; per X, how many questions each rule starts from the whole
+  file. At X = 0 in the scenario `main`, the means of always `nodes` and of always
+  `whole` must be those of the `M` predictions, each question's cost rounded as the
+  predictions file stores it; `checks.forecast_at_0` records the comparison, and the
+  command refuses to write when it fails.
+
+`DIR/picks.json` holds every section, with sorted keys and floats rounded to 6
+decimals, and `kind`, `model`, `profile`, `instructions`, `plan_sha256`,
+`export_sha256`, `manifest_sha256`, `params_sha256`, `calibration_sha256`,
+`resamples`, `seed`, `contexts` and `checks`. Predicted costs are exact fractions,
+converted to floats once, and sums of floats use `math.fsum`, so the file has the same
+bytes on every run and on Python 3.9 and 3.13. A value that is not a finite number is
+refused, and nothing is written. `DIR/picks.md` is made from the rounded data alone.
+Its opening says that every analysis in it was chosen after the sessions ran and their
+results were known and every number computed afterwards, none with a bar or a verdict;
+that the predictions M and C had been made before the sessions ran; that the best
+constant guess is chosen on the same pairs it is judged on; that a pick decides only
+how a session starts, the agent being free to read more in both arms; that every cost
+is that of a whole session, every call included; and that a percentage with a sign
+compares two totals of such costs (the first over the second, minus 1), while a
+percentage without a sign is a share, a rate or a probability. Then come one table per
+section in the order above, with percentages to two decimals and intervals as
+`low to high`. `minus_best` and its interval, differences of two shares, are shown in
+percentage points: 100 times the value with its sign and two decimals, no percent
+sign; nothing else is shown in points. A value with a sign that rounds to zero is
+shown as -0.00 when it is negative and as +0.00 otherwise. Under the table of the
+forecast, one sentence gives the measured mean cost per pair of `always whole` and
+`always nodes` (the table of picks), the sessions having run at the context 0. The
+command prints three lines: both files with their SHA-256, the complete pairs with
+how many pairs the best constant guess, M and C get right, and the mean measured cost
+per pair of always `whole`, always `nodes`, the size rule and hindsight.
 
 ### The study of December 2026
 
