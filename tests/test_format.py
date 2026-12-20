@@ -5,7 +5,7 @@ from excerpt import parse, serialize, validate
 from excerpt.model import RESERVED
 from excerpt.parser import parse_tag
 
-EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "runbook.og"
+EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "runbook.exc"
 
 
 def same(a, b):

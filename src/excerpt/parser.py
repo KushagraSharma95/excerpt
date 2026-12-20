@@ -1,4 +1,4 @@
-"""Line-oriented parser and serializer for .og files.
+"""Line-oriented parser and serializer for .exc files.
 
 Nodes do not nest and blocks do not nest, so the reader is a small state
 machine. Any Markdown file with no tag line outside a code fence parses into
@@ -238,7 +238,7 @@ class _Parser:
 
 
 def parse(text: str) -> Document:
-    """Parse the text of an .og or Markdown file into a Document."""
+    """Parse the text of an .exc or Markdown file into a Document."""
     return _Parser().parse(text)
 
 
@@ -284,7 +284,7 @@ def index_rows(doc: Document) -> List[str]:
 
 
 def serialize(doc: Document, regenerate_index: bool = False) -> str:
-    """Write a Document as .og text. The output parses back to the same document."""
+    """Write a Document as .exc text. The output parses back to the same document."""
     out: List[str] = []
     for name in ("meta", "schema"):
         lines = getattr(doc, name)

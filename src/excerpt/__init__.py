@@ -1,6 +1,6 @@
-"""Excerpt: selective reading of Markdown and .og documents for LLM agents.
+"""Excerpt: selective reading of Markdown and .exc documents for LLM agents.
 
-An independent implementation of the .og format and its two-call protocol
+An independent implementation of the .exc format and its two-call protocol
 (see the reference in README.md).
 """
 from .model import Block, Document, Edge, Node

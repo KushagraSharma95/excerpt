@@ -1,4 +1,4 @@
-"""Data model for .og documents."""
+"""Data model for .exc documents."""
 from __future__ import annotations
 
 import re
