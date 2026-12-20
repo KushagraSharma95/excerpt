@@ -7,7 +7,7 @@ import sys
 import pytest
 from test_live_support import CQA_TRAIN, QASPER_TRAIN, block, filler, of, records
 
-from excerptbench import __main__ as ogmain
+from excerptbench import __main__ as benchmain
 from excerptbench import datasets
 from excerptbench.live import cli
 from excerptbench.live import journal as jn
@@ -38,7 +38,7 @@ def test_spec_writes_a_preset(tmp_path):
     assert lines == [f"{out}: 2 blocks, spec sha256 {spec.sha256()}"]
     # through `python -m excerptbench live`
     out2 = tmp_path / "s2.json"
-    assert ogmain.main(["live", "spec", "--preset", "smoke", "--models", "haiku,fable", "--name", "first",
+    assert benchmain.main(["live", "spec", "--preset", "smoke", "--models", "haiku,fable", "--name", "first",
                         "--out", str(out2)]) == 0
     assert out2.read_bytes() == out.read_bytes()
 

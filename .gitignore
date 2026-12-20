@@ -8,6 +8,8 @@ dist/
 
 # excerptbench run outputs and per-question lines stay out of the repository
 excerptbench-out/
+# Output folders made before the rename hold the same kind of lines.
+ogbench-out/
 bench/results/**/*.jsonl
 # except the records of the session study, which are published: plans, the reduced
 # offline table, predictions and export lines (numbers and ids, no text of a data set)
