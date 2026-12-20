@@ -1,9 +1,9 @@
 """Parsing, serialization, Markdown compatibility and validation."""
 from pathlib import Path
 
-from objectgraph import parse, serialize, validate
-from objectgraph.model import RESERVED
-from objectgraph.parser import parse_tag
+from excerpt import parse, serialize, validate
+from excerpt.model import RESERVED
+from excerpt.parser import parse_tag
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "runbook.og"
 

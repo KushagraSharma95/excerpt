@@ -1,4 +1,4 @@
-"""Markdown -> ObjectGraph conversion, rendering back, and the fidelity check.
+"""Markdown -> .og conversion, rendering back, and the fidelity check.
 
 Three stages: structural extraction, which is the
 only stage that handles content; routing metadata; and a fidelity check that
@@ -204,13 +204,13 @@ def _keywords(texts: List[str], titles: List[Optional[str]], k: int = 8) -> List
 
 
 def transpile(markdown: str, tau_max: int = TAU_MAX, keywords: bool = True) -> Document:
-    """Convert Markdown to an ObjectGraph document without changing content."""
+    """Convert Markdown to an .og document without changing content."""
     text = markdown.replace("\r\n", "\n")
     lines = text.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
 
-    doc = Document(meta=["generator: objectgraph-transpile", "verbatim: true"])
+    doc = Document(meta=["generator: excerpt-transpile", "verbatim: true"])
     used: Dict[str, int] = {}
 
     def claim(base: str, parent: Optional[_Section]) -> str:

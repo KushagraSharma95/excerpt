@@ -2,7 +2,7 @@
 import random
 from pathlib import Path
 
-from objectgraph import (
+from excerpt import (
     Document, parse, rank, read, resolve, resolve_context, search, search_index,
 )
 

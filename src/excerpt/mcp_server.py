@@ -1,4 +1,4 @@
-"""A dependency-free MCP server (stdio, JSON-RPC 2.0) for ObjectGraph.
+"""A dependency-free MCP server (stdio, JSON-RPC 2.0) for Excerpt.
 
 The root directory and the reader's role are fixed when the server starts,
 so a model that talks to it cannot widen its own view. Within one server
@@ -28,9 +28,9 @@ EXTENSIONS = (".og", ".md", ".markdown", ".mdx", ".txt")
 
 INSTRUCTIONS = (
     "Read long Markdown or .og documents selectively instead of loading them "
-    "whole. For a specific question call og_search(path, query). To choose "
-    "sections yourself call og_index(path, query) and then og_resolve(path, "
-    "ids). Use og_read when you are unsure whether the file is worth reading "
+    "whole. For a specific question call excerpt_search(path, query). To choose "
+    "sections yourself call excerpt_index(path, query) and then excerpt_resolve(path, "
+    "ids). Use excerpt_read when you are unsure whether the file is worth reading "
     "selectively; it returns short files whole. Selective reading can miss "
     "evidence: when accuracy matters more than tokens, or a question needs "
     "the whole document (a summary), read the whole file."
@@ -42,7 +42,7 @@ _QUERY = {"type": "string", "description": "The question or task, in plain words
 
 TOOLS = [
     {
-        "name": "og_search",
+        "name": "excerpt_search",
         "description": (
             "Answer-oriented selective read. Ranks the sections (nodes) of one "
             "Markdown/.og file against the query with BM25, returns the best k "
@@ -64,12 +64,12 @@ TOOLS = [
         },
     },
     {
-        "name": "og_index",
+        "name": "excerpt_index",
         "description": (
             "Call 1 of the two-call protocol. Returns one row per node, "
             "`id|keywords`. With a query, rows ending in `|*` are the nodes "
             "whose text best matches it: a strong hint, not proof. Choose ids "
-            "and pass them to og_resolve."),
+            "and pass them to excerpt_resolve."),
         "inputSchema": {
             "type": "object",
             "properties": {"path": _PATH, "query": _QUERY},
@@ -77,7 +77,7 @@ TOOLS = [
         },
     },
     {
-        "name": "og_resolve",
+        "name": "excerpt_resolve",
         "description": (
             "Call 2 of the two-call protocol. Returns the content of the nodes "
             "with the given ids and every node they require (transitively, to "
@@ -98,7 +98,7 @@ TOOLS = [
         },
     },
     {
-        "name": "og_read",
+        "name": "excerpt_read",
         "description": (
             "Whole or partial reading. Returns the whole file when a selective "
             "reading would save little (short files, or one dominant section) "
@@ -164,15 +164,15 @@ class Server:
     def call(self, name: str, args: Dict[str, Any]) -> str:
         path, doc = self._doc(args.get("path"))
         query = args.get("query") or None
-        if name == "og_index":
+        if name == "excerpt_index":
             self._audit(name, args, [])
             return search_index(doc, query, self.role) or "(no visible nodes)"
-        if name == "og_search":
+        if name == "excerpt_search":
             if not query:
                 raise ToolError("query is required")
             d = search(doc, query, self.role, int(args.get("k") or DEFAULT_K),
                        passages=int(args.get("passages") or 0), known=self._known(path))
-        elif name == "og_resolve":
+        elif name == "excerpt_resolve":
             ids = args.get("ids")
             if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
                 raise ToolError("ids must be a list of strings")
@@ -180,7 +180,7 @@ class Server:
             d = resolve_context(doc, ids, self.role,
                                 DEFAULT_DEPTH if depth is None else int(depth), query,
                                 level=args.get("level") or "full", known=self._known(path))
-        elif name == "og_read":
+        elif name == "excerpt_read":
             d = read(doc, query, self.role, known=self._known(path))
             d.text = f"[{d.reason}]\n\n{d.text}"
         else:
@@ -203,7 +203,7 @@ class Server:
             return ok({
                 "protocolVersion": asked if asked in PROTOCOLS else FALLBACK_PROTOCOL,
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "objectgraph", "version": __version__},
+                "serverInfo": {"name": "excerpt", "version": __version__},
                 "instructions": INSTRUCTIONS,
             })
         if method == "ping":
@@ -243,12 +243,12 @@ class Server:
 
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(prog="og-mcp", description=__doc__)
-    p.add_argument("--root", default=os.environ.get("OG_ROOT") or os.getcwd(),
-                   help="directory the server may read (default: $OG_ROOT or the cwd)")
-    p.add_argument("--role", default=os.environ.get("OG_ROLE") or None,
+    p = argparse.ArgumentParser(prog="excerpt-mcp", description=__doc__)
+    p.add_argument("--root", default=os.environ.get("EXCERPT_ROOT") or os.getcwd(),
+                   help="directory the server may read (default: $EXCERPT_ROOT or the cwd)")
+    p.add_argument("--role", default=os.environ.get("EXCERPT_ROLE") or None,
                    help="reader role, fixed for the life of the server")
-    p.add_argument("--audit-log", default=os.environ.get("OG_AUDIT_LOG") or None,
+    p.add_argument("--audit-log", default=os.environ.get("EXCERPT_AUDIT_LOG") or None,
                    help="append one JSON line per delivery to this file")
     p.add_argument("--no-session", action="store_true",
                    help="do not stub dependencies that were already delivered")

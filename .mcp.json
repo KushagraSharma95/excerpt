@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "objectgraph": {
+    "excerpt": {
       "command": "python3",
-      "args": ["-m", "objectgraph.mcp_server"],
+      "args": ["-m", "excerpt.mcp_server"],
       "env": { "PYTHONPATH": "${CLAUDE_PLUGIN_ROOT}/src" }
     }
   }
