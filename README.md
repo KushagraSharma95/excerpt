@@ -23,7 +23,7 @@ of the format [1] (914 questions, 272 documents, one model), not from us.
 | Way of reading | Share of file read | Questions answered |
 | --- | --- | --- |
 | Whole file | 100% | 97.2% |
-| Index, then fetch (the .exc protocol) | 59% | 93.9% |
+| Index, then fetch (the format's own protocol) | 59% | 93.9% |
 | BM25 over the same sections, same budget | about the same | statistically the same |
 
 What follows from that:
