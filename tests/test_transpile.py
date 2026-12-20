@@ -132,7 +132,7 @@ def test_plain_markdown_is_read_with_fine_segmentation():
 
 
 def test_cli_transpile_and_query(tmp_path, capsys):
-    out = tmp_path / "handbook.og"
+    out = tmp_path / "handbook.exc"
     assert main(["transpile", str(HANDBOOK), "-o", str(out)]) == 0
     assert main(["validate", str(out)]) == 0
     assert main(["search", str(out), "how long is a price lookup cached", "-k", "1"]) == 0

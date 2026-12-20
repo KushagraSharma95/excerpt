@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "excerpt"
 version = "0.1.0"
-description = "Excerpt: selective reading of Markdown and .og documents for LLM agents, as a library, CLI and MCP server"
+description = "Excerpt: selective reading of Markdown and .exc documents for LLM agents, as a library, CLI and MCP server"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "Apache-2.0" }

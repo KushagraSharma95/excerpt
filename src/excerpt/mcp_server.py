@@ -24,10 +24,10 @@ from .resolver import (
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 FALLBACK_PROTOCOL = "2025-06-18"
-EXTENSIONS = (".og", ".md", ".markdown", ".mdx", ".txt")
+EXTENSIONS = (".exc", ".md", ".markdown", ".mdx", ".txt")
 
 INSTRUCTIONS = (
-    "Read long Markdown or .og documents selectively instead of loading them "
+    "Read long Markdown or .exc documents selectively instead of loading them "
     "whole. For a specific question call excerpt_search(path, query). To choose "
     "sections yourself call excerpt_index(path, query) and then excerpt_resolve(path, "
     "ids). Use excerpt_read when you are unsure whether the file is worth reading "
@@ -37,7 +37,7 @@ INSTRUCTIONS = (
 )
 
 _PATH = {"type": "string",
-         "description": "Path of a .md or .og file, relative to the server root."}
+         "description": "Path of a .md or .exc file, relative to the server root."}
 _QUERY = {"type": "string", "description": "The question or task, in plain words."}
 
 TOOLS = [
@@ -45,7 +45,7 @@ TOOLS = [
         "name": "excerpt_search",
         "description": (
             "Answer-oriented selective read. Ranks the sections (nodes) of one "
-            "Markdown/.og file against the query with BM25, returns the best k "
+            "Markdown/.exc file against the query with BM25, returns the best k "
             "together with every node they require, prerequisites first. No "
             "index round trip is needed. Warnings and policies in a returned "
             "node are always included."),

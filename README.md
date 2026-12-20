@@ -8,9 +8,9 @@ It ships three things:
 
 - an **MCP server** with four tools (`excerpt_search`, `excerpt_index`,
   `excerpt_resolve`, `excerpt_read`) that works on plain `.md` files as
-  they are, and on `.og` files;
+  they are, and on `.exc` files;
 - a **skill** that tells the agent when to read selectively and when not to;
-- the **`excerpt` command-line tool** to convert Markdown to `.og`, validate,
+- the **`excerpt` command-line tool** to convert Markdown to `.exc`, validate,
   format, render back, and query from the shell.
 
 No dependencies outside the Python standard library. Python 3.9 or newer.
@@ -23,7 +23,7 @@ of the format [1] (914 questions, 272 documents, one model), not from us.
 | Way of reading | Share of file read | Questions answered |
 | --- | --- | --- |
 | Whole file | 100% | 97.2% |
-| Index, then fetch (the .og protocol) | 59% | 93.9% |
+| Index, then fetch (the .exc protocol) | 59% | 93.9% |
 | BM25 over the same sections, same budget | about the same | statistically the same |
 
 What follows from that:
@@ -31,11 +31,11 @@ What follows from that:
 - **Selective reading costs accuracy.** About three points on specific
   factual questions, and every miss was evidence that was never delivered.
   When a wrong answer is expensive, load the whole file.
-- **The `.og` syntax is not where the benefit is.** Plain BM25 over the same
+- **The `.exc` syntax is not where the benefit is.** Plain BM25 over the same
   sections does as well as the index protocol. The measured gain comes from
   cutting documents into small, evenly sized, addressable sections. That is
   why this plugin's default path is `excerpt_search` on unmodified
-  Markdown, and why converting to `.og` is optional.
+  Markdown, and why converting to `.exc` is optional.
 - **Short files should be read whole.** Below roughly 1,200 tokens the index
   plus a few sections is already most of the file. `excerpt_read` applies
   this rule per file.
@@ -64,7 +64,7 @@ claude plugin install excerpt@excerpt
 
 The server runs with `python3`
 straight from the plugin folder; nothing is installed with pip. It can read
-`.md`, `.og`, `.markdown`, `.mdx` and `.txt` files under the directory Claude
+`.md`, `.exc`, `.markdown`, `.mdx` and `.txt` files under the directory Claude
 Code was started in.
 
 ### Any MCP-capable CLI, server only
@@ -121,18 +121,18 @@ deploy")` and gets the matching section instead of the file. The tools:
 
 ## A working example
 
-`examples/runbook.og` is a small hand-written runbook with dependencies and
+`examples/runbook.exc` is a small hand-written runbook with dependencies and
 two role variants of one section. From a clone of this repository:
 
 ```console
-$ excerpt index examples/runbook.og -q "roll out the release"
+$ excerpt index examples/runbook.exc -q "roll out the release"
 concept-virtualenv|isolation,site-packages
 install|python3.11+,pip,venv,requirements.txt|*
 configure|config.toml,region,log level
 deploy-prod|release,rollout,health check|*
 troubleshoot|ModuleNotFoundError,permission denied,rollback|*
 
-$ excerpt resolve examples/runbook.og deploy-prod --role worker
+$ excerpt resolve examples/runbook.exc deploy-prod --role worker
 --- node: concept-virtualenv (concept): Virtual environments ---
 A virtual environment is a private directory of Python packages. ...
 
@@ -165,13 +165,13 @@ appear instead, and with no role the section does not exist.
 
 ```console
 $ excerpt search examples/handbook.md "when is the staging database reset" -k 1
-$ excerpt transpile examples/handbook.md -o handbook.og   # optional
-$ excerpt render handbook.og | diff - examples/handbook.md && echo identical
+$ excerpt transpile examples/handbook.md -o handbook.exc   # optional
+$ excerpt render handbook.exc | diff - examples/handbook.md && echo identical
 ```
 
 Without installing, replace `excerpt` with `PYTHONPATH=src python3 -m excerpt.cli`.
 
-## The .og format in one minute
+## The .exc format in one minute
 
 Lines that begin with `::` and a reserved name are tags. Everything else is
 Markdown, and any Markdown file is already a valid document.
@@ -279,9 +279,13 @@ package, commands and tools were renamed as follows.
 | Commands | `og`, `og-mcp` | `excerpt`, `excerpt-mcp` |
 | Tools | `og_search`, `og_index`, `og_resolve`, `og_read` | `excerpt_search`, `excerpt_index`, `excerpt_resolve`, `excerpt_read` |
 | Environment variables | `OG_ROOT`, `OG_ROLE`, `OG_AUDIT_LOG` | `EXCERPT_ROOT`, `EXCERPT_ROLE`, `EXCERPT_AUDIT_LOG` |
+| File extension | `.og` | `.exc` |
 | Benchmark package and distribution | `ogbench`, `objectgraph-bench` | `excerptbench`, `excerpt-bench` |
 | Benchmark variables | `OGBENCH_DATA`, `OGBENCH_ANTHROPIC_API_KEY` | `EXCERPTBENCH_DATA`, `EXCERPTBENCH_ANTHROPIC_API_KEY` |
 | Live study arm and tool family | `og` | `index` |
+
+A file written with the old extension works after it is renamed to `.exc`,
+because its content is unchanged.
 
 The frozen preregistration, Addendum 1, the saved results and the commits
 made before the rename keep the old names (`ogbench`, `objectgraph`) and are

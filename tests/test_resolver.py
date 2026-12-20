@@ -6,7 +6,7 @@ from excerpt import (
     Document, parse, rank, read, resolve, resolve_context, search, search_index,
 )
 
-EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "runbook.og"
+EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "runbook.exc"
 ROLES = (None, "a", "b", "c")
 WORDS = "alpha beta gamma delta deploy key vault region install python cache".split()
 

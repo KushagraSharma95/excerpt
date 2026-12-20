@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def make(tmp_path, **kw):
     docs = tmp_path / "docs"
     docs.mkdir()
-    shutil.copy(ROOT / "examples" / "runbook.og", docs / "runbook.og")
+    shutil.copy(ROOT / "examples" / "runbook.exc", docs / "runbook.exc")
     shutil.copy(ROOT / "examples" / "handbook.md", docs / "handbook.md")
     (tmp_path / "secret.md").write_text("# Secret\n\nhunter2\n")
     (docs / "notes.json").write_text("{}")
@@ -50,9 +50,9 @@ def test_handshake_and_tool_list(tmp_path):
 
 def test_two_call_protocol(tmp_path):
     s = make(tmp_path, role="worker")
-    index, err = call(s, "excerpt_index", path="runbook.og", query="roll out the release")
+    index, err = call(s, "excerpt_index", path="runbook.exc", query="roll out the release")
     assert not err and "deploy-prod|release,rollout,health check|*" in index
-    text, err = call(s, "excerpt_resolve", path="runbook.og", ids=["deploy-prod"])
+    text, err = call(s, "excerpt_resolve", path="runbook.exc", ids=["deploy-prod"])
     assert not err and text.index("node: install") < text.index("node: deploy-prod")
     assert "get_secret" in text and "Vault" not in text  # the worker's variant
 
@@ -67,24 +67,24 @@ def test_search_on_plain_markdown(tmp_path):
 
 def test_read_reports_its_decision(tmp_path):
     s = make(tmp_path)
-    text, err = call(s, "excerpt_read", path="runbook.og")
+    text, err = call(s, "excerpt_read", path="runbook.exc")
     assert not err and text.startswith("[whole: no query]")
 
 
 def test_role_is_fixed_by_the_host(tmp_path):
     s = make(tmp_path)  # no role
-    text, _ = call(s, "excerpt_resolve", path="runbook.og", ids=["api-keys"], role="orchestrator")
+    text, _ = call(s, "excerpt_resolve", path="runbook.exc", ids=["api-keys"], role="orchestrator")
     assert text == "missing: api-keys"
 
 
 def test_session_stub(tmp_path):
     s = make(tmp_path)
-    call(s, "excerpt_resolve", path="runbook.og", ids=["install"])
-    text, _ = call(s, "excerpt_resolve", path="runbook.og", ids=["configure"])
+    call(s, "excerpt_resolve", path="runbook.exc", ids=["install"])
+    text, _ = call(s, "excerpt_resolve", path="runbook.exc", ids=["configure"])
     assert "node: install (required; already delivered" in text
     fresh = make(tmp_path / "b", session=False) if (tmp_path / "b").mkdir() is None else None
-    call(fresh, "excerpt_resolve", path="runbook.og", ids=["install"])
-    assert "already delivered" not in call(fresh, "excerpt_resolve", path="runbook.og",
+    call(fresh, "excerpt_resolve", path="runbook.exc", ids=["install"])
+    assert "already delivered" not in call(fresh, "excerpt_resolve", path="runbook.exc",
                                            ids=["configure"])[0]
 
 
@@ -101,7 +101,7 @@ def test_paths_are_confined(tmp_path):
 def test_audit_log(tmp_path):
     log = tmp_path / "audit.jsonl"
     s = make(tmp_path, role="worker", audit_log=str(log))
-    call(s, "excerpt_resolve", path="runbook.og", ids=["install"])
+    call(s, "excerpt_resolve", path="runbook.exc", ids=["install"])
     rec = json.loads(log.read_text().splitlines()[0])
     assert rec["tool"] == "excerpt_resolve" and rec["role"] == "worker"
     assert rec["delivered"] == ["concept-virtualenv", "install"]
@@ -116,7 +116,7 @@ def test_stdio_process(tmp_path):
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
          "params": {"name": "excerpt_search",
-                    "arguments": {"path": "runbook.og", "query": "permission denied"}}},
+                    "arguments": {"path": "runbook.exc", "query": "permission denied"}}},
     ]
     env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
     proc = subprocess.run(

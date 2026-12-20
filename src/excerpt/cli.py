@@ -55,13 +55,13 @@ def main(argv=None) -> int:
     s.add_argument("-k", type=int, default=DEFAULT_K)
     s.add_argument("--theta", type=float, default=DEFAULT_THETA)
 
-    s = add("transpile", "convert Markdown to .og, checking fidelity", role=False)
+    s = add("transpile", "convert Markdown to .exc, checking fidelity", role=False)
     s.add_argument("-o", "--output")
 
-    s = add("render", "write an .og file as plain Markdown", role=False)
+    s = add("render", "write an .exc file as plain Markdown", role=False)
     s.add_argument("-o", "--output")
 
-    s = add("fmt", "rewrite an .og file with a regenerated index", role=False)
+    s = add("fmt", "rewrite an .exc file with a regenerated index", role=False)
     s.add_argument("-o", "--output")
 
     add("validate", "report errors and warnings", role=False)
