@@ -1,4 +1,4 @@
-# ObjectGraph plugin
+# Excerpt
 
 Read long Markdown documents selectively from an LLM coding CLI. Instead of
 loading a whole runbook, handbook or spec into context, the agent searches it
@@ -6,10 +6,11 @@ and receives only the sections it needs, plus the sections those depend on.
 
 It ships three things:
 
-- an **MCP server** with four tools (`og_search`, `og_index`, `og_resolve`,
-  `og_read`) that works on plain `.md` files as they are, and on `.og` files;
+- an **MCP server** with four tools (`excerpt_search`, `excerpt_index`,
+  `excerpt_resolve`, `excerpt_read`) that works on plain `.md` files as
+  they are, and on `.og` files;
 - a **skill** that tells the agent when to read selectively and when not to;
-- the **`og` command-line tool** to convert Markdown to `.og`, validate,
+- the **`excerpt` command-line tool** to convert Markdown to `.og`, validate,
   format, render back, and query from the shell.
 
 No dependencies outside the Python standard library. Python 3.9 or newer.
@@ -33,11 +34,11 @@ What follows from that:
 - **The `.og` syntax is not where the benefit is.** Plain BM25 over the same
   sections does as well as the index protocol. The measured gain comes from
   cutting documents into small, evenly sized, addressable sections. That is
-  why this plugin's default path is `og_search` on unmodified Markdown, and
-  why converting to `.og` is optional.
+  why this plugin's default path is `excerpt_search` on unmodified
+  Markdown, and why converting to `.og` is optional.
 - **Short files should be read whole.** Below roughly 1,200 tokens the index
-  plus a few sections is already most of the file. `og_read` applies this
-  rule per file.
+  plus a few sections is already most of the file. `excerpt_read` applies
+  this rule per file.
 - **Many questions about one file favour the whole file,** especially with
   prompt caching, unless already-sent sections are withheld (this server
   does that for dependencies).
@@ -57,8 +58,8 @@ It is not a free reduction in tokens.
 ### Claude Code, as a plugin (skill and MCP server together)
 
 ```sh
-claude plugin marketplace add KushagraSharma95/objectgraph-plugin
-claude plugin install objectgraph@objectgraph
+claude plugin marketplace add KushagraSharma95/excerpt
+claude plugin install excerpt@excerpt
 ```
 
 The server runs with `python3`
@@ -68,38 +69,38 @@ Code was started in.
 
 ### Any MCP-capable CLI, server only
 
-Install the package, which provides the `og` and `og-mcp` commands:
+Install the package, which provides the `excerpt` and `excerpt-mcp` commands:
 
 ```sh
-pip install git+https://github.com/KushagraSharma95/objectgraph-plugin
+pip install git+https://github.com/KushagraSharma95/excerpt
 ```
 
 Then register the server:
 
 ```sh
 # Claude Code
-claude mcp add objectgraph -- og-mcp
+claude mcp add excerpt -- excerpt-mcp
 
 # Codex CLI
-codex mcp add objectgraph -- og-mcp
+codex mcp add excerpt -- excerpt-mcp
 
 # Gemini CLI
-gemini mcp add objectgraph -- og-mcp
+gemini mcp add excerpt -- excerpt-mcp
 ```
 
 Without installing, with [uv](https://docs.astral.sh/uv/):
 
 ```sh
-claude mcp add objectgraph -- uvx --from git+https://github.com/KushagraSharma95/objectgraph-plugin og-mcp
+claude mcp add excerpt -- uvx --from git+https://github.com/KushagraSharma95/excerpt excerpt-mcp
 ```
 
 Server options (flags or environment variables):
 
 | Flag | Variable | Meaning |
 | --- | --- | --- |
-| `--root DIR` | `OG_ROOT` | Directory the server may read. Default: where it starts. |
-| `--role NAME` | `OG_ROLE` | Reader role, fixed for the life of the server. |
-| `--audit-log FILE` | `OG_AUDIT_LOG` | Append one JSON line per delivery. |
+| `--root DIR` | `EXCERPT_ROOT` | Directory the server may read. Default: where it starts. |
+| `--role NAME` | `EXCERPT_ROLE` | Reader role, fixed for the life of the server. |
+| `--audit-log FILE` | `EXCERPT_AUDIT_LOG` | Append one JSON line per delivery. |
 | `--no-session` | | Always resend dependencies that were already delivered. |
 
 ## Use it in a session
@@ -108,15 +109,15 @@ Ask a specific question about a long document:
 
 > In docs/handbook.md, how do I roll back a production deploy?
 
-The agent calls `og_search("docs/handbook.md", "roll back a production
+The agent calls `excerpt_search("docs/handbook.md", "roll back a production
 deploy")` and gets the matching section instead of the file. The tools:
 
 | Tool | What it does |
 | --- | --- |
-| `og_search(path, query, k?, passages?)` | BM25 picks the `k` best sections (default 4) and returns them with everything they require, prerequisites first. With `passages`, only the best-matching paragraphs of each section; lists, steps, tables and code are never cut. |
-| `og_index(path, query?)` | Call 1 of the two-call protocol: one row per section, `id\|keywords`. Rows ending in `\|*` best match the query. |
-| `og_resolve(path, ids, query?, depth?, level?)` | Call 2: the named sections and their `requires` closure, each after its prerequisites. |
-| `og_read(path, query?)` | Whole file when a selective reading would save little, otherwise selective. Says which, and why. |
+| `excerpt_search(path, query, k?, passages?)` | BM25 picks the `k` best sections (default 4) and returns them with everything they require, prerequisites first. With `passages`, only the best-matching paragraphs of each section; lists, steps, tables and code are never cut. |
+| `excerpt_index(path, query?)` | Call 1 of the two-call protocol: one row per section, `id\|keywords`. Rows ending in `\|*` best match the query. |
+| `excerpt_resolve(path, ids, query?, depth?, level?)` | Call 2: the named sections and their `requires` closure, each after its prerequisites. |
+| `excerpt_read(path, query?)` | Whole file when a selective reading would save little, otherwise selective. Says which, and why. |
 
 ## A working example
 
@@ -124,14 +125,14 @@ deploy")` and gets the matching section instead of the file. The tools:
 two role variants of one section. From a clone of this repository:
 
 ```console
-$ og index examples/runbook.og -q "roll out the release"
+$ excerpt index examples/runbook.og -q "roll out the release"
 concept-virtualenv|isolation,site-packages
 install|python3.11+,pip,venv,requirements.txt|*
 configure|config.toml,region,log level
 deploy-prod|release,rollout,health check|*
 troubleshoot|ModuleNotFoundError,permission denied,rollback|*
 
-$ og resolve examples/runbook.og deploy-prod --role worker
+$ excerpt resolve examples/runbook.og deploy-prod --role worker
 --- node: concept-virtualenv (concept): Virtual environments ---
 A virtual environment is a private directory of Python packages. ...
 
@@ -163,12 +164,12 @@ appear instead, and with no role the section does not exist.
 `examples/handbook.md` is ordinary Markdown. No conversion is needed to query it:
 
 ```console
-$ og search examples/handbook.md "when is the staging database reset" -k 1
-$ og transpile examples/handbook.md -o handbook.og   # optional
-$ og render handbook.og | diff - examples/handbook.md && echo identical
+$ excerpt search examples/handbook.md "when is the staging database reset" -k 1
+$ excerpt transpile examples/handbook.md -o handbook.og   # optional
+$ excerpt render handbook.og | diff - examples/handbook.md && echo identical
 ```
 
-Without installing, replace `og` with `PYTHONPATH=src python3 -m objectgraph.cli`.
+Without installing, replace `excerpt` with `PYTHONPATH=src python3 -m excerpt.cli`.
 
 ## The .og format in one minute
 
@@ -222,7 +223,7 @@ Not implemented in this version: workspaces across files and the SQLite
 index, context facets (`when`), token budgets, content hashes and
 conditional writes, the assertion decision rule (assertions are parsed and
 delivered as text, never executed), `::schema` extension blocks, and
-`og split`, `hash` and `test`.
+`excerpt split`, `hash` and `test`.
 
 Deviations from the format's specification:
 
@@ -266,6 +267,18 @@ identical.
 ## License
 
 Apache-2.0. Built by KushagraSharma95 with Claude.
+
+## Earlier name
+
+This project was called objectgraph-plugin until December 2026. Its
+package, commands and tools were renamed as follows.
+
+| | Before | Now |
+| --- | --- | --- |
+| Package, plugin, MCP server | `objectgraph` | `excerpt` |
+| Commands | `og`, `og-mcp` | `excerpt`, `excerpt-mcp` |
+| Tools | `og_search`, `og_index`, `og_resolve`, `og_read` | `excerpt_search`, `excerpt_index`, `excerpt_resolve`, `excerpt_read` |
+| Environment variables | `OG_ROOT`, `OG_ROLE`, `OG_AUDIT_LOG` | `EXCERPT_ROOT`, `EXCERPT_ROLE`, `EXCERPT_AUDIT_LOG` |
 
 ## Reference
 

@@ -68,5 +68,5 @@ def validate(doc: Document) -> List[Diagnostic]:
         cached = [r.strip() for r in doc.index if r.strip()]
         if cached != index_rows(doc):
             out.append(("warning", "W022",
-                        "::index disagrees with the nodes; run `og fmt` to regenerate it"))
+                        "::index disagrees with the nodes; run `excerpt fmt` to regenerate it"))
     return out

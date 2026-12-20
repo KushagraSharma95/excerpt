@@ -1,12 +1,12 @@
 {
-  "name": "objectgraph",
-  "description": "ObjectGraph: selective reading of Markdown and .og documents for coding agents.",
+  "name": "excerpt",
+  "description": "Excerpt: selective reading of Markdown and .og documents for coding agents.",
   "owner": {
     "name": "KushagraSharma95"
   },
   "plugins": [
     {
-      "name": "objectgraph",
+      "name": "excerpt",
       "source": "./",
       "description": "Selective reading of Markdown and .og documents through an MCP server and a skill."
     }

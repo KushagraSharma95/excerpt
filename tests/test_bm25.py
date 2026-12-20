@@ -18,7 +18,7 @@ TEXTS = ["apple basil basil cedar dill dill", "apple apple basil cedar cedar dil
 QUERY = "apple basil cedar dill"
 CODE = (
     "import json, sys\n"
-    "from objectgraph.text import BM25\n"
+    "from excerpt.text import BM25\n"
     "bm = BM25(json.loads(sys.argv[1]))\n"
     "print(json.dumps([bm.scores(sys.argv[2]), bm.top(sys.argv[2], bm.n)]))\n"
 )

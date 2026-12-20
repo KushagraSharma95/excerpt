@@ -303,7 +303,7 @@ def search(doc: Document, query: str, role: Optional[str] = None,
     """Lexical selection without a model call: BM25 picks k nodes, then resolve."""
     ids = rank(doc, query, role, k)
     if not ids:
-        return Delivery("no node matches the query; call og_index to see all rows",
+        return Delivery("no node matches the query; call excerpt_index to see all rows",
                         reason="no match")
     return resolve_context(doc, ids, role, depth, query, passages=passages, known=known)
 

@@ -1,4 +1,4 @@
-"""Data model for ObjectGraph documents."""
+"""Data model for .og documents."""
 from __future__ import annotations
 
 import re

@@ -1,4 +1,4 @@
-"""The `og` command-line tool."""
+"""The `excerpt` command-line tool."""
 from __future__ import annotations
 
 import argparse
@@ -24,7 +24,7 @@ def _write(text: str, out) -> None:
 
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(prog="og", description=__doc__)
+    p = argparse.ArgumentParser(prog="excerpt", description=__doc__)
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -67,7 +67,7 @@ def main(argv=None) -> int:
     add("validate", "report errors and warnings", role=False)
     add("stats", "node sizes and the predicted read share")
 
-    sub.add_parser("mcp", help="run the MCP server (same as og-mcp)", add_help=False)
+    sub.add_parser("mcp", help="run the MCP server (same as excerpt-mcp)", add_help=False)
 
     if argv is None:
         argv = sys.argv[1:]

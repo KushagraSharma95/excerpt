@@ -2,8 +2,8 @@
 import random
 from pathlib import Path
 
-from objectgraph import fidelity, load_text, parse, render, serialize, transpile, validate
-from objectgraph.cli import main
+from excerpt import fidelity, load_text, parse, render, serialize, transpile, validate
+from excerpt.cli import main
 
 ROOT = Path(__file__).resolve().parent.parent
 HANDBOOK = ROOT / "examples" / "handbook.md"
