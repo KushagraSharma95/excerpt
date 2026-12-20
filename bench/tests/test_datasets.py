@@ -9,10 +9,10 @@ import pytest
 
 from conftest import (CQA_DOC, QASPER_ENTRY, QUALITY_ARTICLE, QUALITY_MD, QUALITY_TITLE, filler_texts,
                       make_qasper, quality_line, quality_lines, quality_question, write_data, write_quality)
-from objectgraph.parser import parse
-from objectgraph.resolver import load_text
-from ogbench import datasets as ds
-from ogbench import retrieval
+from excerpt.parser import parse
+from excerpt.resolver import load_text
+from excerptbench import datasets as ds
+from excerptbench import retrieval
 
 QASPER_MD = """# A Study of Widgets
 

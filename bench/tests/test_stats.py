@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from ogbench.stats import (
+from excerptbench.stats import (
     Bootstrap, bootstrap_mean, holm, mcnemar_exact, paired_difference, percentile,
 )
 

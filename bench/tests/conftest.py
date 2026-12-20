@@ -246,7 +246,7 @@ def write_quality(root: Path, lines: Optional[list] = None) -> Path:
 
 def filler_texts() -> dict:
     """Stand-ins for the filler files, by name; one has a non-ASCII character and CRLF line ends."""
-    from ogbench.datasets import FILLER
+    from excerptbench.datasets import FILLER
     texts = {name: f'"""Stand-in for {name}."""\nNUMBER = {i}\n' for i, name in enumerate(FILLER)}
     texts[FILLER[1]] = "café = 1\r\nwidgets = 2\r\n"
     return texts
@@ -273,7 +273,7 @@ def live_data_dir(tmp_path: Path) -> Path:
     return write_live_data(tmp_path / "live")
 
 
-# ---------------------------------------------------------------- ogbench.live
+# ---------------------------------------------------------------- excerptbench.live
 # The live runner's stub server test drives the real SDK over the loopback
 # interface. This fixture lets a test connect to loopback addresses and still
 # refuses every other connection.

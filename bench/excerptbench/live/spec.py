@@ -15,9 +15,9 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from ..costs import CACHED, PROFILES
 
 PROTOCOL = "live-1"
-ARMS = ("whole", "nodes", "grep", "og")
-FAMILIES = {"whole": "read", "nodes": "read", "grep": "grep", "og": "og"}
-FAMILY_ORDER = ("read", "grep", "og")
+ARMS = ("whole", "nodes", "grep", "index")
+FAMILIES = {"whole": "read", "nodes": "read", "grep": "grep", "index": "index"}
+FAMILY_ORDER = ("read", "grep", "index")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Model ids, exactly as sent, and their price profiles in `costs.PROFILES`.
 MODELS = {

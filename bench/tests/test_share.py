@@ -13,10 +13,10 @@ from typing import Callable, List
 
 import pytest
 
-from ogbench import confirm, costs, session_length, share
-from ogbench.__main__ import main
-from ogbench.files import InputError, clean
-from ogbench.report import NAMES_OF, num, pct
+from excerptbench import confirm, costs, session_length, share
+from excerptbench.__main__ import main
+from excerptbench.files import InputError, clean
+from excerptbench.report import NAMES_OF, num, pct
 # confirmed and pilot are fixtures: pytest finds them by name in this module.
 from test_confirm import NEAR, confirmed, digest, pilot, refusal, table_rows
 from test_hygiene import FORBIDDEN
@@ -438,10 +438,10 @@ def test_a_directory_without_exactly_one_summary_is_refused(confirmed, tmp_path,
     out = tmp_path / "out"
     out.mkdir()
     needs = f"{out}: needs exactly one of {session_length.SUMMARY} and {confirm.SUMMARY}, and it holds"
-    assert refusal(capsys, ["share", "--out", str(out)]) == f"ogbench: error: {needs} neither"
+    assert refusal(capsys, ["share", "--out", str(out)]) == f"excerptbench: error: {needs} neither"
     shutil.copy(confirmed[0] / confirm.SUMMARY, out)
     (out / session_length.SUMMARY).write_text(json.dumps(hand_made()), encoding="utf-8")
-    assert refusal(capsys, ["share", "--out", str(out)]) == f"ogbench: error: {needs} both"
+    assert refusal(capsys, ["share", "--out", str(out)]) == f"excerptbench: error: {needs} both"
     assert no_outputs(out)
 
 
@@ -471,7 +471,7 @@ def test_a_field_that_is_missing_or_wrong_is_refused_naming_the_file_and_the_fie
     edit(s)
     path = tmp_path / session_length.SUMMARY
     path.write_text(json.dumps(s), encoding="utf-8")
-    assert refusal(capsys, ["share", "--out", str(tmp_path)]) == f"ogbench: error: {path}: {field}: {problem}"
+    assert refusal(capsys, ["share", "--out", str(tmp_path)]) == f"excerptbench: error: {path}: {field}: {problem}"
     assert no_outputs(tmp_path)
 
 
@@ -479,7 +479,7 @@ def test_a_field_that_is_missing_or_wrong_is_refused_naming_the_file_and_the_fie
 def test_a_summary_that_is_not_a_json_object_is_refused(tmp_path, capsys, text, problem):
     path = tmp_path / confirm.SUMMARY
     path.write_text(text, encoding="utf-8")
-    assert refusal(capsys, ["share", "--out", str(tmp_path)]).startswith(f"ogbench: error: {path}: {problem}")
+    assert refusal(capsys, ["share", "--out", str(tmp_path)]).startswith(f"excerptbench: error: {path}: {problem}")
     assert no_outputs(tmp_path)
 
 
@@ -487,7 +487,7 @@ def test_a_summary_that_is_not_a_json_object_is_refused(tmp_path, capsys, text, 
 def test_seed_and_limit_are_refused(tmp_path, capsys, extra):
     (tmp_path / session_length.SUMMARY).write_text(json.dumps(hand_made()), encoding="utf-8")
     assert refusal(capsys, ["share", "--out", str(tmp_path)] + extra) == (
-        "ogbench: error: share refuses --limit and --seed: nothing in it is random or partial")
+        "excerptbench: error: share refuses --limit and --seed: nothing in it is random or partial")
     assert no_outputs(tmp_path)
 
 
@@ -559,7 +559,7 @@ def test_an_unknown_name_or_a_boolean_for_a_number_is_refused(tmp_path, capsys, 
     edit(s)
     path = tmp_path / session_length.SUMMARY
     path.write_text(json.dumps(s), encoding="utf-8")
-    assert refusal(capsys, ["share", "--out", str(tmp_path)]) == f"ogbench: error: {path}: {field}: {problem}"
+    assert refusal(capsys, ["share", "--out", str(tmp_path)]) == f"excerptbench: error: {path}: {field}: {problem}"
     assert no_outputs(tmp_path)
 
 
@@ -571,8 +571,8 @@ def refused(tmp_path: Path, capsys, s: dict) -> str:
     path.write_text(json.dumps(s), encoding="utf-8")
     err = refusal(capsys, ["share", "--out", str(tmp_path)])
     assert no_outputs(tmp_path)
-    assert err.startswith(f"ogbench: error: {path}: "), err
-    return err[len(f"ogbench: error: {path}: "):]
+    assert err.startswith(f"excerptbench: error: {path}: "), err
+    return err[len(f"excerptbench: error: {path}: "):]
 
 
 def put(*keys: object) -> Callable[[dict, object], None]:
@@ -707,7 +707,7 @@ def test_no_table_repeats_a_header_and_no_section_takes_a_name_of_the_other_repo
             "## Session length unknown on both yardsticks", "## Mixed workload on both yardsticks"]
 
 
-VERSIONS = ("python", "platform", "ogbench", "objectgraph")
+VERSIONS = ("python", "platform", "excerptbench", "excerpt")
 
 
 def test_each_stage_entry_of_the_manifest_keeps_the_versions_of_its_own_run(confirmed, tmp_path, monkeypatch):

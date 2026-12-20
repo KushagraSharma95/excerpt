@@ -1,6 +1,6 @@
-"""Shared helpers of the tests of ogbench.cc (this module holds no tests).
+"""Shared helpers of the tests of excerptbench.cc (this module holds no tests).
 
-The agent is always the stand-in, `ogbench/cc/fake_claude.py`, started
+The agent is always the stand-in, `excerptbench/cc/fake_claude.py`, started
 through sys.executable with a scenario file in the command prefix. The
 documents are synthetic: a small library described in eight sections, so
 that the `nodes` arm's first read (four sections) is a strict part of the
@@ -15,9 +15,9 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
-from ogbench.cc import fake_claude, journal, spec
-from ogbench.cc import plan as plans
-from ogbench.datasets import Doc, Question, Split
+from excerptbench.cc import fake_claude, journal, spec
+from excerptbench.cc import plan as plans
+from excerptbench.datasets import Doc, Question, Split
 
 FAKE = Path(fake_claude.__file__).resolve()
 EMAIL, ORG_ID, ORG_NAME = fake_claude.EMAIL, fake_claude.ORG_ID, fake_claude.ORG_NAME

@@ -791,7 +791,7 @@ def _head(s: dict) -> List[str]:
         what = (f"This is the preregistered confirmatory run: the pilot's pipeline, run once on the {test} "
                 f"split of {name} with every parameter taken from the {cal} split, judged against bars "
                 "fixed in advance.")
-    out = ["# ogbench confirmatory run", "",
+    out = ["# excerptbench confirmatory run", "",
            what + " No model read or answered anything. Costs are predictions from the cost model at list "
            "prices, not metered bills. Evidence recall says whether a reader delivered the text annotators "
            "marked as evidence; it is not answer accuracy.", "",

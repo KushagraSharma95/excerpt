@@ -103,7 +103,7 @@ def render(s: dict) -> str:
         rows.append([split["split"], split["file"], split["sha256"], num(split["papers"]), num(split["questions"])]
                     + [num(by.get(k, 0)) for k in seen]
                     + ["n/a" if mean is None else num(mean, 2), pct(split["share_more_than_one"])])
-    parts = ["# ogbench annotators per question in the QASPER splits", "",
+    parts = ["# excerptbench annotators per question in the QASPER splits", "",
              "For each QASPER split whose file is in the data directory, this report counts how many "
              "annotators answered each question: the number of answers the file gives for it. A strict hit "
              "needs every evidence unit of at least one annotator, so a question that more annotators answered "

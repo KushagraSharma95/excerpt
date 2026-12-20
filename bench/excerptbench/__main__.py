@@ -1,4 +1,4 @@
-"""Command line: python -m ogbench <stage> [--data DIR] [--out DIR] [--limit N] [--seed S].
+"""Command line: python -m excerptbench <stage> [--data DIR] [--out DIR] [--limit N] [--seed S].
 
 Stages: fetch, retrieval, predict, simulate, report, pilot (retrieval,
 predict, simulate and report), confirm, the preregistered confirmatory run,
@@ -52,6 +52,7 @@ NO_LIMIT_OR_SEED = {
 # were computed at.
 CODE_STATE = ("confirm", "token-scale", "sensitivity", "reread", "annotators")
 MANIFEST = "manifest.json"
+LEGACY_VERSION_KEYS = ("ogbench", "objectgraph")  # names used in records made before the rename
 
 
 def _inputs(data: Path) -> dict:
@@ -103,8 +104,8 @@ def _code_state(where: Path) -> dict:
 
 def _versions() -> dict:
     """The versions and platform of this run."""
-    from objectgraph import __version__ as og_version
-    return {"ogbench": __version__, "objectgraph": og_version, "python": platform.python_version(),
+    from excerpt import __version__ as excerpt_version
+    return {"excerptbench": __version__, "excerpt": excerpt_version, "python": platform.python_version(),
             "platform": platform.platform()}
 
 
@@ -127,6 +128,8 @@ def _record(out: Path, stage: str, started: str, seconds: float, args: argparse.
         if not isinstance(manifest, dict):
             raise InputError(f"{path}: expected a JSON object; remove it to start a new manifest")
     versions = _versions()
+    for key in LEGACY_VERSION_KEYS:  # the top level keeps only the versions of the last stage run
+        manifest.pop(key, None)
     manifest.update(versions)
     entry = {"started_utc": started, "seconds": round(seconds, 2), "args": _args(stage, args, data), **versions}
     if stage == "confirm":
@@ -200,11 +203,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if argv and argv[0] == "cc":  # sessions with the command-line agent have their own command line
         from .cc.cli import main as cc_main
         return cc_main(argv[1:])
-    parser = argparse.ArgumentParser(prog="python -m ogbench", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(prog="python -m excerptbench", description=__doc__.split("\n")[0])
     parser.add_argument("stage", choices=STAGES)
     parser.add_argument("--data", type=Path, default=None,
-                        help="dataset directory (default: $OGBENCH_DATA)")
-    parser.add_argument("--out", type=Path, default=Path("ogbench-out"), help="output directory")
+                        help="dataset directory (default: $EXCERPTBENCH_DATA)")
+    parser.add_argument("--out", type=Path, default=Path("excerptbench-out"), help="output directory")
     parser.add_argument("--limit", type=int, default=None, help="first N questions per split")
     parser.add_argument("--seed", type=int, default=None, help="seed for every random step (default 0)")
     parser.add_argument("--bars", type=Path, default=None, help="confirm: the bars file")
@@ -212,9 +215,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--pilot", type=Path, default=None, help="confirm: the pilot's predict_summary.json")
     parser.add_argument("--study", type=Path, default=None, help="reread: the directory of the session study")
     args = parser.parse_args(argv)
-    data = args.data or (Path(os.environ["OGBENCH_DATA"]) if os.environ.get("OGBENCH_DATA") else None)
+    data = args.data or (Path(os.environ["EXCERPTBENCH_DATA"]) if os.environ.get("EXCERPTBENCH_DATA") else None)
     if args.stage in NEEDS_DATA and data is None:
-        parser.error("this stage needs --data DIR (or OGBENCH_DATA)")
+        parser.error("this stage needs --data DIR (or EXCERPTBENCH_DATA)")
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")
     frozen = (args.bars, args.bars_sha256, args.pilot)
@@ -249,13 +252,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             if stage != "fetch":
                 _record(args.out, stage, started, seconds, args, data)
     except InputError as e:
-        print(f"ogbench: error: {e}", file=sys.stderr)
+        print(f"excerptbench: error: {e}", file=sys.stderr)
         return 2
     except OSError as e:
-        print(f"ogbench: error: {e.strerror or e}: {e.filename or ''}".rstrip(": "), file=sys.stderr)
+        print(f"excerptbench: error: {e.strerror or e}: {e.filename or ''}".rstrip(": "), file=sys.stderr)
         return 2
     except FetchError as e:
-        print(f"ogbench: error: {e}", file=sys.stderr)
+        print(f"excerptbench: error: {e}", file=sys.stderr)
         return 2
     return 0
 

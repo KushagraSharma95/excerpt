@@ -1,9 +1,9 @@
-"""Final-answer extraction and answer F1 (ogbench.cc.score)."""
+"""Final-answer extraction and answer F1 (excerptbench.cc.score)."""
 from __future__ import annotations
 
 import pytest
 
-from ogbench.cc import score
+from excerptbench.cc import score
 
 
 def ann(**answer):

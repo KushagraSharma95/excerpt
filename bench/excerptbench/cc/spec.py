@@ -40,7 +40,7 @@ MODELS: Dict[str, str] = {
     "opus": "claude-opus-5-5",
     "fable": "claude-fable-5-2",
 }
-# Full model id to its price profile in `ogbench.costs.PROFILES`; matched by prefix, so a dated id matches too.
+# Full model id to its price profile in `excerptbench.costs.PROFILES`; matched by prefix, so a dated id matches too.
 PROFILE_OF: Dict[str, str] = {
     "claude-haiku-5-5": "haiku-5.5",
     "claude-sonnet-5-5": "sonnet-5.5",
@@ -57,12 +57,12 @@ def _paragraph(opening: str) -> str:
     """The one paragraph of the live study's instructions that starts with `opening`.
 
     Raises RuntimeError when there is not exactly one, so that an edit of
-    `ogbench.live.prompts.INSTRUCTIONS` cannot change these instructions
+    `excerptbench.live.prompts.INSTRUCTIONS` cannot change these instructions
     without notice.
     """
     found = [p for p in live_prompts.INSTRUCTIONS.split("\n\n") if p.startswith(opening)]
     if len(found) != 1:
-        raise RuntimeError(f"ogbench.live.prompts.INSTRUCTIONS has no single paragraph starting with "
+        raise RuntimeError(f"excerptbench.live.prompts.INSTRUCTIONS has no single paragraph starting with "
                            f"{opening!r}; the agent's instructions cannot be built")
     return found[0]
 

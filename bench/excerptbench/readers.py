@@ -3,7 +3,7 @@
 Each reader takes a prepared document and a query and returns what it
 delivered, the tokens of each tool call it stands for, whether it read the
 whole file, and how many tokens of the file's own text the delivery
-contains (`covered`). Selection and rendering come from the objectgraph
+contains (`covered`). Selection and rendering come from the excerpt
 engine.
 
 Covered tokens are counted by lines, which the token estimate allows since
@@ -21,9 +21,9 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
-from objectgraph import resolver
-from objectgraph.text import terms
-from objectgraph.transpile import STOPWORDS
+from excerpt import resolver
+from excerpt.text import terms
+from excerpt.transpile import STOPWORDS
 
 from . import tokens
 from .datasets import DataError, Doc, Item
@@ -68,7 +68,7 @@ class Prepared:
         self.file_tokens = tokens.count(doc.markdown)
         if self.file_tokens == 0:
             raise DataError(f"document {doc.doc_id!r} is empty")
-        self.og = resolver.load_text(doc.markdown)
+        self.parsed = resolver.load_text(doc.markdown)
         self.lines = [line for line in doc.markdown.split("\n") if line.strip()]
         self.line_terms: List[Set[str]] = [set(terms(line)) for line in self.lines]
         self.line_tokens = [tokens.count(line) for line in self.lines]
@@ -100,13 +100,13 @@ def whole(doc: Prepared, query: str) -> Reading:
 
 def bm25_nodes(k: int) -> Callable[[Prepared, str], Reading]:
     def read(doc: Prepared, query: str) -> Reading:
-        return _one(doc, resolver.search(doc.og, query, k=k).text)
+        return _one(doc, resolver.search(doc.parsed, query, k=k).text)
     return read
 
 
 def bm25_passages(passages: int) -> Callable[[Prepared, str], Reading]:
     def read(doc: Prepared, query: str) -> Reading:
-        return _one(doc, resolver.search(doc.og, query, k=4, passages=passages).text)
+        return _one(doc, resolver.search(doc.parsed, query, k=4, passages=passages).text)
     return read
 
 
@@ -116,7 +116,7 @@ def share_rule(doc: Prepared, query: str) -> Reading:
     A whole read here is the engine's rendering of every node, so its
     coverage is found by line matching like any other rendering.
     """
-    d = resolver.read(doc.og, query)
+    d = resolver.read(doc.parsed, query)
     return _one(doc, d.text, d.whole)
 
 

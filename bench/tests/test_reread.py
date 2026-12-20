@@ -17,13 +17,13 @@ from typing import Dict, List, Tuple
 
 import pytest
 
-from ogbench import confirm, costs, files, predict, reread, sensitivity, token_scale
-from ogbench.__main__ import STAGES, _code_state, main
-from ogbench.cc import analyse, cli, forecast
-from ogbench.cc import plan as plans
-from ogbench.files import InputError, clean, read_jsonl, write_jsonl
-from ogbench.report import ci, num, pct
-from ogbench.stats import Bootstrap
+from excerptbench import confirm, costs, files, predict, reread, sensitivity, token_scale
+from excerptbench.__main__ import STAGES, _code_state, main
+from excerptbench.cc import analyse, cli, forecast
+from excerptbench.cc import plan as plans
+from excerptbench.files import InputError, clean, read_jsonl, write_jsonl
+from excerptbench.report import ci, num, pct
+from excerptbench.stats import Bootstrap
 from test_cc_forecast import record, table_file, write_export
 from test_cc_support import MODEL
 # confirmed, pilot and few_resamples are fixtures: pytest finds them by name in this module.
@@ -623,7 +623,7 @@ def test_the_report_is_rendered_from_the_summary_and_says_what_it_read_checked_a
     report = (out / reread.REPORT).read_text(encoding="utf-8")
     assert reread.render(s) == report  # rendered from the summary file alone
     assert [line for line in report.splitlines() if line.startswith("#")] == [
-        "# ogbench main results with the measured rates of reading again", "## Rates of reading again",
+        "# excerptbench main results with the measured rates of reading again", "## Rates of reading again",
         f"## Overview: {A1}"] + [f"## Decision pair: {d}. Charged pair: {c}"
                                  for d in reread.DECISION for c in reread.CHARGED]
     head = report.split("\n## ", 1)[0]
@@ -741,7 +741,7 @@ def test_a_run_adds_its_two_files_and_its_entry_and_repeats_byte_for_byte(confir
     first = {name: (out / name).read_bytes() for name in OUTPUTS}
     assert run_reread(out, study) == 0
     assert {name: (out / name).read_bytes() for name in OUTPUTS} == first
-    code = ("import sys\nfrom pathlib import Path\nfrom ogbench import predict, reread\n"
+    code = ("import sys\nfrom pathlib import Path\nfrom excerptbench import predict, reread\n"
             f"predict.RESAMPLES = {RESAMPLES}\nreread.run(Path(sys.argv[1]), Path(sys.argv[2]))\n")
     for seed in (1, 2):
         again = copy_of(confirmed[0], tmp_path / f"hash{seed}")
@@ -777,17 +777,17 @@ def test_the_command_line_needs_a_study_for_this_stage_only(confirmed, study, tm
 def test_seed_and_limit_are_refused(confirmed, study, tmp_path, capsys, extra):
     out = copy_of(confirmed[0], tmp_path / "run")
     assert refused(capsys, out, "--study", str(study), *extra, stage=STAGE) == (
-        "ogbench: error: reread refuses --limit and --seed: the seed is the one the bars in confirm_summary.json "
+        "excerptbench: error: reread refuses --limit and --seed: the seed is the one the bars in confirm_summary.json "
         "fix, and a limit would make a partial run")
 
 
 def test_a_study_that_is_missing_or_not_a_directory_is_refused(confirmed, tmp_path, capsys):
     out = copy_of(confirmed[0], tmp_path / "run")
     assert refused(capsys, out, "--study", str(tmp_path / "none"), stage=STAGE) == (
-        f"ogbench: error: no study directory {tmp_path / 'none'}")
+        f"excerptbench: error: no study directory {tmp_path / 'none'}")
     (tmp_path / "file").write_text("", encoding="utf-8")
     assert refused(capsys, out, "--study", str(tmp_path / "file"), stage=STAGE) == (
-        f"ogbench: error: --study {tmp_path / 'file'} is not a directory")
+        f"excerptbench: error: --study {tmp_path / 'file'} is not a directory")
 
 
 # ---------------------------------------------------------------- 7. refusals: the confirm run
@@ -813,7 +813,7 @@ def test_a_summary_field_that_is_missing_wrong_or_not_this_package_s_is_refused(
                                                                                edit, problem):
     out = copy_of(confirmed[0], tmp_path / "run")
     path = edited(out, edit)
-    assert refused(capsys, out, "--study", str(study), stage=STAGE) == f"ogbench: error: {path}: {problem}"
+    assert refused(capsys, out, "--study", str(study), stage=STAGE) == f"excerptbench: error: {path}: {problem}"
 
 
 def test_the_stage_reads_no_other_field_of_the_summary(confirmed, study, tmp_path):
@@ -826,7 +826,7 @@ def test_rows_that_are_not_the_summary_s_are_refused(confirmed, study, tmp_path,
     out = copy_of(confirmed[0], tmp_path / "run")
     write_jsonl(out / confirm.ROWS, list(read_jsonl(out / confirm.ROWS))[1:])
     assert refused(capsys, out, "--study", str(study), stage=STAGE) == (
-        f"ogbench: error: {out}: {confirm.SUMMARY} was not computed from the {confirm.ROWS} beside it; the stage "
+        f"excerptbench: error: {out}: {confirm.SUMMARY} was not computed from the {confirm.ROWS} beside it; the stage "
         "needs the rows file its run wrote")
 
 
@@ -846,7 +846,7 @@ def test_a_calibration_or_block_the_rows_do_not_reproduce_is_refused(confirmed, 
     path = edited(out, edit)
     name = " / ".join(str(k) for k in (key,) + at)
     assert refused(capsys, out, "--study", str(study), stage=STAGE) == (
-        f"ogbench: error: {key}: the value recomputed from {confirm.ROWS} differs from {path} (1 of {values} "
+        f"excerptbench: error: {key}: the value recomputed from {confirm.ROWS} differs from {path} (1 of {values} "
         f"values): {name}: published {found['new']!r}, recomputed {found['old']!r}. {NOTE}")
 
 
@@ -855,7 +855,7 @@ def test_a_run_without_a_test_question_is_refused(confirmed, study, tmp_path, ca
     write_jsonl(out / confirm.ROWS, [r for r in read_jsonl(out / confirm.ROWS) if r["split"] != "test"])
     path = edited(out, lambda s: s.update(calibration=[], blocks=[], rows_sha256=digest(out / confirm.ROWS)))
     assert refused(capsys, out, "--study", str(study), stage=STAGE) == (
-        f"ogbench: error: {path}: blocks: empty; the rows hold no test question of the bars' dataset and test "
+        f"excerptbench: error: {path}: blocks: empty; the rows hold no test question of the bars' dataset and test "
         "split, so there is no setting to recompute")
 
 
@@ -872,7 +872,7 @@ def test_decisions_under_the_frozen_pair_other_than_predict_s_are_refused(confir
         predict.outcomes(list(read_jsonl(out / confirm.ROWS)), "qasper", "train", "bm25-nodes@4")).q) else "in part"
     mine = "in part" if theirs == "whole" else "whole"
     assert refused(capsys, out, "--study", str(study), stage=STAGE) == (
-        "ogbench: error: bm25-nodes@4, haiku-5.5, C = 5,000, T = 1, a = 150: under the pair (0, 1) the policy "
+        "excerptbench: error: bm25-nodes@4, haiku-5.5, C = 5,000, T = 1, a = 150: under the pair (0, 1) the policy "
         f"break-even reads question 1 of {len(test['bm25-nodes@4'])} (document {first.doc_id}) {mine}, and "
         f"predict.policy_costs reads it {theirs}; the definitions of this stage do not reproduce the main scenario")
 
@@ -882,7 +882,7 @@ def test_blocks_of_the_frozen_pairs_other_than_the_summary_s_are_refused(confirm
     out = copy_of(confirmed[0], tmp_path / "run")
     monkeypatch.setattr(reread, "mean", lambda xs: files.mean(xs) * 1.001)
     err = refused(capsys, out, "--study", str(study), stage=STAGE)
-    assert err.startswith("ogbench: error: the blocks of the pairs (0, 1) as this stage computes them: blocks: the "
+    assert err.startswith("excerptbench: error: the blocks of the pairs (0, 1) as this stage computes them: blocks: the "
                           f"value recomputed from {confirm.ROWS} differs from {out / confirm.SUMMARY} (")
     assert err.endswith(NOTE)
 
@@ -892,7 +892,7 @@ def test_a_study_refusal_comes_in_one_line_after_the_run_s_checks_and_writes_not
     out = copy_of(confirmed[0], tmp_path / "run")
     (own_study / reread.PARAMS).unlink()
     assert refused(capsys, out, "--study", str(own_study), stage=STAGE) == (
-        f"ogbench: error: cannot read the parameters {own_study / reread.PARAMS}: No such file or directory")
+        f"excerptbench: error: cannot read the parameters {own_study / reread.PARAMS}: No such file or directory")
     assert not any((out / name).exists() for name in OUTPUTS)
 
 
@@ -1132,7 +1132,7 @@ def test_a_run_without_a_test_question_is_refused_only_after_its_calibration_is_
     write_jsonl(out / confirm.ROWS, [r for r in read_jsonl(out / confirm.ROWS) if r["split"] != "test"])
     edited(out, lambda s: s.update(blocks=[], rows_sha256=digest(out / confirm.ROWS)))
     err = refused(capsys, out, "--study", str(study), stage=STAGE)
-    assert err.startswith("ogbench: error: calibration: ") and "blocks: empty" not in err
+    assert err.startswith("excerptbench: error: calibration: ") and "blocks: empty" not in err
 
 
 def test_the_report_is_rendered_from_exactly_what_the_summary_file_holds(confirmed, study, tmp_path, monkeypatch):
@@ -1206,7 +1206,7 @@ def test_a_manifest_the_command_line_cannot_read_is_reported_after_the_stage_wro
     manifest = out / "manifest.json"
     manifest.write_text("{", encoding="utf-8")
     assert run_reread(out, study) == 2
-    assert f"ogbench: error: {manifest}: not valid JSON; remove it to start a new manifest" in (
+    assert f"excerptbench: error: {manifest}: not valid JSON; remove it to start a new manifest" in (
         capsys.readouterr().err.splitlines())
     assert manifest.read_text(encoding="utf-8") == "{"
     assert {name: (out / name).read_bytes() for name in OUTPUTS} == {

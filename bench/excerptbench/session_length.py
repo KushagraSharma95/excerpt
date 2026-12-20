@@ -109,7 +109,7 @@ def _view(s: dict, dataset: str) -> dict:
 def _head(s: dict) -> List[str]:
     compared = " and ".join(f"{num(s['replay'][d]['blocks'])} blocks of {NAMES_OF[d]}"
                             for d in _datasets(s))
-    return ["# ogbench session length on the pilot's evaluation splits", "",
+    return ["# excerptbench session length on the pilot's evaluation splits", "",
             "This is the session-length report of the confirmatory stage, computed for the pilot's "
             f"evaluation split of each dataset, {s['test_split']}, with every parameter taken from the "
             f"{s['calibration_split']} split, and seed {s['seed']}. These splits have been seen and the "

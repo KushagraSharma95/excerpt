@@ -1,4 +1,4 @@
-"""What the records of a plan's sessions say beyond the measures set before them (ogbench.cc.picks, `cc picks`)."""
+"""What the records of a plan's sessions say beyond the measures set before them (excerptbench.cc.picks, `cc picks`)."""
 from __future__ import annotations
 
 import copy
@@ -13,10 +13,10 @@ import pytest
 from test_cc_forecast import PARAMS, call, params_file, record, table_file, write_export
 from test_cc_support import MODEL
 
-from ogbench import predict, stats
-from ogbench.cc import analyse, cli, forecast, picks, study
-from ogbench.cc import plan as plans
-from ogbench.files import InputError
+from excerptbench import predict, stats
+from excerptbench.cc import analyse, cli, forecast, picks, study
+from excerptbench.cc import plan as plans
+from excerptbench.files import InputError
 
 W, N = "whole", "nodes"
 SIZE, TOLD = picks.SIZE_RULE, picks.TOLD
@@ -688,7 +688,7 @@ def test_existing_output_is_never_overwritten(tmp_path, capsys, name):
     (out / name).write_text("keep\n", encoding="utf-8")
     for given in (s, dict(s, plan=tmp_path / "missing.plan")):  # checked before anything is read
         code, printed, err = call(capsys, *argv(given, out))
-        assert (code, printed) == (2, "") and err.startswith("ogbench cc picks: error: ")
+        assert (code, printed) == (2, "") and err.startswith("excerptbench cc picks: error: ")
         assert err.endswith(f"{name} exists; a file is never overwritten, choose another --out\n")
     assert [p.name for p in out.iterdir()] == [name] and (out / name).read_text(encoding="utf-8") == "keep\n"
     with pytest.raises(InputError, match=f"{name} exists"):
@@ -1216,7 +1216,7 @@ def test_an_out_that_is_not_a_directory_is_refused_before_anything_is_read(tmp_p
     for given in (s, dict(s, plan=tmp_path / "missing.plan", calibration=tmp_path / "missing.json")):
         code, printed, err = call(capsys, *argv(given, out))
         assert (code, printed) == (2, ""), err
-        assert err == f"ogbench cc picks: error: --out must be a directory; {out} exists and is not one\n"
+        assert err == f"excerptbench cc picks: error: --out must be a directory; {out} exists and is not one\n"
     assert sorted(p.name for p in tmp_path.iterdir()) == before and not (tmp_path / "nowhere").exists()
     if kind == "a file":
         assert out.read_text(encoding="utf-8") == "keep\n"

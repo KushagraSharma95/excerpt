@@ -161,14 +161,14 @@ def _head(s: dict) -> List[str]:
     src, checks = s["source"], s["checks"]
     a = [num(x) for x in s["a_values"]]
     bar = pct(s["bars"]["bars"]["A1"]["max_excess_at_most"], 2)
-    return token_scale._opening(s, "# ogbench sensitivity scenarios over all regimes") + [
+    return token_scale._opening(s, "# excerptbench sensitivity scenarios over all regimes") + [
         "The confirmatory stage runs each sensitivity scenario only on the regimes with a = 150. Here each runs "
         f"on every regime of the main scenario, with a = {', '.join(a[:-1])} or {a[-1]}, so on "
         f"{num(s['settings'])} settings (inner reader, profile and regime), with the passage reader the main "
         "scenario chose and with the scenario's own calibration: what counts as a hit and what a miss reads "
         "follow the scenario in the calibration, in the decisions of the policies and in the test outcomes. Each "
         "scenario changes one assumption of the main scenario and is a check of that assumption, not a second "
-        "main result. This stage was added to ogbench after the preregistered confirmatory run had been made, so "
+        "main result. This stage was added to excerptbench after the preregistered confirmatory run had been made, so "
         "for that run this report is an analysis added afterwards. Nothing here has a bar, and nothing here "
         "judges a hypothesis.", "",
         "Before running the scenarios over all regimes, the stage checked that the rows and this code reproduce "

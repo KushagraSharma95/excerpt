@@ -2,7 +2,7 @@
 
 Each question is asked twice in fresh sessions, once per arm (`whole`,
 `nodes`), through the same two tools (`read_file`, `read_more`) that a small
-stdio MCP server serves from `ogbench.live.tools`. Modules: `spec` (names,
+stdio MCP server serves from `excerptbench.live.tools`. Modules: `spec` (names,
 models, instructions and their variants, the run configuration), `command`
 (argv, clean environment, MCP configuration), `serve` and `server` (the tool
 server), `stream` (the agent's output stream: parser, redaction, live guard

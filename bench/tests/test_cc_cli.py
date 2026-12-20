@@ -1,4 +1,4 @@
-"""`python -m ogbench cc <command>` and the reports behind status, export and calibrate."""
+"""`python -m excerptbench cc <command>` and the reports behind status, export and calibrate."""
 from __future__ import annotations
 
 import hashlib
@@ -14,11 +14,11 @@ import pytest
 from conftest import write_data, write_live_data
 from test_cc_support import IDENTIFIERS, MODEL, make_config, sessions
 
-from ogbench import datasets, tokens
-from ogbench.readers import Prepared
-from ogbench.cc import cli, journal, report
-from ogbench.cc import plan as plans
-from ogbench.cc.spec import TOLERATED_PLUGINS, TOLERATED_TOOLS, Config
+from excerptbench import datasets, tokens
+from excerptbench.readers import Prepared
+from excerptbench.cc import cli, journal, report
+from excerptbench.cc import plan as plans
+from excerptbench.cc.spec import TOLERATED_PLUGINS, TOLERATED_TOOLS, Config
 
 BENCH = Path(__file__).resolve().parents[1]
 
@@ -61,14 +61,14 @@ def finished(tmp_path, capsys):
 def test_usage_errors_are_one_line_and_exit_2(capsys, argv):
     code, out, err = call(capsys, *argv)
     assert code == 2 and out == ""
-    assert err.startswith("ogbench cc: error: ") and err.count("\n") == 1
+    assert err.startswith("excerptbench cc: error: ") and err.count("\n") == 1
 
 
 def test_the_package_command_line_dispatches_cc(tmp_path):
-    done = subprocess.run([sys.executable, "-m", "ogbench", "cc", "status", "--run-dir", str(tmp_path / "none")],
+    done = subprocess.run([sys.executable, "-m", "excerptbench", "cc", "status", "--run-dir", str(tmp_path / "none")],
                           capture_output=True, text=True, cwd=str(BENCH), timeout=60)
     assert done.returncode == 2
-    assert done.stderr == f"ogbench cc status: error: no journal in {tmp_path / 'none'}\n"
+    assert done.stderr == f"excerptbench cc status: error: no journal in {tmp_path / 'none'}\n"
 
 
 # ---------------------------------------------------------------- check and init-config
@@ -87,7 +87,7 @@ def test_check(tmp_path, capsys):
 def test_check_refuses_other_logins(tmp_path, capsys, auth):
     code, out, err = call(capsys, "check", "--config", config_file(tmp_path, {"auth": auth}))
     assert code == 3 and out == ""
-    assert err.startswith("ogbench cc check: ") and err.count("\n") == 1
+    assert err.startswith("excerptbench cc check: ") and err.count("\n") == 1
 
 
 def test_check_config_errors(tmp_path, capsys):

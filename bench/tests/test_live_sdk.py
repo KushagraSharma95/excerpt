@@ -18,19 +18,19 @@ import pytest
 from test_live_support import QASPER_TRAIN, block, filler, of, records
 
 from conftest import write_data
-from ogbench import datasets
-from ogbench.live import cli
-from ogbench.live import client as client_mod
-from ogbench.live import prepare as prep
-from ogbench.live import spec as specs
-from ogbench.live.client import ApiError, ClientError
-from ogbench.live.fake import FakeClient, FakeClock
-from ogbench.live.runner import Runner
+from excerptbench import datasets
+from excerptbench.live import cli
+from excerptbench.live import client as client_mod
+from excerptbench.live import prepare as prep
+from excerptbench.live import spec as specs
+from excerptbench.live.client import ApiError, ClientError
+from excerptbench.live.fake import FakeClient, FakeClock
+from excerptbench.live.runner import Runner
 
 anthropic = pytest.importorskip("anthropic")
 
 STUDY_KEY = "sk-study-key-for-the-stub-0001"
-KEY_ENV = "OGBENCH_TEST_STUDY_KEY"
+KEY_ENV = "EXCERPTBENCH_TEST_STUDY_KEY"
 # What the surrounding tool's session might have in the environment: none of it may be used.
 FOREIGN = {
     "ANTHROPIC_BASE_URL": "http://127.0.0.1:9/foreign-base-url",
@@ -192,7 +192,7 @@ def test_a_whole_run_through_the_sdk(tmp_path, env, stub):
     sent = stub.messages()
     bodies = [m["body"] for m in sent]
     warmups = [b for b in bodies if b["max_tokens"] == 0]
-    assert len(warmups) == 3  # read, grep and og families
+    assert len(warmups) == 3  # read, grep and index families
     for b in warmups:
         assert set(b) == REQUEST_KEYS - {"cache_control"}
     lookups = [b for b in bodies if b["max_tokens"] != 0]

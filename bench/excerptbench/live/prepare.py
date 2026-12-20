@@ -398,7 +398,7 @@ def _prefixes(blocks: Iterable[Block]) -> List[Tuple[str, int, Tuple[str, ...]]]
         for f in b.families():
             if f not in fams:
                 fams.append(f)
-    return [(m, c, tuple(f for f in ("read", "grep", "og") if f in fams)) for (m, c), fams in out.items()]
+    return [(m, c, tuple(f for f in ("read", "grep", "index") if f in fams)) for (m, c), fams in out.items()]
 
 
 # ---------------------------------------------------------------- loading a prepared run

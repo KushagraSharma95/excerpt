@@ -16,8 +16,8 @@ from .. import costs, tokens
 from . import prompts
 from .prepare import Run, Session, whole_result
 
-FOLLOW_UP = {"whole": 0.0, "nodes": 0.39, "grep": 0.47, "og": 0.39}
-SHARE = {"whole": 1.0, "nodes": 0.41, "grep": 0.35, "og": 0.45}
+FOLLOW_UP = {"whole": 0.0, "nodes": 0.39, "grep": 0.47, "index": 0.39}
+SHARE = {"whole": 1.0, "nodes": 0.41, "grep": 0.35, "index": 0.45}
 PLACEHOLDER_NONCE = "0" * 12
 
 
@@ -26,7 +26,7 @@ class Assumptions:
     out_tool: int = 300  # output tokens of a call that calls a tool
     out_answer: int = 300  # output tokens of the answer
     out_later: int = 150  # output tokens of a later call
-    listing: int = 300  # tokens of a grep listing or an og index, before the read
+    listing: int = 300  # tokens of a grep listing or an index, before the read
     follow_up: Dict[str, float] = field(default_factory=lambda: dict(FOLLOW_UP))
     share: Dict[str, float] = field(default_factory=lambda: dict(SHARE))
     call_seconds: float = 12.0  # wall time of one call

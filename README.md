@@ -279,6 +279,13 @@ package, commands and tools were renamed as follows.
 | Commands | `og`, `og-mcp` | `excerpt`, `excerpt-mcp` |
 | Tools | `og_search`, `og_index`, `og_resolve`, `og_read` | `excerpt_search`, `excerpt_index`, `excerpt_resolve`, `excerpt_read` |
 | Environment variables | `OG_ROOT`, `OG_ROLE`, `OG_AUDIT_LOG` | `EXCERPT_ROOT`, `EXCERPT_ROLE`, `EXCERPT_AUDIT_LOG` |
+| Benchmark package and distribution | `ogbench`, `objectgraph-bench` | `excerptbench`, `excerpt-bench` |
+| Benchmark variables | `OGBENCH_DATA`, `OGBENCH_ANTHROPIC_API_KEY` | `EXCERPTBENCH_DATA`, `EXCERPTBENCH_ANTHROPIC_API_KEY` |
+| Live study arm and tool family | `og` | `index` |
+
+The frozen preregistration, Addendum 1, the saved results and the commits
+made before the rename keep the old names (`ogbench`, `objectgraph`) and are
+left unchanged on purpose.
 
 ## Reference
 

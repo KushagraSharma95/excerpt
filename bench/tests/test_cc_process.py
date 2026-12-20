@@ -1,4 +1,4 @@
-"""The agent's processes, signals to the runner, and what the runner does with odd streams (ogbench.cc.runner).
+"""The agent's processes, signals to the runner, and what the runner does with odd streams (excerptbench.cc.runner).
 
 Every process a test starts has a deadline, and every check of "no process
 left" looks at the agent's process group directly.
@@ -20,7 +20,7 @@ from conftest import write_data
 from test_cc_support import (MODEL, answer_lines, assistant_obj, group_alive, init_obj, library_split, make_config,
                              observed, own_pids, quiet, records, result_obj, sessions, single_plan, stops)
 
-from ogbench.cc import journal, runner
+from excerptbench.cc import journal, runner
 
 BENCH = Path(__file__).resolve().parents[1]
 QUICK = runner.Timing(timeout_s=60, grace_s=0.5)
@@ -250,7 +250,7 @@ def test_an_unexpected_exception_ends_in_a_crash_record(tmp_path, monkeypatch):
 # ---------------------------------------------------------------- signals to a `cc run` process
 
 def cc(*argv, **kw):
-    return [sys.executable, "-B", "-m", "ogbench", "cc"] + [str(a) for a in argv]
+    return [sys.executable, "-B", "-m", "excerptbench", "cc"] + [str(a) for a in argv]
 
 
 def start_run(tmp_path, scenario):
@@ -359,10 +359,10 @@ def test_a_killed_runner_leaves_the_group_id_and_says_how_to_stop_it(tmp_path, r
 
 def test_a_session_writes_no_bytecode_into_the_checkout(tmp_path):
     root = tmp_path / "copy"
-    for part in ("bench/ogbench", "src"):
+    for part in ("bench/excerptbench", "src"):
         shutil.copytree(BENCH.parent / part, root / part,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    fake = root / "bench" / "ogbench" / "cc" / "fake_claude.py"
+    fake = root / "bench" / "excerptbench" / "cc" / "fake_claude.py"
     scenario = tmp_path / "scenario.json"
     scenario.write_text("{}", encoding="utf-8")
     cfg = make_config(tmp_path, None)

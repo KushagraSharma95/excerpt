@@ -5,17 +5,17 @@ import math
 
 from test_live_support import block, make_run, make_runner, of, prefix_tokens, records, sessions_by_id
 
-from ogbench import tokens
-from ogbench.live.fake import FakeClient, FakeClock, Fault
+from excerptbench import tokens
+from excerptbench.live.fake import FakeClient, FakeClock, Fault
 
 
 def test_warmup_measures_the_prefix(tmp_path):
-    run = make_run(tmp_path, [block(arms=("whole", "og"), later=1)])
+    run = make_run(tmp_path, [block(arms=("whole", "index"), later=1)])
     r, client, _ = make_runner(run)
     assert r.run() == 0
     recs = records(run.run_dir)
     warm = [c for c in of(recs, "call") if c.purpose == "warmup"]
-    assert [c.key["family"] for c in warm] == ["read", "og"]
+    assert [c.key["family"] for c in warm] == ["read", "index"]
     prefixes = {p.family: p.prefix_tokens for p in of(recs, "prefix") if p.source == "warmup"}
     estimates = {p.family: p.prefix_tokens for p in of(recs, "prefix") if p.source == "estimate"}
     for c in warm:

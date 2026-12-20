@@ -33,7 +33,7 @@ def test_sources_parse_as_python_3_9():
 
 
 def test_every_module_postpones_annotations():
-    for path in (BENCH / "ogbench").rglob("*.py"):
+    for path in (BENCH / "excerptbench").rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         if "def " in text:
             assert "from __future__ import annotations" in text, path.name
@@ -108,7 +108,7 @@ def test_id_rule_fails_on_results_json_that_does_not_parse():
 
 
 def test_importing_every_module_opens_no_connection():
-    # every module and subpackage (ogbench.live included), with the anthropic SDK importable
+    # every module and subpackage (excerptbench.live included), with the anthropic SDK importable
     # (if installed) and with it made unimportable; neither needs nor loads the SDK
     code = (
         "import socket, sys\n"
@@ -116,11 +116,11 @@ def test_importing_every_module_opens_no_connection():
         "def deny(*a, **k): raise SystemExit('network at import')\n"
         "socket.socket.connect = deny\n"
         "socket.create_connection = deny\n"
-        "import importlib, pkgutil, ogbench\n"
-        "names = [m.name for m in pkgutil.walk_packages(ogbench.__path__, 'ogbench.')]\n"
+        "import importlib, pkgutil, excerptbench\n"
+        "names = [m.name for m in pkgutil.walk_packages(excerptbench.__path__, 'excerptbench.')]\n"
         "for name in names: importlib.import_module(name)\n"
-        "assert 'ogbench.live.client' in names and 'ogbench.live.runner' in names, names\n"
-        "assert 'ogbench.cc.runner' in names and 'ogbench.cc.fake_claude' in names, names\n"
+        "assert 'excerptbench.live.client' in names and 'excerptbench.live.runner' in names, names\n"
+        "assert 'excerptbench.cc.runner' in names and 'excerptbench.cc.fake_claude' in names, names\n"
         "assert sys.modules.get('anthropic') is None, 'anthropic was imported'\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True, cwd=BENCH)
@@ -136,7 +136,7 @@ def test_only_the_live_client_builder_imports_the_sdk():
                 yield node
 
     everywhere, in_functions = [], {}
-    for path in (BENCH / "ogbench").rglob("*.py"):
+    for path in (BENCH / "excerptbench").rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         everywhere += list(sdk_imports(tree))
         for fn in ast.walk(tree):
@@ -147,11 +147,11 @@ def test_only_the_live_client_builder_imports_the_sdk():
     assert set(in_functions.values()) == {("client.py", "build")}
 
 
-CC = BENCH / "ogbench" / "cc"
+CC = BENCH / "excerptbench" / "cc"
 
 
 def test_importing_the_cc_modules_starts_no_process():
-    # every module of ogbench.cc, each in a fresh interpreter in which a connection or a new
+    # every module of excerptbench.cc, each in a fresh interpreter in which a connection or a new
     # process (subprocess, fork, spawn, exec, os.system) ends the run
     code = (
         "import os, socket, subprocess, sys, importlib\n"
@@ -167,18 +167,18 @@ def test_importing_the_cc_modules_starts_no_process():
     modules = sorted(p.stem for p in CC.glob("*.py"))
     assert {"runner", "server", "serve", "fake_claude", "cli", "guard", "study", "forecast", "analyse"} <= set(modules)
     for stem in modules:
-        name = "ogbench.cc" if stem == "__init__" else f"ogbench.cc.{stem}"
+        name = "excerptbench.cc" if stem == "__init__" else f"excerptbench.cc.{stem}"
         subprocess.run([sys.executable, "-c", code, name], check=True, cwd=BENCH)
 
 
 def test_only_the_bootstraps_touch_sys_path():
     # serve.py (started by the agent in isolated mode) and the stand-in for the agent
     touching = set()
-    for path in (BENCH / "ogbench").rglob("*.py"):
+    for path in (BENCH / "excerptbench").rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Attribute) and node.attr == "path" and \
                     isinstance(node.value, ast.Name) and node.value.id == "sys":
-                touching.add(str(path.relative_to(BENCH / "ogbench")))
+                touching.add(str(path.relative_to(BENCH / "excerptbench")))
     assert touching == {str(Path("cc") / "serve.py"), str(Path("cc") / "fake_claude.py")}
 
 
@@ -198,7 +198,7 @@ def test_cc_imports_only_the_standard_library():
                 roots.update(a.name.split(".")[0] for a in node.names)
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 roots.add((node.module or "").split(".")[0])
-    roots -= {"__future__", "ogbench"}
+    roots -= {"__future__", "excerptbench"}
     for root in sorted(roots):
         spec = importlib.util.find_spec(root)
         origin = spec.origin or ""

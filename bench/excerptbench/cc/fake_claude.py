@@ -106,7 +106,7 @@ import sys
 import time
 
 VERSION = "2.1.326"
-SERVER = "docstore"  # the runner's tool server (ogbench.cc.spec.SERVER)
+SERVER = "docstore"  # the runner's tool server (excerptbench.cc.spec.SERVER)
 # Server names the agent refuses, with the type of its `mcp_server_errors` entry.
 RESERVED_SERVERS = {"workspace": "reserved_name"}
 # The agent's own plugins, listed in every init line.
@@ -154,11 +154,11 @@ class BadScenario(Exception):
 
 
 def bench_count():
-    """The bench's token estimate, `ogbench.tokens.count`, imported from this checkout."""
+    """The bench's token estimate, `excerptbench.tokens.count`, imported from this checkout."""
     bench = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     sys.path[:0] = [bench, os.path.join(os.path.dirname(bench), "src")]
     sys.dont_write_bytecode = True  # a session writes nothing into the checkout
-    from ogbench.tokens import count
+    from excerptbench.tokens import count
     return count
 
 

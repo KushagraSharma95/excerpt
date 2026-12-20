@@ -4,8 +4,8 @@ from __future__ import annotations
 import random
 from fractions import Fraction
 
-from ogbench import costs
-from ogbench.costs import Call, bill
+from excerptbench import costs
+from excerptbench.costs import Call, bill
 
 
 def test_carry_none_is_out_so_existing_bills_do_not_change():

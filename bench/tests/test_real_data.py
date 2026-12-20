@@ -1,4 +1,4 @@
-"""Optional check against the real datasets. Runs only when OGBENCH_DATA is set.
+"""Optional check against the real datasets. Runs only when EXCERPTBENCH_DATA is set.
 
 The checks of the live study's sets also skip when their files are not there.
 The QASPER test split and the QuALITY dev split are held out: they get
@@ -11,13 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from objectgraph.parser import parse
-from ogbench import datasets as ds
-from ogbench import fetch, tokens
-from ogbench.files import sha256
+from excerpt.parser import parse
+from excerptbench import datasets as ds
+from excerptbench import fetch, tokens
+from excerptbench.files import sha256
 
-DATA = os.environ.get("OGBENCH_DATA")
-pytestmark = pytest.mark.skipif(not DATA, reason="set OGBENCH_DATA to a fetched data directory")
+DATA = os.environ.get("EXCERPTBENCH_DATA")
+pytestmark = pytest.mark.skipif(not DATA, reason="set EXCERPTBENCH_DATA to a fetched data directory")
 
 
 def _need(path: Path) -> None:

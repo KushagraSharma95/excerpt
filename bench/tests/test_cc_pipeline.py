@@ -11,10 +11,10 @@ from pathlib import Path
 from conftest import make_qasper, write_data
 from test_cc_support import READ_MORE_STEPS, make_config
 
-from ogbench import files, retrieval, tokens
-from ogbench.cc import cli
-from ogbench.cc import plan as plans
-from ogbench.live import prompts as live_prompts
+from excerptbench import files, retrieval, tokens
+from excerptbench.cc import cli
+from excerptbench.cc import plan as plans
+from excerptbench.live import prompts as live_prompts
 
 
 def call(capsys, *argv):

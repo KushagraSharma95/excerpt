@@ -1,6 +1,6 @@
 """The workspace tool server: MCP over stdio (JSON-RPC 2.0, one message per line).
 
-It serves the two tools of `ogbench.live.tools` (`read_file`, `read_more`)
+It serves the two tools of `excerptbench.live.tools` (`read_file`, `read_more`)
 for one file, through `live.tools.Workspace`, so the agent's sessions see
 exactly the tools and results of the live study's `whole` and `nodes` arms.
 A tool-level problem is a normal result with `isError` true, never a

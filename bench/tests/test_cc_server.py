@@ -1,4 +1,4 @@
-"""The workspace tool server: MCP over stdio (ogbench.cc.server and serve.py)."""
+"""The workspace tool server: MCP over stdio (excerptbench.cc.server and serve.py)."""
 from __future__ import annotations
 
 import hashlib
@@ -12,11 +12,11 @@ import pytest
 
 from test_cc_support import library_doc
 
-from ogbench.cc import server
-from ogbench.cc.server import State
-from ogbench.datasets import Doc
-from ogbench.live import tools as live_tools
-from ogbench.readers import Prepared
+from excerptbench.cc import server
+from excerptbench.cc.server import State
+from excerptbench.datasets import Doc
+from excerptbench.live import tools as live_tools
+from excerptbench.readers import Prepared
 
 SERVE = Path(server.__file__).resolve().parent / "serve.py"
 PATH = "synthetic/lib-1.md"

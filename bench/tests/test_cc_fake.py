@@ -1,4 +1,4 @@
-"""The stand-in for the agent (ogbench/cc/fake_claude.py): how it refuses what the real agent would."""
+"""The stand-in for the agent (excerptbench/cc/fake_claude.py): how it refuses what the real agent would."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ import pytest
 
 from test_cc_support import EMAIL, fake_cmd, make_config
 
-from ogbench.cc import command, fake_claude, spec
+from excerptbench.cc import command, fake_claude, spec
 
 
 def run(cmd, *args, **kw):

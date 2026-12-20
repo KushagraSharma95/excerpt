@@ -11,10 +11,10 @@ from typing import List
 import pytest
 
 from conftest import QASPER_ENTRY, write_live_data
-from ogbench import annotators
-from ogbench import datasets as ds
-from ogbench.__main__ import _code_state, main
-from ogbench.files import InputError
+from excerptbench import annotators
+from excerptbench import datasets as ds
+from excerptbench.__main__ import _code_state, main
+from excerptbench.files import InputError
 from test_confirm import digest, refusal, spy_on_loads, table_rows
 from test_hygiene import FORBIDDEN
 from test_token_scale import opened
@@ -95,7 +95,7 @@ def test_a_data_directory_without_a_split_file_is_refused(data, tmp_path, capsys
         split_file(data, split).unlink()
     out = tmp_path / "out"
     assert refusal(capsys, ["annotators", "--data", str(data), "--out", str(out)]) == (
-        f"ogbench: error: {data}: no QASPER split file; looked for qasper/qasper-train-v0.3.json, "
+        f"excerptbench: error: {data}: no QASPER split file; looked for qasper/qasper-train-v0.3.json, "
         "qasper/qasper-dev-v0.3.json and qasper/qasper-test-v0.3.json")
     assert no_outputs(out)
 
@@ -106,7 +106,7 @@ def test_a_malformed_split_file_is_refused_with_the_loader_s_error(data, tmp_pat
     with pytest.raises(InputError) as e:
         ds.load("qasper", data, "dev")
     out = tmp_path / "out"
-    assert refusal(capsys, ["annotators", "--data", str(data), "--out", str(out)]) == f"ogbench: error: {e.value}"
+    assert refusal(capsys, ["annotators", "--data", str(data), "--out", str(out)]) == f"excerptbench: error: {e.value}"
     assert no_outputs(out)
 
 
@@ -114,15 +114,15 @@ def test_a_malformed_split_file_is_refused_with_the_loader_s_error(data, tmp_pat
 def test_seed_and_limit_are_refused(data, tmp_path, capsys, extra):
     out = tmp_path / "out"
     assert refusal(capsys, ["annotators", "--data", str(data), "--out", str(out)] + extra) == (
-        "ogbench: error: annotators refuses --limit and --seed: nothing in it is random or partial")
+        "excerptbench: error: annotators refuses --limit and --seed: nothing in it is random or partial")
     assert no_outputs(out)
 
 
 def test_the_stage_needs_data(tmp_path, capsys, monkeypatch):
-    monkeypatch.delenv("OGBENCH_DATA", raising=False)
+    monkeypatch.delenv("EXCERPTBENCH_DATA", raising=False)
     with pytest.raises(SystemExit) as e:
         main(["annotators", "--out", str(tmp_path / "out")])
-    assert e.value.code == 2 and "this stage needs --data DIR (or OGBENCH_DATA)" in capsys.readouterr().err
+    assert e.value.code == 2 and "this stage needs --data DIR (or EXCERPTBENCH_DATA)" in capsys.readouterr().err
     assert no_outputs(tmp_path / "out")
 
 
@@ -143,7 +143,7 @@ def test_the_report_prints_the_summary_and_repeats_and_the_manifest_records_data
     out = tmp_path / "out"
     s = run(data, out)
     report = (out / annotators.REPORT).read_text(encoding="utf-8")
-    title = "# ogbench annotators per question in the QASPER splits"
+    title = "# excerptbench annotators per question in the QASPER splits"
     assert [line for line in report.splitlines() if line.startswith("#")] == [title]
     assert next(line for line in report.splitlines() if line.startswith("| Split |")) == (
         "| Split | File | SHA-256 | Papers | Questions | 0 answers | 1 answer | 2 answers | 3 answers "
@@ -185,7 +185,7 @@ def test_the_numbers_of_answers_are_listed_in_increasing_order_whatever_the_orde
     assert train["by_answers"] == [{"answers": k, "questions": n} for k, n in ((0, 1), (1, 2), (2, 1), (3, 1))]
     assert (train["questions"], train["mean_answers"], train["share_more_than_one"]) == (5, 7 / 5, 2 / 5)
     report = (out / annotators.REPORT).read_text(encoding="utf-8")
-    assert table_rows(report, "# ogbench annotators per question in the QASPER splits")[0][5:9] == ["1", "2", "1", "1"]
+    assert table_rows(report, "# excerptbench annotators per question in the QASPER splits")[0][5:9] == ["1", "2", "1", "1"]
 
 
 # ---------------------------------------------------------------- the findings of the independent tester
@@ -196,7 +196,7 @@ def test_a_split_path_that_is_not_a_regular_file_is_refused_naming_it(data, tmp_
     path.mkdir()
     out = tmp_path / "out"
     assert refusal(capsys, ["annotators", "--data", str(data), "--out", str(out)]) == (
-        f"ogbench: error: {path}: not a regular file")
+        f"excerptbench: error: {path}: not a regular file")
     assert no_outputs(out)
 
 
@@ -215,7 +215,7 @@ def test_a_split_file_that_changes_while_it_is_read_is_refused(data, tmp_path, c
     monkeypatch.setattr(ds, "load", load)
     out = tmp_path / "out"
     assert refusal(capsys, ["annotators", "--data", str(data), "--out", str(out)]) == (
-        f"ogbench: error: {path}: changed during the run (SHA-256 {before} when checked, {digest(path)} now)")
+        f"excerptbench: error: {path}: changed during the run (SHA-256 {before} when checked, {digest(path)} now)")
     assert no_outputs(out)
 
 
@@ -229,6 +229,6 @@ def test_a_manifest_that_is_not_an_object_is_refused_after_the_stage_has_written
     err = capsys.readouterr().err.strip().splitlines()
     # The stage's timing line, then the one-line error.
     assert len(err) == 2 and err[0].startswith("annotators: ")
-    assert err[1] == f"ogbench: error: {manifest}: expected a JSON object; remove it to start a new manifest"
+    assert err[1] == f"excerptbench: error: {manifest}: expected a JSON object; remove it to start a new manifest"
     assert manifest.read_text(encoding="utf-8") == "[1, 2]"
     assert not no_outputs(out)  # the manifest is read after the stage has run

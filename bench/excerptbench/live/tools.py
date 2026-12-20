@@ -1,8 +1,8 @@
 """The tools of a live session: three families, four arms, one file per session.
 
 Every result is a plain string; a wrong path, an unknown tool or a malformed
-input gives an error result. The `nodes` and `og` arms deliver through the
-objectgraph engine with a per-session `known` set, as the plugin's server does.
+input gives an error result. The `nodes` and `index` arms deliver through the
+excerpt engine with a per-session `known` set, as the plugin's server does.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set
 
-from objectgraph import mcp_server, resolver
+from excerpt import mcp_server, resolver
 
 from .. import tokens
 from ..readers import Prepared
@@ -101,8 +101,8 @@ def _plugin_tool(name: str) -> dict:
     raise KeyError(name)
 
 
-OG_TOOLS = [_plugin_tool("og_index"), _plugin_tool("og_resolve")]
-TOOLS: Dict[str, List[dict]] = {"read": READ_TOOLS, "grep": GREP_TOOLS, "og": OG_TOOLS}
+INDEX_TOOLS = [_plugin_tool("excerpt_index"), _plugin_tool("excerpt_resolve")]
+TOOLS: Dict[str, List[dict]] = {"read": READ_TOOLS, "grep": GREP_TOOLS, "index": INDEX_TOOLS}
 
 
 def tools_for(family: str) -> List[dict]:
@@ -132,7 +132,7 @@ def file_lines(markdown: str) -> List[str]:
 class Workspace:
     """One session's workspace: one file read through one arm's tools.
 
-    `known` holds the section ids delivered so far (nodes and og arms).
+    `known` holds the section ids delivered so far (nodes and index arms).
     `results` keeps every result in order with the phase it belonged to.
     """
 
@@ -144,7 +144,7 @@ class Workspace:
         self.path = path
         self.prepared = prepared
         self.markdown = prepared.doc.markdown
-        self.og = prepared.og
+        self.parsed = prepared.parsed
         self.known: Set[str] = set()
         self.whole_delivered = False  # whole arm: the file has been delivered once
         self._lines: Optional[List[str]] = None
@@ -200,11 +200,11 @@ class Workspace:
         if self.arm == "whole":
             self.whole_delivered = True
             return Result(f"[whole file: {self.path}]\n{self.markdown}", meta={"whole": True})
-        d = resolver.search(self.og, query, k=NODES_K, known=self.known)
+        d = resolver.search(self.parsed, query, k=NODES_K, known=self.known)
         meta = {"delivered": list(d.delivered), "stubbed": list(d.stubbed), "missing": list(d.missing)}
         if d.reason == "no match":
             return Result(f"{NO_MATCH}\n{d.text}", meta={**meta, "no_match": True, "whole": False})
-        n = len(self.og.view(None))
+        n = len(self.parsed.view(None))
         if self._all_known():
             return Result(f"[whole file: {self.path}]\n{d.text}", meta={**meta, "whole": True})
         head = (f"[selected sections: {len(d.delivered)} of {n}, chosen by your query. Call "
@@ -217,16 +217,16 @@ class Workspace:
                 return Result(NOTHING_LEFT, meta={"whole": True, "delivered": []})
             self.whole_delivered = True  # read_more before any read_file: the whole file is the rest
             return Result(f"[whole file: {self.path}]\n{self.markdown}", meta={"whole": True})
-        ids = [n.id for n in self.og.view(None) if n.id not in self.known]
+        ids = [n.id for n in self.parsed.view(None) if n.id not in self.known]
         if not ids:
             return Result(NOTHING_LEFT, meta={"whole": True, "delivered": []})
-        d = resolver.resolve_context(self.og, ids, depth=0, known=self.known)
+        d = resolver.resolve_context(self.parsed, ids, depth=0, known=self.known)
         return Result(f"[rest of file: {len(d.delivered)} sections]\n{d.text}",
                       meta={"whole": False, "delivered": list(d.delivered),
                             "stubbed": list(d.stubbed), "missing": list(d.missing)})
 
     def _all_known(self) -> bool:
-        return all(n.id in self.known for n in self.og.view(None))
+        return all(n.id in self.known for n in self.parsed.view(None))
 
     # -- grep family
 
@@ -263,18 +263,18 @@ class Workspace:
         body = "\n".join(self.lines[a - 1:b])
         return Result(f"[lines {a}-{b} of {n}]\n{body}", meta={"start": a, "end": b, "lines": n})
 
-    # -- og family: as objectgraph.mcp_server.Server.call, with this session's known set
+    # -- index family: as excerpt.mcp_server.Server.call, with this session's known set
 
-    def _og_index(self, args: dict) -> Result:
+    def _excerpt_index(self, args: dict) -> Result:
         query = args.get("query") or None
         if query is not None and not isinstance(query, str):
             raise BadInput("query must be a string")
-        text = resolver.search_index(self.og, query, None) or "(no visible nodes)"
+        text = resolver.search_index(self.parsed, query, None) or "(no visible nodes)"
         rows = text.split("\n") if text != "(no visible nodes)" else []
         return Result(text, meta={"rows": len(rows), "starred": [r.split("|")[0] for r in rows
                                                                  if r.endswith("|*")]})
 
-    def _og_resolve(self, args: dict) -> Result:
+    def _excerpt_resolve(self, args: dict) -> Result:
         ids = args.get("ids")
         if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
             raise BadInput("ids must be a list of strings")
@@ -285,7 +285,7 @@ class Workspace:
         level = args.get("level") or "full"
         try:
             depth = resolver.DEFAULT_DEPTH if depth is None else int(depth)
-            d = resolver.resolve_context(self.og, ids, None, depth, query, level=level,
+            d = resolver.resolve_context(self.parsed, ids, None, depth, query, level=level,
                                          known=self.known)
         except (TypeError, ValueError, KeyError) as e:
             raise BadInput(str(e)) from None

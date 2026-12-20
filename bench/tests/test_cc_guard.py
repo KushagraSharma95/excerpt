@@ -1,4 +1,4 @@
-"""Preflight checks: version, subscription login, environment and directories (ogbench.cc.guard)."""
+"""Preflight checks: version, subscription login, environment and directories (excerptbench.cc.guard)."""
 from __future__ import annotations
 
 import json
@@ -10,9 +10,9 @@ import pytest
 
 from test_cc_support import IDENTIFIERS, EMAIL, ORG_ID, ORG_NAME, make_config
 
-from ogbench.cc import command, guard
-from ogbench.cc.guard import AuthInfo, GuardError, NotSubscription
-from ogbench.cc.spec import INSTRUCTION_VARIANTS
+from excerptbench.cc import command, guard
+from excerptbench.cc.guard import AuthInfo, GuardError, NotSubscription
+from excerptbench.cc.spec import INSTRUCTION_VARIANTS
 
 SUBSCRIPTION = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "email": EMAIL,
                 "orgId": ORG_ID, "orgName": ORG_NAME, "subscriptionType": "pro",

@@ -10,8 +10,8 @@ from typing import Dict, List, Tuple
 import pytest
 
 from conftest import write_live_data
-from ogbench import datasets as ds
-from ogbench import fetch
+from excerptbench import datasets as ds
+from excerptbench import fetch
 
 
 def sha(data: bytes) -> str:

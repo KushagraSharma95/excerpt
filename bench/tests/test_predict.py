@@ -12,10 +12,10 @@ from fractions import Fraction
 
 import pytest
 
-from ogbench import predict
-from ogbench.costs import PROFILES, Call, Regime, bill, extra_call, extra_prompt, hold
-from ogbench.predict import Calibration, Outcome
-from ogbench.stats import Bootstrap
+from excerptbench import predict
+from excerptbench.costs import PROFILES, Call, Regime, bill, extra_call, extra_prompt, hold
+from excerptbench.predict import Calibration, Outcome
+from excerptbench.stats import Bootstrap
 
 P = PROFILES["sonnet-5.5"].exact()
 HAIKU = PROFILES["haiku-5.5"].exact()
@@ -402,7 +402,7 @@ def test_excess_baseline_includes_the_share_rule():
 
 
 def test_run_on_synthetic_rows_records_its_input(tmp_path):
-    from ogbench.files import sha256, write_jsonl
+    from excerptbench.files import sha256, write_jsonl
     rows = []
     for split, n in (("train", 40), ("dev", 6)):
         for i in range(n):
@@ -428,7 +428,7 @@ def test_run_on_synthetic_rows_records_its_input(tmp_path):
 
 
 def test_missing_or_bad_rows_are_input_errors(tmp_path):
-    from ogbench.files import InputError
+    from excerptbench.files import InputError
     with pytest.raises(InputError, match="run the retrieval stage first"):
         predict.run(tmp_path)
     (tmp_path / "retrieval.jsonl").write_text('{"doc_id": "d"}\n{"doc_id": ', encoding="utf-8")

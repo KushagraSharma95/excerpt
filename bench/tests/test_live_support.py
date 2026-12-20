@@ -13,12 +13,12 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from conftest import write_data
 
-from ogbench import costs, tokens
-from ogbench.live import journal as jn
-from ogbench.live import prepare as prep
-from ogbench.live import spec as specs
-from ogbench.live.fake import FakeClient, FakeClock, render
-from ogbench.live.runner import Runner
+from excerptbench import costs, tokens
+from excerptbench.live import journal as jn
+from excerptbench.live import prepare as prep
+from excerptbench.live import spec as specs
+from excerptbench.live.fake import FakeClient, FakeClock, render
+from excerptbench.live.runner import Runner
 
 FILLER_WORDS = ("def class return value index node graph token cache read write import self "
                 "args kwargs result items count total parse render load save path line text").split()

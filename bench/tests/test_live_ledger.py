@@ -10,10 +10,10 @@ from test_live_support import (CQA_TRAIN, QASPER_TRAIN, block, filler, make_run,
                                message_tokens, prefix_tokens, records, session_requests,
                                sessions_by_id)
 
-from ogbench import costs
-from ogbench.costs import Call, bill
-from ogbench.live import meter
-from ogbench.live.fake import FakeClient, FakeClock
+from excerptbench import costs
+from excerptbench.costs import Call, bill
+from excerptbench.live import meter
+from excerptbench.live.fake import FakeClient, FakeClock
 
 BIG_FILLER = filler(files=90, lines=100)  # about 140000 tokens
 

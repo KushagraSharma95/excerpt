@@ -7,10 +7,10 @@ import json
 from test_live_support import (CQA_TRAIN, QASPER_TRAIN, block, make_run, make_runner, prefix_tokens,
                                records, session_requests, sessions_by_id)
 
-from ogbench.datasets import Question
-from ogbench.live import prompts
-from ogbench.live.fake import FakeClient, FakeClock
-from ogbench.live.tools import tools_for
+from excerptbench.datasets import Question
+from excerptbench.live import prompts
+from excerptbench.live.fake import FakeClient, FakeClock
+from excerptbench.live.tools import tools_for
 
 SESSION_KEYS = {"model", "max_tokens", "system", "tools", "messages", "cache_control", "output_config"}
 
@@ -56,12 +56,12 @@ def test_requests_have_the_stated_shape_and_paired_arms_share_tools_and_system(t
     for i, e in enumerate(client.log):
         fam = e["request"]["tools"][0]["name"]
         first_session.setdefault((fam, e["request"]["messages"][0]["content"] == "warm-up"), i)
-    for fam in ("read_file", "grep", "og_index"):
+    for fam in ("read_file", "grep", "excerpt_index"):
         assert first_session[(fam, True)] < first_session[(fam, False)]
 
 
 def test_history_is_append_only_and_replays_content_unchanged(tmp_path):
-    run = make_run(tmp_path, [block(arms=("nodes", "og"), later=3)])
+    run = make_run(tmp_path, [block(arms=("nodes", "index"), later=3)])
     r, client, _ = make_runner(run, FakeClient(clock=FakeClock(), follow_up=1.0))
     assert r.run() == 0
     for s in sessions_by_id(records(run.run_dir)).values():

@@ -1,4 +1,4 @@
-"""The output-stream parser, redaction and the live guard decisions (ogbench.cc.stream)."""
+"""The output-stream parser, redaction and the live guard decisions (excerptbench.cc.stream)."""
 from __future__ import annotations
 
 import copy
@@ -7,9 +7,9 @@ import json
 
 import pytest
 
-from ogbench.cc import stream
-from ogbench.cc.spec import SERVER, TOLERATED_PLUGINS, TOLERATED_TOOLS, TOOL_NAMES
-from ogbench.cc.stream import Parser
+from excerptbench.cc import stream
+from excerptbench.cc.spec import SERVER, TOLERATED_PLUGINS, TOLERATED_TOOLS, TOOL_NAMES
+from excerptbench.cc.stream import Parser
 
 MODEL = "claude-haiku-5-5"
 READ, MORE = TOOL_NAMES

@@ -9,11 +9,11 @@ from fractions import Fraction
 import pytest
 from test_live_support import CQA_TRAIN, QASPER_TRAIN, block, make_run, make_runner, of, records
 
-from ogbench import costs
-from ogbench.live import journal as jn
-from ogbench.live import meter, plan
-from ogbench.live.fake import FakeClient, FakeClock, Fault
-from ogbench.live.meter import BudgetExceeded, SpendTracker, UsageError
+from excerptbench import costs
+from excerptbench.live import journal as jn
+from excerptbench.live import meter, plan
+from excerptbench.live.fake import FakeClient, FakeClock, Fault
+from excerptbench.live.meter import BudgetExceeded, SpendTracker, UsageError
 
 SONNET = costs.PROFILES["sonnet-5.5"]
 HAIKU = costs.PROFILES["haiku-5.5"]

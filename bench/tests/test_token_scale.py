@@ -21,11 +21,11 @@ from typing import Callable, Dict, List
 
 import pytest
 
-from ogbench import confirm, costs, predict, sensitivity, share, token_scale
-from ogbench.__main__ import _code_state, main
-from ogbench.files import read_jsonl, write_json, write_jsonl
-from ogbench.report import NAMES_OF, ci, num, pct
-from ogbench.stats import Bootstrap, percentile
+from excerptbench import confirm, costs, predict, sensitivity, share, token_scale
+from excerptbench.__main__ import _code_state, main
+from excerptbench.files import read_jsonl, write_json, write_jsonl
+from excerptbench.report import NAMES_OF, ci, num, pct
+from excerptbench.stats import Bootstrap, percentile
 # confirmed, pilot and few_resamples are fixtures: pytest finds them by name in this module.
 from test_confirm import (HYPOTHESES, NEAR, RESAMPLES, SPLITS, Setup, assert_near, avg, bars_for, confirmed, digest,
                           few_resamples, leaves, ledger_report, on_ledger, pick, pilot, refusal, rich_rows,
@@ -93,7 +93,7 @@ def test_a_run_adds_its_two_files_and_its_entry_and_repeats_byte_for_byte(confir
     first = {name: (out / name).read_bytes() for name in OUTPUTS}
     assert main(["token-scale", "--out", str(out)]) == 0
     assert {name: (out / name).read_bytes() for name in OUTPUTS} == first
-    code = ("import sys\nfrom pathlib import Path\nfrom ogbench import predict, token_scale\n"
+    code = ("import sys\nfrom pathlib import Path\nfrom excerptbench import predict, token_scale\n"
             f"predict.RESAMPLES = {RESAMPLES}\ntoken_scale.run(Path(sys.argv[1]))\n")
     for seed in (1, 2):
         again = copy_of(confirmed[0], tmp_path / f"hash{seed}")
@@ -324,7 +324,7 @@ def test_the_report_has_its_three_parts_prints_the_summary_and_names_what_it_rea
     s = json.loads((out / token_scale.SUMMARY).read_text(encoding="utf-8"))
     report = (out / token_scale.REPORT).read_text(encoding="utf-8")
     assert [line for line in report.splitlines() if line.startswith("#")] == [
-        "# ogbench max excess, session length and share of the session at the token scale",
+        "# excerptbench max excess, session length and share of the session at the token scale",
         "## Max excess per policy at the token scale", "### Max excess per policy",
         "## Session length at the token scale", "### Session length unknown", "#### Max excess by inner reader",
         "#### Mixed workload", "## Share of the session at the token scale"] + [
@@ -344,7 +344,7 @@ def test_the_report_has_its_three_parts_prints_the_summary_and_names_what_it_rea
                   "The confirmatory stage computes its token-scale check for the main results only",
                   "each policy's max excess, without an interval",
                   "the 95% bootstrap interval of each policy's excess at its worst setting",
-                  "added to ogbench after the preregistered confirmatory run had been made",
+                  "added to excerptbench after the preregistered confirmatory run had been made",
                   "analyses added afterwards", "Nothing here has a bar, and nothing here judges a hypothesis.",
                   "The data is not read again, and no model read or answered anything.", "not metered bills",
                   "Before computing the three parts, the stage checked that the rows and this code reproduce"):
@@ -431,11 +431,11 @@ def test_a_summary_that_is_missing_malformed_or_not_an_object_is_refused(confirm
     out = copy_of(confirmed[0], tmp_path / "run")
     path = out / confirm.SUMMARY
     path.write_text("[]", encoding="utf-8")
-    assert refused(capsys, out) == f"ogbench: error: {path}: expected a JSON object"
+    assert refused(capsys, out) == f"excerptbench: error: {path}: expected a JSON object"
     path.write_text("{", encoding="utf-8")
-    assert refused(capsys, out).startswith(f"ogbench: error: {path}: not valid JSON (")
+    assert refused(capsys, out).startswith(f"excerptbench: error: {path}: not valid JSON (")
     path.unlink()
-    assert refused(capsys, out) == f"ogbench: error: {path}: not found"
+    assert refused(capsys, out) == f"excerptbench: error: {path}: not found"
 
 
 def test_rows_that_are_missing_or_not_those_of_the_summary_are_refused(confirmed, tmp_path, capsys):
@@ -445,11 +445,11 @@ def test_rows_that_are_missing_or_not_those_of_the_summary_are_refused(confirmed
     at = raw.index(b'"file_tokens": ') + len(b'"file_tokens": ')
     lines.write_bytes(raw[:at] + bytes([raw[at] ^ 1]) + raw[at + 1:])  # one digit, another digit
     assert refused(capsys, out) == (
-        f"ogbench: error: {out}: {confirm.SUMMARY} was not computed from the {confirm.ROWS} beside it; the stage "
+        f"excerptbench: error: {out}: {confirm.SUMMARY} was not computed from the {confirm.ROWS} beside it; the stage "
         "needs the rows file its run wrote")
     lines.unlink()
     err = refused(capsys, out)
-    assert err == f"ogbench: error: {lines}: not found" and "retrieval" not in err
+    assert err == f"excerptbench: error: {lines}: not found" and "retrieval" not in err
 
 
 @pytest.mark.parametrize("line, problem", [("not JSON", "not valid JSON ("), ("{}", "missing doc_id, dataset, split")])
@@ -458,7 +458,7 @@ def test_malformed_rows_are_refused_naming_the_line(confirmed, tmp_path, capsys,
     lines = out / confirm.ROWS
     lines.write_text(line + "\n", encoding="utf-8")
     edited(out, lambda s: s.update(rows_sha256=digest(lines)))  # so that only the rows themselves are wrong
-    assert refused(capsys, out).startswith(f"ogbench: error: {lines}: line 1: {problem}")
+    assert refused(capsys, out).startswith(f"excerptbench: error: {lines}: line 1: {problem}")
 
 
 @pytest.mark.parametrize("key, at", [
@@ -488,7 +488,7 @@ def test_a_value_that_differs_from_its_recomputation_is_refused_naming_it(confir
     path = edited(out, edit)
     name = " / ".join(str(k) for k in (key,) + at)
     assert refused(capsys, out) == (
-        f"ogbench: error: {key}: the value recomputed from {confirm.ROWS} differs from {path} (1 of {values} "
+        f"excerptbench: error: {key}: the value recomputed from {confirm.ROWS} differs from {path} (1 of {values} "
         f"values): {name}: published {found['new']!r}, recomputed {found['old']!r}. {NOTE}")
 
 
@@ -503,7 +503,7 @@ def test_a_difference_in_the_main_results_stops_the_run_before_anything_is_scale
     edited(out, edit)
     calls: List[tuple] = []
     monkeypatch.setattr(confirm, "scale_rows", lambda *args: calls.append(args))
-    assert refused(capsys, out).startswith(f"ogbench: error: blocks: the value recomputed from {confirm.ROWS} "
+    assert refused(capsys, out).startswith(f"excerptbench: error: blocks: the value recomputed from {confirm.ROWS} "
                                            "differs from ")
     assert calls == []
 
@@ -532,14 +532,14 @@ def test_a_field_that_is_missing_wrong_or_not_this_package_s_is_refused_naming_f
         confirmed, tmp_path, capsys, edit, problem):
     out = copy_of(confirmed[0], tmp_path / "run")
     path = edited(out, edit)
-    assert refused(capsys, out) == f"ogbench: error: {path}: {problem}"
+    assert refused(capsys, out) == f"excerptbench: error: {path}: {problem}"
 
 
 @pytest.mark.parametrize("extra", [["--seed", "0"], ["--limit", "5"]])
 def test_seed_and_limit_are_refused(confirmed, tmp_path, capsys, extra):
     out = copy_of(confirmed[0], tmp_path / "run")
     assert refused(capsys, out, *extra) == (
-        "ogbench: error: token-scale refuses --limit and --seed: the seed is the one the bars in "
+        "excerptbench: error: token-scale refuses --limit and --seed: the seed is the one the bars in "
         "confirm_summary.json fix, and a limit would make a partial run")
 
 
@@ -563,9 +563,9 @@ def test_the_summary_s_fields_are_checked_before_the_rows_and_its_bars_before_it
     path = edited(out, lambda s: s.update(resamples=RESAMPLES + 1))
     (out / confirm.ROWS).unlink()
     assert refused(capsys, out) == (
-        f"ogbench: error: {path}: resamples: the summary was written with other values than this package holds")
+        f"excerptbench: error: {path}: resamples: the summary was written with other values than this package holds")
     edited(out, lambda s: s["bars"].update(seed=-1))
-    assert refused(capsys, out) == f"ogbench: error: {path}: bars: seed: expected an integer of at least 0"
+    assert refused(capsys, out) == f"excerptbench: error: {path}: bars: seed: expected an integer of at least 0"
 
 
 @pytest.mark.parametrize("edit, problem", [
@@ -578,7 +578,7 @@ def test_a_value_missing_from_the_summary_or_not_recomputed_is_refused_naming_th
     values = leaves(json.loads((out / confirm.SUMMARY).read_text(encoding="utf-8"))["blocks"])
     path = edited(out, lambda s: edit(s["blocks"][0]))
     err = refused(capsys, out)
-    assert err == (f"ogbench: error: blocks: the value recomputed from {confirm.ROWS} differs from {path} (1 of "
+    assert err == (f"excerptbench: error: blocks: the value recomputed from {confirm.ROWS} differs from {path} (1 of "
                    f"{values} values): {problem.format(path=path)}. {NOTE}")
     assert "pilot" not in err
 
@@ -759,7 +759,7 @@ def test_a_replay_record_is_refused_unless_the_test_split_is_the_pilot_s_evaluat
     out = copy_of(confirmed[0], tmp_path / "run")
     path = edited(out, lambda s: s.update(replay={"blocks": 1, "equal": True}))
     assert refused(capsys, out) == (
-        f"ogbench: error: {path}: replay: present, but confirm writes it only when the bars' test split is the "
+        f"excerptbench: error: {path}: replay: present, but confirm writes it only when the bars' test split is the "
         "pilot's evaluation split, dev, and theirs is test")
     assert not any((out / name).exists() for name in OUTPUTS)
 
@@ -771,7 +771,7 @@ def test_a_replay_without_its_replay_record_is_refused_and_the_genuine_replay_ru
     assert "replay" in json.loads((setup.out / confirm.SUMMARY).read_text(encoding="utf-8"))
     path = edited(setup.out, lambda s: s.pop("replay"))
     assert refused(capsys, setup.out) == (
-        f"ogbench: error: {path}: replay: missing, but confirm writes it whenever the bars' test split is the "
+        f"excerptbench: error: {path}: replay: missing, but confirm writes it whenever the bars' test split is the "
         "pilot's evaluation split, dev, as theirs is")
     assert not any((setup.out / name).exists() for name in OUTPUTS)
     assert main(["token-scale", "--out", str(genuine)]) == 0
@@ -803,7 +803,7 @@ def test_a_value_equal_to_its_recomputation_but_of_another_type_is_refused(confi
     published = {bool: "boolean", float: "float"}[kind]
     name = " / ".join(str(k) for k in (key,) + at)
     assert refused(capsys, out) == (
-        f"ogbench: error: {key}: the value recomputed from {confirm.ROWS} differs in type from {path} (1 of "
+        f"excerptbench: error: {key}: the value recomputed from {confirm.ROWS} differs in type from {path} (1 of "
         f"{leaves(s[key])} values): {name}: published {published}, recomputed integer")
     assert not any((out / name).exists() for name in OUTPUTS)
 
@@ -827,7 +827,7 @@ def test_a_row_whose_sizes_are_not_integers_is_refused_naming_the_file_the_line_
     edit(rows[2])
     write_jsonl(lines, rows)
     edited(out, lambda s: s.update(rows_sha256=digest(lines)))  # so that only the rows themselves are wrong
-    assert refused(capsys, out) == f"ogbench: error: {lines}: line 3: {problem}"
+    assert refused(capsys, out) == f"excerptbench: error: {lines}: line 3: {problem}"
     assert not any((out / name).exists() for name in OUTPUTS)
 
 
@@ -868,7 +868,7 @@ def test_a_row_the_retrieval_stage_cannot_write_is_refused_naming_the_file_the_l
     edit(rows[at])
     write_jsonl(lines, rows)
     edited(out, lambda s: s.update(rows_sha256=digest(lines)))  # so that only the rows themselves are wrong
-    assert refused(capsys, out, stage=stage) == f"ogbench: error: {lines}: line {at + 1}: {problem}"
+    assert refused(capsys, out, stage=stage) == f"excerptbench: error: {lines}: line {at + 1}: {problem}"
     assert not any((out / name).exists() for name in STAGE_OUTPUTS[stage])
 
 
@@ -892,7 +892,7 @@ def test_rows_and_a_summary_without_any_test_question_are_refused_in_one_line(co
                                           rows_sha256=digest(out / confirm.ROWS)))
     manifest = (out / "manifest.json").read_bytes()
     assert refused(capsys, out, stage=stage) == (
-        f"ogbench: error: {path}: blocks: empty; the rows hold no test question of the bars' dataset and test "
+        f"excerptbench: error: {path}: blocks: empty; the rows hold no test question of the bars' dataset and test "
         "split, so there is no setting to recompute")
     assert not any((out / name).exists() for name in STAGE_OUTPUTS[stage])
     assert (out / "manifest.json").read_bytes() == manifest
@@ -905,7 +905,7 @@ def test_rows_that_are_not_utf_8_are_refused_naming_the_file(confirmed, tmp_path
     at = raw.index(b'"doc_id": "') + len(b'"doc_id": "')
     lines.write_bytes(raw[:at] + b"\xff" + raw[at:])
     edited(out, lambda s: s.update(rows_sha256=digest(lines)))
-    assert refused(capsys, out) == f"ogbench: error: {lines}: not UTF-8 text"
+    assert refused(capsys, out) == f"excerptbench: error: {lines}: not UTF-8 text"
     assert not any((out / name).exists() for name in OUTPUTS)
 
 
@@ -919,7 +919,7 @@ def test_a_manifest_that_is_not_an_object_is_refused_after_the_stage_has_written
     err = capsys.readouterr().err.strip().splitlines()
     # The stage's timing line, then the one-line error.
     assert len(err) == 2 and err[0].startswith("token-scale: ")
-    assert err[1] == f"ogbench: error: {manifest}: expected a JSON object; remove it to start a new manifest"
+    assert err[1] == f"excerptbench: error: {manifest}: expected a JSON object; remove it to start a new manifest"
     assert manifest.read_text(encoding="utf-8") == "[]"
     assert all((out / name).is_file() for name in OUTPUTS)  # the manifest is read after the stage has run
 
@@ -956,7 +956,7 @@ def test_a_summary_nested_too_deeply_to_compare_is_refused_naming_the_file(confi
         return content
 
     monkeypatch.setattr(confirm, "_parse", parse)
-    assert refused(capsys, out) == f"ogbench: error: {path}: blocks: nested too deeply to compare"
+    assert refused(capsys, out) == f"excerptbench: error: {path}: blocks: nested too deeply to compare"
     assert not any((out / name).exists() for name in OUTPUTS)
 
 
@@ -1226,4 +1226,4 @@ def test_max_excess_is_checked_before_the_session_length_report_in_steps_1_and_3
     fields in the same order."""
     out = copy_of(confirmed[0], tmp_path / "run")
     path = edited(out, edit)
-    assert refused(capsys, out).startswith("ogbench: error: " + problem.format(path=path))
+    assert refused(capsys, out).startswith("excerptbench: error: " + problem.format(path=path))

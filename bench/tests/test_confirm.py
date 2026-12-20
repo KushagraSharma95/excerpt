@@ -20,12 +20,12 @@ from typing import List
 import pytest
 
 from conftest import QASPER_ENTRY, make_qasper, write_live_data
-from ogbench import confirm, costs, predict, readers, retrieval
-from ogbench import datasets as ds
-from ogbench.__main__ import PILOT, STAGES, _code_state, main
-from ogbench.files import InputError, clean, read_jsonl
-from ogbench.report import ci, num, pct
-from ogbench.stats import Bootstrap
+from excerptbench import confirm, costs, predict, readers, retrieval
+from excerptbench import datasets as ds
+from excerptbench.__main__ import PILOT, STAGES, _code_state, main
+from excerptbench.files import InputError, clean, read_jsonl
+from excerptbench.report import ci, num, pct
+from excerptbench.stats import Bootstrap
 from test_hygiene import FORBIDDEN
 
 RESAMPLES = 200  # as quick_stages in test_pipeline.py
@@ -326,11 +326,11 @@ def test_a_huge_integer_or_deep_nesting_in_the_bars_file_is_a_one_line_error(set
         node[last] = "HUGE"
         text = json.dumps(target, indent=1).replace('"HUGE"', "1" + "0" * 400)  # 401 digits
         err = refusal(capsys, setup.argv(setup.bars_file(text)))
-        assert err == (f"ogbench: error: {setup.bars}: {'.'.join(where)}: "
+        assert err == (f"excerptbench: error: {setup.bars}: {'.'.join(where)}: "
                        "too large for a floating-point number")
     for text in ("[" * 100000 + "]" * 100000, '{"seed": ' + "[" * 100000 + "]" * 100000 + "}"):
         err = refusal(capsys, setup.argv(setup.bars_file(text)))
-        assert err.startswith(f"ogbench: error: {setup.bars}: not valid JSON (")
+        assert err.startswith(f"excerptbench: error: {setup.bars}: not valid JSON (")
     assert setup.no_outputs()
 
 
@@ -377,7 +377,7 @@ def test_an_out_that_is_not_empty_is_refused(setup, capsys, name, content):
     else:
         (setup.out / name).write_text(content, encoding="utf-8")
     err = refusal(capsys, setup.argv(sha))
-    assert err == f"ogbench: error: {setup.out}: {NOT_FRESH}"
+    assert err == f"excerptbench: error: {setup.out}: {NOT_FRESH}"
     assert [p.name for p in setup.out.iterdir()] == [name]
     if content is not None:
         assert (setup.out / name).read_text(encoding="utf-8") == content
@@ -408,7 +408,7 @@ def test_limit_and_seed_are_refused(setup, capsys):
 
 
 def test_the_cli_keeps_the_confirm_arguments_to_confirm(pilot, tmp_path, monkeypatch):
-    monkeypatch.delenv("OGBENCH_DATA", raising=False)
+    monkeypatch.delenv("EXCERPTBENCH_DATA", raising=False)
     data, summary = pilot
     assert "confirm" in STAGES and "confirm" not in PILOT
     given = ["--bars", str(tmp_path / "b.json"), "--bars-sha256", "0" * 64, "--pilot", str(summary)]
@@ -771,7 +771,7 @@ def test_an_out_that_is_not_empty_is_refused_before_any_input_is_read(setup, cap
     loads = spy_on_loads(monkeypatch)
     # Neither the bars file (never written here) nor the malformed digest is looked at.
     err = refusal(capsys, setup.argv("not a digest"))
-    assert err == f"ogbench: error: {setup.out}: {NOT_FRESH}"
+    assert err == f"excerptbench: error: {setup.out}: {NOT_FRESH}"
     assert loads == []
 
 
@@ -779,7 +779,7 @@ def test_the_bars_digest_is_checked_before_the_file_is_parsed_or_validated(setup
     for text in ("{", json.dumps({"version": 2})):
         setup.bars_file(text)
         err = refusal(capsys, setup.argv("0" * 64))
-        assert err == (f"ogbench: error: {setup.bars}: SHA-256 is {digest(setup.bars)}, "
+        assert err == (f"excerptbench: error: {setup.bars}: SHA-256 is {digest(setup.bars)}, "
                        f"but --bars-sha256 gives {'0' * 64}")
 
 
@@ -1086,7 +1086,7 @@ def test_a_data_file_that_changes_during_the_run_stops_it_before_any_output(setu
 
     monkeypatch.setattr(ds, "load", load)
     err = refusal(capsys, setup.argv(sha))
-    assert err == f"ogbench: error: {path}: changed during the run (SHA-256 {frozen} when checked, {digest(path)} now)"
+    assert err == f"excerptbench: error: {path}: changed during the run (SHA-256 {frozen} when checked, {digest(path)} now)"
     assert list(setup.out.iterdir()) == []
 
 
@@ -1209,7 +1209,7 @@ def test_a_told_cost_that_differs_from_its_block_stops_the_run_naming_settings_o
     # Every setting with T = 10, in block order, and nothing else: counts and settings, no cost.
     named = [f"tuned threshold / {inner} / {profile} / {c} / 10 / {a}" for inner in predict.INNER
              for profile in costs.CACHED for c, t, a in predict.regimes() if t == 10]
-    assert err == ("ogbench: error: the session-length report's told costs differ from the main-scenario blocks "
+    assert err == ("excerptbench: error: the session-length report's told costs differ from the main-scenario blocks "
                    f"({len(named)} of {2 * N_BLOCKS} values): " + "; ".join(named[:5])
                    + f"; and {len(named) - 5} more")
 
@@ -1695,7 +1695,7 @@ def test_a_told_cost_one_unit_in_the_last_place_off_in_one_setting_stops_the_run
     monkeypatch.setattr(confirm, "_in_block", planted)
     err = refusal(capsys, setup.argv(sha))
     assert list(setup.out.iterdir()) == []
-    assert err == ("ogbench: error: the session-length report's told costs differ from the main-scenario blocks "
+    assert err == ("excerptbench: error: the session-length report's told costs differ from the main-scenario blocks "
                    f"(1 of {2 * N_BLOCKS} values): break-even, blind / grep-2call / haiku-5.5 / 150000 / 50 / 400")
 
 

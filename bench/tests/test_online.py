@@ -6,8 +6,8 @@ from fractions import Fraction
 
 import pytest
 
-from ogbench.costs import PROFILES, Regime, extra_call, hold
-from ogbench.online import (
+from excerptbench.costs import PROFILES, Regime, extra_call, hold
+from excerptbench.online import (
     Lookups, first_read_bounds, net_cost, optimum, ratio, session, strategies,
 )
 

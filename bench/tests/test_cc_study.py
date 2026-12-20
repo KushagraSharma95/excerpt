@@ -1,4 +1,4 @@
-"""The study's offline table, size strata and plans (ogbench.cc.study, `cc offline-rows`, `cc plan-study`)."""
+"""The study's offline table, size strata and plans (excerptbench.cc.study, `cc offline-rows`, `cc plan-study`)."""
 from __future__ import annotations
 
 import hashlib
@@ -10,12 +10,12 @@ import pytest
 
 from test_cc_support import MODEL, library_split
 
-from ogbench.cc import cli, study
-from ogbench.cc import plan as plans
-from ogbench.cc.spec import ARMS
-from ogbench.cc.study import OfflineError, StudyError
-from ogbench.files import InputError
-from ogbench.live import prepare as live_prepare
+from excerptbench.cc import cli, study
+from excerptbench.cc import plan as plans
+from excerptbench.cc.spec import ARMS
+from excerptbench.cc.study import OfflineError, StudyError
+from excerptbench.files import InputError
+from excerptbench.live import prepare as live_prepare
 
 
 def row(split, qid, doc_id, reader, file_tokens, tokens, hit=True, strict=True, any_=True, coverage=1.0, **kw):

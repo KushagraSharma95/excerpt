@@ -334,7 +334,7 @@ def _opening(s: dict, title: str) -> List[str]:
 
 def _head(s: dict) -> List[str]:
     src, checks = s["source"], s["checks"]
-    return _opening(s, "# ogbench max excess, session length and share of the session at the token scale") + [
+    return _opening(s, "# excerptbench max excess, session length and share of the session at the token scale") + [
             "Every recorded size (file tokens, delivered tokens, covered tokens and each call's tokens) was "
             f"multiplied by {s['scale']}, the token scale of the bars file, and rounded half up, in both splits, "
             "and the main scenario was computed again, with its calibration, the passage choice included, "
@@ -342,7 +342,7 @@ def _head(s: dict) -> List[str]:
             "for the main results only: each policy's max excess, without an interval, and the quantities of A1, "
             "A2 and A4. This report adds, at the same scale, the 95% bootstrap interval of each policy's excess at "
             "its worst setting, the session-length report of the confirmatory stage and the share of the session, "
-            "each computed by its stage's own functions. This stage was added to ogbench after the preregistered "
+            "each computed by its stage's own functions. This stage was added to excerptbench after the preregistered "
             "confirmatory run had been made, so for that run its three parts are analyses added afterwards. "
             "Nothing here has a bar, and nothing here judges a hypothesis.", "",
             "Before computing the three parts, the stage checked that the rows and this code reproduce what the "
@@ -375,7 +375,7 @@ def _share_head(s: dict) -> List[str]:
             "which depends on no recorded size; the best fixed cost is the smallest cost among the "
             f"price-blind policies ({', '.join(s['price_blind'])}); and the read share is the best fixed cost over "
             "the shared part plus the best fixed cost. The excess on the read's cost of a cost is that cost over "
-            "the best fixed cost, minus 1, the excess of the rest of ogbench; its excess on the session's cost is "
+            "the best fixed cost, minus 1, the excess of the rest of excerptbench; its excess on the session's cost is "
             "that cost minus the best fixed cost, over the shared part plus the best fixed cost, which is the "
             "excess on the read's cost times the read share. Both describe one read with the rest of the session "
             "held fixed, so neither is a share of a bill, and a session has many reads.", ""]

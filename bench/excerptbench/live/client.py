@@ -14,7 +14,7 @@ from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List, Mapping, MutableMapping, Optional
 
 API_URL = "https://api.anthropic.com"
-KEY_ENV = "OGBENCH_ANTHROPIC_API_KEY"
+KEY_ENV = "EXCERPTBENCH_ANTHROPIC_API_KEY"
 SDK_MAJOR = 2  # the 2.x SDK sends anthropic-version 2026-10-21
 TIMEOUT_S = 600.0
 CONNECT_TIMEOUT_S = 10.0

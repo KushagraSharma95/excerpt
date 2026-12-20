@@ -6,11 +6,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from objectgraph import resolver
+from excerpt import resolver
 
-from ogbench import readers as rd
-from ogbench import tokens
-from ogbench.datasets import Doc, Item, Question, Unit, canon
+from excerptbench import readers as rd
+from excerptbench import tokens
+from excerptbench.datasets import Doc, Item, Question, Unit, canon
 
 HANDBOOK = """# Handbook
 
@@ -52,8 +52,8 @@ def test_readings_repeat_across_hash_seeds():
     # them in set order, which follows the hash seed, CPython 3.13 kept a
     # different paragraph of NEAR_TIE under seeds 1 to 4 than under 5 to 8.
     code = ("import json, sys\n"
-            "from ogbench import readers as rd\n"
-            "from ogbench.datasets import Doc\n"
+            "from excerptbench import readers as rd\n"
+            "from excerptbench.datasets import Doc\n"
             "d = rd.Prepared(Doc('d', 'Notes', sys.argv[1]))\n"
             "print(json.dumps({n: [r.text, list(r.calls)] for n, f in rd.READERS.items()\n"
             "                  for r in [f(d, 'apple basil cedar')]}, sort_keys=True))\n")
@@ -83,7 +83,7 @@ def test_bm25_nodes_deliver_at_most_k_nodes():
     d = doc()
     one = rd.READERS["bm25-nodes@1"](d, "rollback approval")
     assert one.text.count("--- node:") == 1 and "A rollback needs approval." in one.text
-    assert one.text == resolver.search(d.og, "rollback approval", k=1).text
+    assert one.text == resolver.search(d.parsed, "rollback approval", k=1).text
     assert not one.whole and one.tool_calls == 1
     eight = rd.READERS["bm25-nodes@8"](d, "the region widget level rollback install")
     assert eight.text.count("--- node:") <= 8
@@ -96,15 +96,15 @@ def test_passages_keep_the_best_paragraph_of_a_node():
     r = rd.READERS["bm25-passages@4x1"](d, "setup wizard")
     assert "Then run the setup wizard once." in r.text
     assert "Install the widget with pip." not in r.text and "passage(s) omitted" in r.text
-    assert r.text == resolver.search(d.og, "setup wizard", k=4, passages=1).text
+    assert r.text == resolver.search(d.parsed, "setup wizard", k=4, passages=1).text
 
 
 def test_share_rule_follows_the_engine():
     d = doc()
     r = rd.READERS["share-rule@0.8"](d, "region")
-    whole = resolver.predicted_share(d.og)[0] >= 0.8
+    whole = resolver.predicted_share(d.parsed)[0] >= 0.8
     assert r.whole == whole
-    assert r.text == (resolver.whole(d.og) if whole else resolver.read(d.og, "region").text)
+    assert r.text == (resolver.whole(d.parsed) if whole else resolver.read(d.parsed, "region").text)
 
 
 def test_grep_term_choice():
@@ -226,7 +226,7 @@ def test_covered_is_bounded_for_every_reader_on_the_fixtures():
     import sys
     sys.path.insert(0, str(Path(__file__).parent))
     from conftest import CQA_DOC, QASPER_ENTRY, make_cqa, make_qasper
-    from ogbench.datasets import cqa_markdown, qasper_markdown
+    from excerptbench.datasets import cqa_markdown, qasper_markdown
     texts = [HANDBOOK, NEAR_TIE, REPEATED, qasper_markdown(QASPER_ENTRY),
              cqa_markdown(CQA_DOC["title"], CQA_DOC["contents"])]
     texts += [qasper_markdown(e) for e in make_qasper(1, 3).values()]
@@ -245,6 +245,6 @@ def test_covered_is_bounded_for_every_reader_on_the_fixtures():
 
 def test_empty_documents_are_refused():
     import pytest
-    from ogbench.datasets import DataError
+    from excerptbench.datasets import DataError
     with pytest.raises(DataError, match="empty"):
         rd.Prepared(Doc("e", "", "  \n\n"))

@@ -74,7 +74,7 @@ plan did not say how a rate grouped by the live judgement enters a model
 whose hits and misses are offline ones; here the rate of B3 after a live hit
 is charged after an offline hit, and its rate after a live miss after an
 offline miss. Every other pair and every other combination was chosen after
-the sessions had been seen. This stage was added to ogbench after the
+the sessions had been seen. This stage was added to excerptbench after the
 preregistered confirmatory run had been made, so for that run this report is
 an analysis added afterwards. Nothing here has a bar, and nothing here
 judges a hypothesis. Costs are predictions from the cost model at list
@@ -602,7 +602,7 @@ def _cell(r: dict, side: str) -> str:
 def _head(s: dict) -> List[str]:
     src, st, checks = s["source"], s["study"], s["checks"]
     bars = s["bars"]
-    out = token_scale._opening(s, "# ogbench main results with the measured rates of reading again")
+    out = token_scale._opening(s, "# excerptbench main results with the measured rates of reading again")
     out += [f"It also reads the records of the session study, sessions run before this stage with the model "
             f"{st['model']}; this stage runs no session. These files of the study's directory, each with its "
             "SHA-256:", ""]
@@ -647,7 +647,7 @@ def _head(s: dict) -> List[str]:
             "B3, with the rules as they were frozen. The plan did not say how a rate grouped by the live judgement "
             "enters a model whose hits and misses are offline ones; here the rate of B3 after a live hit is charged "
             "after an offline hit, and its rate after a live miss after an offline miss. Every other pair and every "
-            "other combination was chosen after the sessions had been seen. This stage was added to ogbench after "
+            "other combination was chosen after the sessions had been seen. This stage was added to excerptbench after "
             "the preregistered confirmatory run had been made, so for that run this report is an analysis added "
             "afterwards. Nothing here has a bar, and nothing here judges a hypothesis.", "",
             "Three limits. The rates were measured with one reader, bm25-nodes@4 with its top 4 sections, one model "
@@ -657,7 +657,7 @@ def _head(s: dict) -> List[str]:
             "a further read that is not the rest of the file is either ignored or priced as the rest. The "
             "intervals resample the test documents and do not include the uncertainty of the rates; the corners "
             f"give a rough view of it. {CORNERS}", "",
-            "As in the other reports of ogbench, a policy's excess in a setting is its mean cost over the cheapest "
+            "As in the other reports of excerptbench, a policy's excess in a setting is its mean cost over the cheapest "
             f"mean cost among the price-blind policies ({', '.join(s['price_blind'])}), minus 1, so every percentage "
             "of this report is a share of the read's cost. The profiles "
             f"{token_scale.SAME_PRICES[0]} and {token_scale.SAME_PRICES[1]} have the same price ratios and no price "

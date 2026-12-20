@@ -411,7 +411,7 @@ class FakeClient:
             return "read_file", {"path": info.path, "query": q}
         if family == "grep":
             return "grep", {"path": info.path, "pattern": _longest_word(q)}
-        return "og_index", {"path": info.path, "query": q}
+        return "excerpt_index", {"path": info.path, "query": q}
 
     def _lookup(self, request: Dict[str, Any], info: Info, family: str,
                 kinds: set) -> Tuple[List[Tuple[str, Dict[str, Any]]], Optional[str]]:
@@ -427,7 +427,7 @@ class FakeClient:
             if "parallel" in kinds:
                 second = {"read": ("read_more", {"path": info.path}),
                           "grep": ("grep", {"path": info.path, "pattern": "the"}),
-                          "og": ("og_index", {"path": info.path})}[family]
+                          "index": ("excerpt_index", {"path": info.path})}[family]
                 return [first, second], None
             return [first], None
         if step == 1:
@@ -444,7 +444,7 @@ class FakeClient:
                 rows = [r for r in last.split("\n") if "|" in r]
                 ids = [r.split("|")[0] for r in rows if r.endswith("|*")] or [r.split("|")[0] for r in rows[:1]]
                 if ids:
-                    return [("og_resolve", {"path": info.path, "ids": ids})], None
+                    return [("excerpt_resolve", {"path": info.path, "ids": ids})], None
         return [], _answer(request, info)
 
 
@@ -452,8 +452,8 @@ def _malformed(name: str, path: Optional[str]) -> Dict[str, Any]:
     """An input that the tool must refuse."""
     return {"read_file": {"path": path}, "read_more": {}, "grep": {"path": path},
             "read_lines": {"path": path, "start": "one", "end": 3},
-            "og_index": {"path": path, "query": 7},
-            "og_resolve": {"path": path, "ids": "s1"}}.get(name, {})
+            "excerpt_index": {"path": path, "query": 7},
+            "excerpt_resolve": {"path": path, "ids": "s1"}}.get(name, {})
 
 
 def _family(request: Dict[str, Any]) -> Optional[str]:
@@ -462,8 +462,8 @@ def _family(request: Dict[str, Any]) -> Optional[str]:
         return "read"
     if "grep" in names:
         return "grep"
-    if "og_index" in names:
-        return "og"
+    if "excerpt_index" in names:
+        return "index"
     return None
 
 

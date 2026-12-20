@@ -1,4 +1,4 @@
-"""Names, instruction text and run configuration of the agent sessions (ogbench.cc.spec)."""
+"""Names, instruction text and run configuration of the agent sessions (excerptbench.cc.spec)."""
 from __future__ import annotations
 
 import dataclasses
@@ -8,10 +8,10 @@ import sys
 
 import pytest
 
-from ogbench import costs
-from ogbench.cc import spec
-from ogbench.cc.spec import Config, ConfigError, PriceError
-from ogbench.live import prompts as live_prompts
+from excerptbench import costs
+from excerptbench.cc import spec
+from excerptbench.cc.spec import Config, ConfigError, PriceError
+from excerptbench.live import prompts as live_prompts
 
 
 def good(**kw) -> Config:
@@ -77,7 +77,7 @@ def test_defaults():
     spec.validate(cfg)
 
 
-STAND_IN = (sys.executable, "-I", "/x/ogbench/cc/fake_claude.py", "--fake-scenario", "/s.json")
+STAND_IN = (sys.executable, "-I", "/x/excerptbench/cc/fake_claude.py", "--fake-scenario", "/s.json")
 
 
 def test_json_round_trip():

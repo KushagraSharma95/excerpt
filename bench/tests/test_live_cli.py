@@ -7,11 +7,11 @@ import sys
 import pytest
 from test_live_support import CQA_TRAIN, QASPER_TRAIN, block, filler, of, records
 
-from ogbench import __main__ as ogmain
-from ogbench import datasets
-from ogbench.live import cli
-from ogbench.live import journal as jn
-from ogbench.live import spec as specs
+from excerptbench import __main__ as ogmain
+from excerptbench import datasets
+from excerptbench.live import cli
+from excerptbench.live import journal as jn
+from excerptbench.live import spec as specs
 
 
 @pytest.fixture
@@ -36,7 +36,7 @@ def test_spec_writes_a_preset(tmp_path):
     assert spec == specs.preset("smoke", ["haiku", "fable"], "first")
     assert [b.name for b in spec.blocks] == ["haiku-50k", "fable-50k"]
     assert lines == [f"{out}: 2 blocks, spec sha256 {spec.sha256()}"]
-    # through `python -m ogbench live`
+    # through `python -m excerptbench live`
     out2 = tmp_path / "s2.json"
     assert ogmain.main(["live", "spec", "--preset", "smoke", "--models", "haiku,fable", "--name", "first",
                         "--out", str(out2)]) == 0
@@ -65,10 +65,10 @@ def test_prepare_plan_run_resume_status(setup, capsys):
     assert lines == [md]
     assert p["sessions"] == 16 and p["counts"] == "estimate"
     assert p["assumptions"]["follow_up"]["nodes"] == 0.5 and p["assumptions"]["workers"] == 2
-    assert set(p["blocks"]["h3"]["arms"]) == {"whole", "nodes", "grep", "og"}
+    assert set(p["blocks"]["h3"]["arms"]) == {"whole", "nodes", "grep", "index"}
     assert p["total_usd"] == pytest.approx(p["sessions_usd"] + p["warmup_usd"] + p["keepalive_usd_max"])
     assert p["total_usd_x1_5"] == pytest.approx(1.5 * p["total_usd"])
-    for arm in ("whole", "nodes", "grep", "og"):
+    for arm in ("whole", "nodes", "grep", "index"):
         assert f"| h3 | {arm} | 4 |" in md
 
     # a cap that stops the run part of the way
@@ -89,7 +89,7 @@ def test_prepare_plan_run_resume_status(setup, capsys):
     code, lines = _main(["status", "--run", run])
     assert code == 0
     text = lines[0]
-    for arm in ("whole", "nodes", "grep", "og"):
+    for arm in ("whole", "nodes", "grep", "index"):
         assert f"| h3 | {arm} | 4 | 4 |" in text
     assert "Sessions finished 16 of 16." in text and "Invocations: 2." in text and "Last stop: done." in text
     assert f"Spent ${st.spent_usd:.4f}" in text
@@ -144,8 +144,8 @@ def test_prepare_refusals(setup, capsys, monkeypatch):
 def test_a_missing_key_is_a_one_line_error(setup, capsys, monkeypatch):
     pytest.importorskip("anthropic")
     tmp, data, spec_path = setup
-    monkeypatch.delenv("OGBENCH_ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("EXCERPTBENCH_ANTHROPIC_API_KEY", raising=False)
     code, _ = _main(["prepare", "--spec", spec_path, "--data", data, "--run", tmp / "r"])
     err = capsys.readouterr().err
-    assert code == 2 and err == ("ogbench live: error: no API key: the environment variable "
-                                 "OGBENCH_ANTHROPIC_API_KEY is not set\n")
+    assert code == 2 and err == ("excerptbench live: error: no API key: the environment variable "
+                                 "EXCERPTBENCH_ANTHROPIC_API_KEY is not set\n")

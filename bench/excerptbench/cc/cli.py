@@ -1,4 +1,4 @@
-"""Command line of the sessions with the command-line agent: python -m ogbench cc <command> ...
+"""Command line of the sessions with the command-line agent: python -m excerptbench cc <command> ...
 
 Commands: check, init-config, smoke, plan-trial, offline-rows, plan-study,
 check-plan, run, status, export, calibrate, params, predict, analyse, picks.
@@ -104,7 +104,7 @@ def _context(text: str) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = _Parser(prog="python -m ogbench cc", description=__doc__.split("\n")[0])
+    p = _Parser(prog="python -m excerptbench cc", description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="command", required=True, parser_class=_Parser)
 
     s = sub.add_parser("check", help="preflight only: version, subscription login, session directory")
@@ -238,18 +238,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         args = _parser().parse_args(list(sys.argv[1:] if argv is None else argv))
     except _UsageError as e:
-        _log(f"ogbench cc: error: {e}")
+        _log(f"excerptbench cc: error: {e}")
         return 2
     try:
         return COMMANDS[args.command](args)
     except guard.GuardError as e:  # only `check` lets these through; the runner journals its own
-        _log(f"ogbench cc {args.command}: {e}")
+        _log(f"excerptbench cc {args.command}: {e}")
         return 3
     except (InputError, ConfigError, plans.PlanError, CommandError, journal.JournalError, report.ReportError) as e:
-        _log(f"ogbench cc {args.command}: error: {e}")
+        _log(f"excerptbench cc {args.command}: error: {e}")
         return 2
     except OSError as e:
-        _log(f"ogbench cc {args.command}: error: {e.strerror or e}: {e.filename or ''}".rstrip(": "))
+        _log(f"excerptbench cc {args.command}: error: {e.strerror or e}: {e.filename or ''}".rstrip(": "))
         return 2
 
 
@@ -275,7 +275,7 @@ def _check(args: argparse.Namespace) -> int:
     except guard.GuardError as e:
         if keys is None:
             raise
-        _log(f"ogbench cc check: {e}")
+        _log(f"excerptbench cc check: {e}")
         out, code = {}, 3
     if keys is not None:
         out["auth_keys"] = keys

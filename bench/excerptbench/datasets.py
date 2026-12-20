@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Sequence, Set, Tuple
 from urllib.parse import urlsplit
 
-from objectgraph.text import atx_heading, fence_open
+from excerpt.text import atx_heading, fence_open
 
 from .files import InputError
 

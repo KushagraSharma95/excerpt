@@ -1,4 +1,4 @@
-"""The append-only journal with its lock and tolerant reader (ogbench.cc.journal)."""
+"""The append-only journal with its lock and tolerant reader (excerptbench.cc.journal)."""
 from __future__ import annotations
 
 import json
@@ -9,8 +9,8 @@ import sys
 
 import pytest
 
-from ogbench.cc import journal
-from ogbench.cc.journal import Journal, JournalError, JournalLocked
+from excerptbench.cc import journal
+from excerptbench.cc.journal import Journal, JournalError, JournalLocked
 
 
 def session(qid="q1", arm="whole", status="ok", final=True, attempt=1):

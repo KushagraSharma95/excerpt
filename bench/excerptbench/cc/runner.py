@@ -456,7 +456,7 @@ def deliveries(entries: List[Dict[str, Any]], parsed: stream.Parsed, arm: str, p
                       "whole": meta.get("whole") if isinstance(meta.get("whole"), bool) else None,
                       "delivered": _ids(meta.get("delivered"))})
     delivered = [t for t in texts if t is not None]
-    whole_by_end = ws.whole_delivered if arm == "whole" else all(n.id in ws.known for n in ws.og.view(None))
+    whole_by_end = ws.whole_delivered if arm == "whole" else all(n.id in ws.known for n in ws.parsed.view(None))
     all_reads = {"whole": whole_by_end, "judgement": _judgement(item, "\n".join(delivered))} if delivered else None
     first = next((i for i, e in enumerate(entries) if e.get("tool") == "read_file" and texts[i] is not None), None)
     if first is None:

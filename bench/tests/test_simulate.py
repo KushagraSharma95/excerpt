@@ -1,8 +1,8 @@
 """The simulate stage's tier handling, on small grids."""
 from __future__ import annotations
 
-from ogbench import costs, simulate
-from ogbench.costs import PROFILES, Call, Line, Regime, bill, extra_call, extra_prompt, hold
+from excerptbench import costs, simulate
+from excerptbench.costs import PROFILES, Call, Line, Regime, bill, extra_call, extra_prompt, hold
 
 
 def test_break_even_table_scales_r_by_the_tier_when_every_call_is_above():

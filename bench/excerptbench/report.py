@@ -548,7 +548,7 @@ def lookup_tables(sim: dict) -> List[str]:
 
 
 def run(out: Path) -> str:
-    parts = ["# ogbench pilot summary", "",
+    parts = ["# excerptbench pilot summary", "",
              "No model read or answered anything here. Evidence recall says whether a reader delivered "
              "the text annotators marked as evidence; it is not answer accuracy. Costs are predictions "
              "from list prices recorded 2026-11-03 and checked against the vendor's price page as read on "

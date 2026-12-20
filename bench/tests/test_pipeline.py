@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from ogbench import predict, simulate
-from ogbench.__main__ import main
-from ogbench.costs import PROFILES, Call, Regime, bill
-from ogbench.files import read_jsonl
+from excerptbench import predict, simulate
+from excerptbench.__main__ import main
+from excerptbench.costs import PROFILES, Call, Regime, bill
+from excerptbench.files import read_jsonl
 
 FIELDS = {"qid", "doc_id", "dataset", "split", "variant", "reader", "file_tokens", "tokens", "covered",
           "call_tokens", "whole", "tool_calls", "hit", "strict", "any", "coverage", "has_strict",
@@ -151,7 +151,7 @@ def test_limit_takes_the_first_questions_of_each_split(data_dir: Path, tmp_path:
 
 
 def test_cli_checks_its_arguments(tmp_path: Path, monkeypatch):
-    monkeypatch.delenv("OGBENCH_DATA", raising=False)
+    monkeypatch.delenv("EXCERPTBENCH_DATA", raising=False)
     with pytest.raises(SystemExit):
         main(["retrieval", "--out", str(tmp_path)])
     with pytest.raises(SystemExit):

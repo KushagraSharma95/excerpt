@@ -1,4 +1,4 @@
-"""The study's measures (ogbench.cc.analyse, `cc analyse`)."""
+"""The study's measures (excerptbench.cc.analyse, `cc analyse`)."""
 from __future__ import annotations
 
 import hashlib
@@ -12,8 +12,8 @@ import pytest
 from test_cc_forecast import make_plan, params_file, record, table_file, write_export
 from test_cc_support import MODEL
 
-from ogbench.cc import analyse, cli, forecast
-from ogbench.cc import plan as plans
+from excerptbench.cc import analyse, cli, forecast
+from excerptbench.cc import plan as plans
 
 Z = NormalDist().inv_cdf(0.975)
 

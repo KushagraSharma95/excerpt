@@ -408,12 +408,12 @@ def _what(src: dict) -> str:
 def _head(s: dict) -> List[str]:
     src = s["source"]
     blind = ", ".join(s["price_blind"])
-    return ["# ogbench excess on the read's cost and on the session's cost", "",
+    return ["# excerptbench excess on the read's cost and on the session's cost", "",
             f"This report reads {src['file']} alone (SHA-256 {src['sha256']}). {_what(src)} The data is "
             "not read again, and no model read or answered anything.", "",
-            "Every cost in ogbench is net of what the policies share: the ledger cost of the session with "
+            "Every cost in excerptbench is net of what the policies share: the ledger cost of the session with "
             "the read minus that of the same session with an empty read. So every excess elsewhere in "
-            "ogbench is a share of the cost that depends on the read, not of what the session costs. This "
+            "excerptbench is a share of the cost that depends on the read, not of what the session costs. This "
             "report sets a second yardstick beside it, the same difference as a share of the session's "
             "cost. In a setting (inner reader, profile and regime):", "",
             "- The shared part is the ledger cost of the session with an empty read: the user message, one "
@@ -422,7 +422,7 @@ def _head(s: dict) -> List[str]:
             f"- The best fixed cost is the smallest cost among the price-blind policies ({blind}).",
             "- The read share is the best fixed cost over the shared part plus the best fixed cost.",
             "- The excess on the read's cost of a cost is that cost over the best fixed cost, minus 1. It "
-            "is the excess of the rest of ogbench.",
+            "is the excess of the rest of excerptbench.",
             "- The excess on the session's cost of a cost is that cost minus the best fixed cost, over the "
             "shared part plus the best fixed cost. It equals the excess on the read's cost times the read "
             "share.", "",

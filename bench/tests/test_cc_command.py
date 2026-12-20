@@ -1,4 +1,4 @@
-"""The agent's command line, its clean environment and its MCP configuration (ogbench.cc.command)."""
+"""The agent's command line, its clean environment and its MCP configuration (excerptbench.cc.command)."""
 from __future__ import annotations
 
 import json
@@ -9,9 +9,9 @@ import pytest
 
 from test_cc_support import EMAIL, MODEL, make_config, observed, quiet, sessions, single_plan, library_split
 
-from ogbench.cc import command, guard, runner
-from ogbench.cc.command import CommandError
-from ogbench.cc.spec import INSTRUCTION_VARIANTS, INSTRUCTIONS, TOOL_NAMES, Config
+from excerptbench.cc import command, guard, runner
+from excerptbench.cc.command import CommandError
+from excerptbench.cc.spec import INSTRUCTION_VARIANTS, INSTRUCTIONS, TOOL_NAMES, Config
 
 AGENT = "/opt/agent/bin/claude"
 PROMPT = "[request 0123456789ab]\nFile: qasper/x.md\nQuestion: Why?"
@@ -238,7 +238,7 @@ def test_check_argv_rejects_bad_shapes():
 
 
 PY = "/usr/bin/python3"
-FAKE = "/x/ogbench/cc/fake_claude.py"
+FAKE = "/x/excerptbench/cc/fake_claude.py"
 STAND_IN = (PY, "-I", FAKE, "--fake-scenario", "/s.json")
 BAD_PREFIXES = [
     (),

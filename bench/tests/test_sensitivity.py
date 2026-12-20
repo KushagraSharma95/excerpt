@@ -17,11 +17,11 @@ from typing import List
 
 import pytest
 
-from ogbench import confirm, costs, predict, sensitivity, share, token_scale
-from ogbench.__main__ import _code_state, main
-from ogbench.files import clean, read_jsonl
-from ogbench.report import SCENARIO_TEXT, ci, num, pct
-from ogbench.stats import Bootstrap
+from excerptbench import confirm, costs, predict, sensitivity, share, token_scale
+from excerptbench.__main__ import _code_state, main
+from excerptbench.files import clean, read_jsonl
+from excerptbench.report import SCENARIO_TEXT, ci, num, pct
+from excerptbench.stats import Bootstrap
 # confirmed, pilot and few_resamples are fixtures: pytest finds them by name in this module.
 from test_confirm import (NEAR, RESAMPLES, SPLITS, Setup, avg, bars_for, changed, confirmed, digest, few_resamples,
                           leaves, pilot, rich_rows, table_rows)
@@ -110,7 +110,7 @@ def test_a_run_adds_its_two_files_and_its_entry_and_repeats_byte_for_byte(confir
     assert main([STAGE, "--out", str(out), "--data", str(tmp_path / "no-data")]) == 0
     assert {name: (out / name).read_bytes() for name in OUTPUTS} == first
     assert loaded(out, "manifest.json")["stages"][STAGE]["args"] == {}
-    code = ("import sys\nfrom pathlib import Path\nfrom ogbench import predict, sensitivity\n"
+    code = ("import sys\nfrom pathlib import Path\nfrom excerptbench import predict, sensitivity\n"
             f"predict.RESAMPLES = {RESAMPLES}\nsensitivity.run(Path(sys.argv[1]))\n")
     for seed in (1, 2):
         again = copy_of(confirmed[0], tmp_path / f"hash{seed}")
@@ -280,7 +280,7 @@ def test_the_report_has_its_parts_prints_the_summary_and_names_what_it_read(swep
     s = loaded(out, sensitivity.SUMMARY)
     report = (out / sensitivity.REPORT).read_text(encoding="utf-8")
     assert [line for line in report.splitlines() if line.startswith("#")] == [
-        "# ogbench sensitivity scenarios over all regimes",
+        "# excerptbench sensitivity scenarios over all regimes",
         "## Max excess per policy in each scenario over all regimes",
         "## Sensitivity: lenient hits", "## Sensitivity: whole-file follow-up"]
     overview = "## Max excess per policy in each scenario over all regimes"
@@ -322,7 +322,7 @@ def test_the_report_has_its_parts_prints_the_summary_and_names_what_it_read(swep
                   "on every regime of the main scenario, with a = 150, 60 or 400, so on 324 settings",
                   "with the passage reader the main scenario chose and with the scenario's own calibration",
                   "is a check of that assumption, not a second main result",
-                  "added to ogbench after the preregistered confirmatory run had been made",
+                  "added to excerptbench after the preregistered confirmatory run had been made",
                   "this report is an analysis added afterwards",
                   "Nothing here has a bar, and nothing here judges a hypothesis.",
                   f"{num(s['checks']['main']['values'])} values compared",
@@ -383,14 +383,14 @@ def test_a_summary_or_rows_that_are_missing_not_an_object_or_not_the_run_s_are_r
     at = raw.index(b'"file_tokens": ') + len(b'"file_tokens": ')
     lines.write_bytes(raw[:at] + bytes([raw[at] ^ 1]) + raw[at + 1:])  # one digit, another digit
     assert refused(capsys, out, stage=STAGE) == (
-        f"ogbench: error: {out}: {confirm.SUMMARY} was not computed from the {confirm.ROWS} beside it; the stage "
+        f"excerptbench: error: {out}: {confirm.SUMMARY} was not computed from the {confirm.ROWS} beside it; the stage "
         "needs the rows file its run wrote")
     lines.unlink()
-    assert refused(capsys, out, stage=STAGE) == f"ogbench: error: {lines}: not found"
+    assert refused(capsys, out, stage=STAGE) == f"excerptbench: error: {lines}: not found"
     path.write_text("[]", encoding="utf-8")
-    assert refused(capsys, out, stage=STAGE) == f"ogbench: error: {path}: expected a JSON object"
+    assert refused(capsys, out, stage=STAGE) == f"excerptbench: error: {path}: expected a JSON object"
     path.unlink()
-    assert refused(capsys, out, stage=STAGE) == f"ogbench: error: {path}: not found"
+    assert refused(capsys, out, stage=STAGE) == f"excerptbench: error: {path}: not found"
 
 
 @pytest.mark.parametrize("key, at", [
@@ -415,7 +415,7 @@ def test_a_value_that_differs_from_its_recomputation_is_refused_naming_it(confir
     path = edited(out, edit)
     name = " / ".join(str(k) for k in (key,) + at)
     assert refused(capsys, out, stage=STAGE) == (
-        f"ogbench: error: {key}: the value recomputed from {confirm.ROWS} differs from {path} (1 of {values} "
+        f"excerptbench: error: {key}: the value recomputed from {confirm.ROWS} differs from {path} (1 of {values} "
         f"values): {name}: published {found['new']!r}, recomputed {found['old']!r}. {NOTE}")
 
 
@@ -428,7 +428,7 @@ def test_a_sensitivity_record_removed_or_added_is_refused(confirmed, tmp_path, c
     records = loaded(out, confirm.SUMMARY)["sensitivity"]
     path = edited(out, lambda s: edit(s["sensitivity"]))
     err = refused(capsys, out, stage=STAGE)
-    assert err.startswith(f"ogbench: error: sensitivity: the value recomputed from {confirm.ROWS} differs from {path} "
+    assert err.startswith(f"excerptbench: error: sensitivity: the value recomputed from {confirm.ROWS} differs from {path} "
                           f"({leaves(records[which % 2])} of {leaves(records)} values): sensitivity / {which} / ")
     assert problem.format(path=path) in err and err.endswith(NOTE)
 
@@ -451,7 +451,7 @@ def test_a_value_equal_to_its_recomputation_but_of_another_type_is_refused(confi
     published = {bool: "boolean", float: "float"}[kind]
     name = " / ".join(str(k) for k in (key,) + at)
     assert refused(capsys, out, stage=STAGE) == (
-        f"ogbench: error: {key}: the value recomputed from {confirm.ROWS} differs in type from {path} (1 of "
+        f"excerptbench: error: {key}: the value recomputed from {confirm.ROWS} differs in type from {path} (1 of "
         f"{leaves(s[key])} values): {name}: published {published}, recomputed integer")
 
 
@@ -479,7 +479,7 @@ def test_a_field_that_is_missing_wrong_or_not_this_package_s_is_refused_naming_f
         confirmed, tmp_path, capsys, edit, problem):
     out = copy_of(confirmed[0], tmp_path / "run")
     path = edited(out, edit)
-    assert refused(capsys, out, stage=STAGE) == f"ogbench: error: {path}: {problem}"
+    assert refused(capsys, out, stage=STAGE) == f"excerptbench: error: {path}: {problem}"
 
 
 def test_a_replay_without_its_replay_record_is_refused(pilot, tmp_path, capsys):
@@ -487,7 +487,7 @@ def test_a_replay_without_its_replay_record_is_refused(pilot, tmp_path, capsys):
     assert main(setup.argv(setup.bars_file(bars_for(setup.data, setup.pilot, test_split="dev")))) == 0
     path = edited(setup.out, lambda s: s.pop("replay"))
     assert refused(capsys, setup.out, stage=STAGE) == (
-        f"ogbench: error: {path}: replay: missing, but confirm writes it whenever the bars' test split is the "
+        f"excerptbench: error: {path}: replay: missing, but confirm writes it whenever the bars' test split is the "
         "pilot's evaluation split, dev, as theirs is")
 
 
@@ -495,7 +495,7 @@ def test_a_replay_without_its_replay_record_is_refused(pilot, tmp_path, capsys):
 def test_seed_and_limit_are_refused(confirmed, tmp_path, capsys, extra):
     out = copy_of(confirmed[0], tmp_path / "run")
     assert refused(capsys, out, *extra, stage=STAGE) == (
-        "ogbench: error: sensitivity refuses --limit and --seed: the seed is the one the bars in "
+        "excerptbench: error: sensitivity refuses --limit and --seed: the seed is the one the bars in "
         "confirm_summary.json fix, and a limit would make a partial run")
 
 
@@ -625,7 +625,7 @@ def test_with_two_values_changed_the_refusal_names_the_one_an_earlier_check_comp
     edited(out, edit)
     name = " / ".join(str(k) for k in first)
     err = refused(capsys, out, stage=STAGE)
-    assert err.startswith(f"ogbench: error: {first[0]}: the value recomputed from {confirm.ROWS} differs") and (
+    assert err.startswith(f"excerptbench: error: {first[0]}: the value recomputed from {confirm.ROWS} differs") and (
         f"(1 of {leaves(loaded(out, confirm.SUMMARY)[first[0]])} values): {name}: published" in err)
 
 

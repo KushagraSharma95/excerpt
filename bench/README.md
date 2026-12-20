@@ -1,9 +1,11 @@
-# objectgraph-bench
+# excerpt-bench
 
-`ogbench` is an offline benchmark for one question: when an agent needs something
+Renamed in December 2026: [Earlier name](../README.md#earlier-name) lists the old names, which the frozen records keep.
+
+`excerptbench` is an offline benchmark for one question: when an agent needs something
 from a file, is it cheaper under prompt caching to read the whole file or only part
 of it, and how much of the needed text does each way deliver? It calls the
-objectgraph engine for parsing, search and rendering. It makes no model calls.
+excerpt engine for parsing, search and rendering. It makes no model calls.
 
 ## What it measures
 
@@ -36,13 +38,13 @@ objectgraph engine for parsing, search and rendering. It makes no model calls.
 - No model reads or answers anything. Recall says whether the marked evidence was
   delivered. It is not answer accuracy.
 - Costs are predictions from list prices and a cost model, not metered bills. The
-  prices in `ogbench/costs.py` were recorded on 2026-11-03 for five-minute cache
+  prices in `excerptbench/costs.py` were recorded on 2026-11-03 for five-minute cache
   entries and checked against the vendor's price page as read on 2026-12-12, which
   lists the haiku-5.5 cache read at 0.1 times input and its long-prompt tier. Prices
   change: re-check them before any spend.
 - The closed forms, and so the break-even file sizes, assume one set of prices for
   the whole session. haiku-5.5 has two: see the cost model below.
-- Token counts come only from `ogbench/tokens.py`, which wraps the engine's
+- Token counts come only from `excerptbench/tokens.py`, which wraps the engine's
   estimator. It is a heuristic, not a provider tokenizer.
 - `grep-1call` and `grep-2call` are scripted stand-ins for an agent using grep.
   No agent chose the patterns.
@@ -56,9 +58,9 @@ objectgraph engine for parsing, search and rendering. It makes no model calls.
 The engine and the benchmark are separate distributions. Install both, engine first:
 
 ```
-python -m venv ~/venvs/ogbench
-~/venvs/ogbench/bin/pip install -e .              # from the repository root
-~/venvs/ogbench/bin/pip install -e 'bench[test]'
+python -m venv ~/venvs/excerptbench
+~/venvs/excerptbench/bin/pip install -e .              # from the repository root
+~/venvs/excerptbench/bin/pip install -e 'bench[test]'
 ```
 
 The code runs on Python 3.9 or later and uses only the standard library.
@@ -66,7 +68,7 @@ The code runs on Python 3.9 or later and uses only the standard library.
 ## Fetch the data
 
 ```
-python -I -m ogbench fetch --data /path/to/benchdata
+python -I -m excerptbench fetch --data /path/to/benchdata
 ```
 
 This downloads QASPER v0.3 (train and dev) from
@@ -109,7 +111,7 @@ never commit it. The loaders parse it only as JSON and check every field.
 
 ```
 cd /some/work/dir
-python -I -m ogbench pilot --data /path/to/benchdata --out /path/to/out --seed 0
+python -I -m excerptbench pilot --data /path/to/benchdata --out /path/to/out --seed 0
 ```
 
 `pilot` runs the first four stages below in order. Each can also run alone with the
@@ -148,7 +150,7 @@ one-line error that names the file, and the record or line where it can, and exi
 status 2.
 
 `--limit N` keeps the first N questions of each split, before exclusions. `--seed`
-seeds every bootstrap. `--data` defaults to `$OGBENCH_DATA`. The full pilot took
+seeds every bootstrap. `--data` defaults to `$EXCERPTBENCH_DATA`. The full pilot took
 about 4 minutes in one process, most of it in `retrieval`.
 
 Every stage also updates `manifest.json`, which holds versions, input and output
@@ -160,7 +162,7 @@ bars in `confirm_summary.json`, the data directory for `annotators`; none for
 and `sensitivity`, which take it from the bars in `confirm_summary.json`, or for
 `share`). The entries of `confirm`, `token-scale`, `sensitivity`, `reread` and
 `annotators` also record the code state: the git commit and whether the work tree was
-clean. Each stage's entry also records the versions (`ogbench`, `objectgraph`,
+clean. Each stage's entry also records the versions (`excerptbench`, `excerpt`,
 `python`) and the platform of its own run; the top-level ones are those of the last
 stage run in the directory. Entries written before this was added, such as those of the
 four pilot stages in `results/pilot/`, do not have them. The manifest is the only file
@@ -210,14 +212,14 @@ reports its numbers in the session-length report and prints no verdict on it.
 
 ```
 cd /some/work/dir
-python -I -m ogbench confirm --data /path/to/benchdata --out /path/to/confirm-out \
+python -I -m excerptbench confirm --data /path/to/benchdata --out /path/to/confirm-out \
     --bars bars.json --bars-sha256 HEX --pilot /path/to/pilot-out/predict_summary.json
 ```
 
 `HEX` is the SHA-256 of the bars file, recorded when the bars were fixed, in either
 case. `--pilot` names the pilot's `predict_summary.json`. `--limit` and `--seed` are
 refused: the bars file fixes the seed, and a limit would make a partial run. `--data`
-defaults to `$OGBENCH_DATA`, as for the other stages. Of the data directory the stage
+defaults to `$EXCERPTBENCH_DATA`, as for the other stages. Of the data directory the stage
 reads only the two QASPER files the bars file names.
 
 **Bars file.** A JSON object with exactly these keys, where HEX is a SHA-256, N an
@@ -319,7 +321,7 @@ pilot file), the SHA-256 of the four frozen inputs, and the code state: the git
 commit and whether the work tree was clean, each null when git or a checkout is not
 available. The code state goes nowhere else.
 
-`python -I -m ogbench share --out` on the run's directory adds the share report
+`python -I -m excerptbench share --out` on the run's directory adds the share report
 (see Session length and share of the session) beside the run's files and reads
 `confirm_summary.json` alone. It leaves the three result files as they are;
 `manifest.json` gains the stage's entry.
@@ -327,7 +329,7 @@ available. The code state goes nowhere else.
 The worst setting of a policy is the first block, in the pilot's block order, where
 its max excess occurs. Its interval is the 2.5% and 97.5% percentiles of the excess
 at that setting over resamples of the test documents, drawn with the plan the blocks
-use. As everywhere in `ogbench`, costs are predictions from the cost model at list
+use. As everywhere in `excerptbench`, costs are predictions from the cost model at list
 prices, not metered bills.
 
 **Token-scale check.** Every recorded size (file tokens, delivered tokens, covered
@@ -493,9 +495,9 @@ error and exit status 2 before any output file is written.
 
 ```
 cd /some/work/dir
-python -I -m ogbench session-length --out /path/to/pilot-out
-python -I -m ogbench share --out /path/to/pilot-out
-python -I -m ogbench share --out /path/to/confirm-out
+python -I -m excerptbench session-length --out /path/to/pilot-out
+python -I -m excerptbench share --out /path/to/pilot-out
+python -I -m excerptbench share --out /path/to/confirm-out
 ```
 
 **Session length.** `session-length` reads `retrieval.jsonl` and
@@ -537,7 +539,7 @@ It takes every value as that file holds it, rounded to six significant digits. I
 directory of a finished confirmatory run it leaves the run's three result files as
 they are; `manifest.json` gains the stage's entry.
 
-Every cost in `ogbench` is net of what the policies share: `costs.read_cost` is the
+Every cost in `excerptbench` is net of what the policies share: `costs.read_cost` is the
 ledger cost of the session with the read minus that of the same session with an empty
 read. So every excess elsewhere is a share of the cost that depends on the read, not
 of what the session costs. `share` sets a second yardstick beside it. For a block
@@ -553,7 +555,7 @@ of what the session costs. `share` sets a second yardstick beside it. For a bloc
   policies 1 to 5.
 - The **read share** is the best fixed cost / (shared part + best fixed cost).
 - The **excess on the read's cost** of a cost x is x / best fixed cost - 1, the excess
-  of the rest of `ogbench`.
+  of the rest of `excerptbench`.
 - The **excess on the session's cost** of x is (x - best fixed cost) / (shared part +
   best fixed cost). It equals the excess on the read's cost times the read share.
 
@@ -625,9 +627,9 @@ command-line agent and is described in the next section, Rates of reading again.
 
 ```
 cd /some/work/dir
-python -I -m ogbench token-scale --out /path/to/confirm-out
-python -I -m ogbench sensitivity --out /path/to/confirm-out
-python -I -m ogbench annotators --data /path/to/benchdata --out /path/to/annotators-out
+python -I -m excerptbench token-scale --out /path/to/confirm-out
+python -I -m excerptbench sensitivity --out /path/to/confirm-out
+python -I -m excerptbench annotators --data /path/to/benchdata --out /path/to/annotators-out
 ```
 
 **Token scale.** `token-scale` reads `confirm_summary.json` and `confirm_rows.jsonl`
@@ -775,7 +777,7 @@ status 2.
 
 ```
 cd /some/work/dir
-python -I -m ogbench reread --out /path/to/confirm-out --study /path/to/cc-study
+python -I -m excerptbench reread --out /path/to/confirm-out --study /path/to/cc-study
 ```
 
 It reads `confirm_summary.json` and `confirm_rows.jsonl` in the directory of a
@@ -895,7 +897,7 @@ with the rules as they were frozen. The plan did not say how a rate grouped by t
 live judgement enters a model whose hits and misses are offline ones; here the rate of
 B3 after a live hit is charged after an offline hit, and its rate after a live miss
 after an offline miss. Every other pair and every other combination was chosen after
-the sessions had been seen. This stage was added to ogbench after the preregistered
+the sessions had been seen. This stage was added to excerptbench after the preregistered
 confirmatory run had been made, so for that run its report is an analysis added
 afterwards. Nothing here has a bar, and nothing here judges a hypothesis. The rates
 were measured with one reader, bm25-nodes@4, one model and one question per session,
@@ -912,11 +914,11 @@ from the cost model at list prices, not metered bills.
 ```
 cd bench
 python -m pytest -q
-OGBENCH_DATA=/path/to/benchdata python -I -m pytest -q tests/test_real_data.py
+EXCERPTBENCH_DATA=/path/to/benchdata python -I -m pytest -q tests/test_real_data.py
 ```
 
 The tests build small synthetic fixtures and refuse network connections. The
-real-data tests skip unless `OGBENCH_DATA` is set.
+real-data tests skip unless `EXCERPTBENCH_DATA` is set.
 
 ## Datasets
 
@@ -983,7 +985,7 @@ in `datasets.LIVE_SPLITS` and refuses any other with a clear error. The pilot's
   (`https://www.anc.org/OANC/license.txt`) or CC BY 4.0.
 - The filler is 16 source files of CPython 3.12.0, listed in `datasets.FILLER`.
   `load_filler` returns them as (name, text) in that order, decoded as UTF-8: 423,546
-  tokens by `ogbench.tokens`. They are read as text only. The LICENSE file at that tag
+  tokens by `excerptbench.tokens`. They are read as text only. The LICENSE file at that tag
   states that Python is licensed under the Python Software Foundation License Version
   2; `logging/__init__.py` and `tarfile.py` also carry their own permissive notices in
   their text.
@@ -1155,9 +1157,9 @@ the ledger against the closed forms on a grid, and tabulates F*.
 
 ## Live study runner
 
-`python -m ogbench live` runs the paid part of the study: agent sessions against the
+`python -m excerptbench live` runs the paid part of the study: agent sessions against the
 Anthropic Messages API with exact metering, a hard spend cap and a journal that a
-run can resume from. It is the only part of `ogbench` that can make model calls,
+run can resume from. It is the only part of `excerptbench` that can make model calls,
 and only with `--client anthropic` (the default of `prepare --counts api` and
 `run`). Everything else in this section also works with `--client fake`, a
 deterministic stand-in that simulates prompt-cache accounting and a scripted agent.
@@ -1168,7 +1170,7 @@ no paid call has been made with it. Treat a first real run as a test of the runn
 itself: use the `smoke` preset and a small `--max-usd`.
 
 The real client needs the SDK (Python 3.10 or later):
-`pip install -e 'bench[live]'`. It reads the key from `$OGBENCH_ANTHROPIC_API_KEY`
+`pip install -e 'bench[live]'`. It reads the key from `$EXCERPTBENCH_ANTHROPIC_API_KEY`
 (or the variable named by `--key-env`) and talks to `https://api.anthropic.com`
 unless `--base-url` says otherwise. Before it builds the SDK client it removes every
 `ANTHROPIC_*` variable from its own environment and passes the key and the base URL
@@ -1178,16 +1180,16 @@ is never written anywhere. The SDK's own retries are off; the runner retries, so
 that every attempt is reserved against the cap and journaled.
 
 ```
-python -I -m ogbench live spec --preset smoke --models haiku --out smoke.json
-python -I -m ogbench live prepare --spec smoke.json --data /path/to/benchdata --run runs/smoke
-python -I -m ogbench live plan --run runs/smoke
-python -I -m ogbench live run --run runs/smoke --max-usd 5
-python -I -m ogbench live status --run runs/smoke
+python -I -m excerptbench live spec --preset smoke --models haiku --out smoke.json
+python -I -m excerptbench live prepare --spec smoke.json --data /path/to/benchdata --run runs/smoke
+python -I -m excerptbench live plan --run runs/smoke
+python -I -m excerptbench live run --run runs/smoke --max-usd 5
+python -I -m excerptbench live status --run runs/smoke
 ```
 
 | Stage | Does |
 | --- | --- |
-| `spec` | writes a preset run specification (`smoke`, `calibration`, `confirmatory`); the numbers live in `ogbench/live/spec.py` |
+| `spec` | writes a preset run specification (`smoke`, `calibration`, `confirmatory`); the numbers live in `excerptbench/live/spec.py` |
 | `prepare` | samples the questions, orders the sessions, cuts the filler for every model and context, and counts tokens: with the token counting endpoint (`--counts api`, free, needs the key) or the estimator (`--counts estimate`, for tests and dry runs; `run` then refuses the directory with a real client unless `--allow-estimates`) |
 | `plan` | a dry run from the cost model with stated assumptions: sessions, calls, tokens and USD per block and arm, warm-up and keep-alive overhead, the total and the total times 1.5, wall clock; writes `plan.md` and `plan.json` |
 | `run` | runs or resumes the sessions; `--max-usd` is required; `--workers`, `--max-seconds`, `--blocks`, `--repeats` |
@@ -1211,10 +1213,10 @@ else: no thinking setting, sampling parameters, tool choice, betas or streaming.
 History is append-only and the assistant content, thinking blocks included, is sent
 back exactly as received. Each session starts with a unique nonce, so sessions share
 nothing after the cached prefix. The arms are `whole` and `nodes` (tools
-`read_file`, `read_more`), `grep` (`grep`, `read_lines`) and `og` (the engine's
-`og_index`, `og_resolve`). After `tool_cap` tool-result messages a tool call gets an
-error that asks for an answer, and two more tool-calling turns end the session
-(`tool_cap`). After the answer come the later turns, short unrelated tasks that
+`read_file`, `read_more`), `grep` (`grep`, `read_lines`) and `index` (the engine's
+`excerpt_index`, `excerpt_resolve`). After `tool_cap` tool-result messages a tool
+call gets an error that asks for an answer, and two more tool-calling turns end the
+session (`tool_cap`). After the answer come the later turns, short unrelated tasks that
 measure what holding the file in context costs.
 
 **Cache.** Before the first session on a prefix (model, context, family) the runner
@@ -1251,7 +1253,7 @@ attempts.
 one JSON record per line, written by one process at a time (`journal.lock`),
 flushed per line and synced at every `session_end` and `run_stop`. The record types
 are `run_start`, `prefix`, `reserve`, `session_start`, `call`, `call_error`,
-`tool`, `session_end` and `run_stop`; `ogbench/live/journal.py` lists their fields.
+`tool`, `session_end` and `run_stop`; `excerptbench/live/journal.py` lists their fields.
 Model output and tool inputs are written in full; the key, request headers and full
 prompts never are. A crash can leave a cut last line: readers ignore it, and the
 next writer moves it to `journal.tail.N` before appending. On resume a session is
@@ -1266,19 +1268,19 @@ installed.
 
 ## Sessions with the command-line agent
 
-`python -m ogbench cc` runs real sessions of a command-line coding agent (Claude
+`python -m excerptbench cc` runs real sessions of a command-line coding agent (Claude
 Code, `claude -p`) on a subscription login and records what every session cost in
 tokens. Each question is asked twice, in two fresh sessions, once per arm. Both arms
 give the agent the same instructions, the same question turn and the same two
 tools, `read_file` and `read_more`, served by a small MCP server named `docstore`
 (`mcp__docstore__read_file`, `mcp__docstore__read_more`) in this package
-(`ogbench/cc/server.py`) through the live study's workspace
-(`ogbench/live/tools.py`). Only the server behaves differently: in `whole` the first
+(`excerptbench/cc/server.py`) through the live study's workspace
+(`excerptbench/live/tools.py`). Only the server behaves differently: in `whole` the first
 read delivers the whole file; in `nodes` it delivers the four sections that best
 match the agent's query, and `read_more` delivers the rest.
 
 Status: the runner has been tested against a stand-in for the agent
-(`ogbench/cc/fake_claude.py`) and with the real agent, version 2.1.326: three smoke
+(`excerptbench/cc/fake_claude.py`) and with the real agent, version 2.1.326: three smoke
 sessions and twenty trial sessions on train questions ran to the end, all with
 status `ok` and two model calls each, and in every session the price computed here
 equals the agent's own figure. Run `check` and `smoke` first, and compare what they
@@ -1288,7 +1290,7 @@ It needs Python 3.9 or later and nothing else: no package has to be installed. F
 the repository root:
 
 ```
-PYTHONPATH=bench:src python3 -m ogbench cc <command> ...
+PYTHONPATH=bench:src python3 -m excerptbench cc <command> ...
 ```
 
 **What it measures.** For every model call of a session: fresh input tokens, cache
@@ -1306,7 +1308,7 @@ only their size shows, as the cache read or write of the first call. Calls the a
 makes on its own (a helper model, for example) show up in `modelUsage` and in the
 agent's cost, not in the per-call records; model calls the stream shows on behalf
 of a tool call (side calls) are priced with their own model's profile. Every model of
-`init-config` has a price profile (`PROFILE_OF` in `ogbench/cc/spec.py`, matched by
+`init-config` has a price profile (`PROFILE_OF` in `excerptbench/cc/spec.py`, matched by
 prefix, so a dated model id matches too); a call whose model has none keeps its
 tokens, gets no price and sets the flag `unpriced_call`.
 
@@ -1380,14 +1382,14 @@ tokens, gets no price and sets the flag `unpriced_call`.
 | `picks` | what the same records say beyond the measures, all of it chosen after the sessions ran and without bars: a constant guess against the predictions, picks of one arm per question, the offline size rule replayed with the session costs, the cost formulas with more context (see below) |
 
 ```
-PYTHONPATH=bench:src python3 -m ogbench cc init-config --claude /opt/homebrew/bin/claude --session-cwd ~/cc-sessions --model haiku --out cc.json
-PYTHONPATH=bench:src python3 -m ogbench cc check --config cc.json
-PYTHONPATH=bench:src python3 -m ogbench cc smoke --config cc.json --run-dir runs/smoke-nodes --arm nodes
-PYTHONPATH=bench:src python3 -m ogbench cc plan-trial --data /path/to/data --seed 1 --questions 10 --out trial.json
-PYTHONPATH=bench:src python3 -m ogbench cc run --config cc.json --plan trial.json --data /path/to/data --run-dir runs/trial --limit 4
-PYTHONPATH=bench:src python3 -m ogbench cc status --run-dir runs/trial
-PYTHONPATH=bench:src python3 -m ogbench cc export --run-dir runs/trial > trial.jsonl
-PYTHONPATH=bench:src python3 -m ogbench cc calibrate --run-dir runs/trial
+PYTHONPATH=bench:src python3 -m excerptbench cc init-config --claude /opt/homebrew/bin/claude --session-cwd ~/cc-sessions --model haiku --out cc.json
+PYTHONPATH=bench:src python3 -m excerptbench cc check --config cc.json
+PYTHONPATH=bench:src python3 -m excerptbench cc smoke --config cc.json --run-dir runs/smoke-nodes --arm nodes
+PYTHONPATH=bench:src python3 -m excerptbench cc plan-trial --data /path/to/data --seed 1 --questions 10 --out trial.json
+PYTHONPATH=bench:src python3 -m excerptbench cc run --config cc.json --plan trial.json --data /path/to/data --run-dir runs/trial --limit 4
+PYTHONPATH=bench:src python3 -m excerptbench cc status --run-dir runs/trial
+PYTHONPATH=bench:src python3 -m excerptbench cc export --run-dir runs/trial > trial.jsonl
+PYTHONPATH=bench:src python3 -m excerptbench cc calibrate --run-dir runs/trial
 ```
 
 Every command exits 2 with one line on stderr on a usage error or a refusal: an
@@ -1411,7 +1413,7 @@ before the traceback. The configuration also sets `max_turns` (8), `max_budget_u
 (1 more attempt after an `error` or `timeout`), `sleep_s` between sessions,
 `max_file_tokens`, `tolerated_tools`, `tolerated_plugins`, `helper_models` (model ids
 that may appear in `modelUsage` besides the configured one) and `python_cmd`, the interpreter that
-starts the server (`python -I -B ogbench/cc/serve.py`, which finds the checkout from
+starts the server (`python -I -B excerptbench/cc/serve.py`, which finds the checkout from
 its own path and writes no bytecode into it).
 
 **Processes and signals.** The agent runs in its own process group with its
@@ -1598,25 +1600,25 @@ order. Each writes new files only and refuses (exit 2) when an output file exist
 so nothing is ever overwritten. The JSON they read (the offline stage's rows, the
 offline table, plans, export files, parameters, predictions and their manifest, the
 calibration summary that `picks` reads, and the configuration file) goes through
-`ogbench/cc/strictjson.py`, which refuses `NaN`, `Infinity` and `-Infinity`, a number
+`excerptbench/cc/strictjson.py`, which refuses `NaN`, `Infinity` and `-Infinity`, a number
 too large for a float (`1e999`), an integer of more than 15 digits, a key repeated in
 one object and nesting too deep; the message names the file, and the line in a file
 of JSON lines.
 
 ```
-PYTHONPATH=bench:src python3 -m ogbench cc offline-rows --rows confirm_rows.jsonl --out study/offline.jsonl
-PYTHONPATH=bench:src python3 -m ogbench cc plan-study --offline study/offline.jsonl --split train --kind calibration --seed 11 --per-stratum 4 --out study/calibration.plan
-PYTHONPATH=bench:src python3 -m ogbench cc check-plan --plan study/calibration.plan --data /path/to/data
-PYTHONPATH=bench:src python3 -m ogbench cc run --config cc.json --plan study/calibration.plan --data /path/to/data --run-dir runs/calibration --stop-at-utilization 0.8
-PYTHONPATH=bench:src python3 -m ogbench cc export --run-dir runs/calibration --out study/calibration.jsonl
-PYTHONPATH=bench:src python3 -m ogbench cc params --export study/calibration.jsonl --plan study/calibration.plan --offline study/offline.jsonl --out study/params.json
-PYTHONPATH=bench:src python3 -m ogbench cc plan-study --offline study/offline.jsonl --split test --kind main --seed 12 --per-stratum 100 --out study/main.plan
-PYTHONPATH=bench:src python3 -m ogbench cc predict --plan study/main.plan --offline study/offline.jsonl --params study/params.json --out study/predictions
-PYTHONPATH=bench:src python3 -m ogbench cc check-plan --plan study/main.plan --data /path/to/data --predictions study/predictions
-PYTHONPATH=bench:src python3 -m ogbench cc run --config cc.json --plan study/main.plan --data /path/to/data --run-dir runs/main --predictions study/predictions --stop-at-utilization 0.8
-PYTHONPATH=bench:src python3 -m ogbench cc export --run-dir runs/main --out study/main.jsonl
-PYTHONPATH=bench:src python3 -m ogbench cc analyse --export study/main.jsonl --plan study/main.plan --predictions study/predictions --out study/analysis
-PYTHONPATH=bench:src python3 -m ogbench cc picks --export study/main.jsonl --plan study/main.plan --predictions study/predictions --params study/params.json --calibration confirm_summary.json --out study/picks
+PYTHONPATH=bench:src python3 -m excerptbench cc offline-rows --rows confirm_rows.jsonl --out study/offline.jsonl
+PYTHONPATH=bench:src python3 -m excerptbench cc plan-study --offline study/offline.jsonl --split train --kind calibration --seed 11 --per-stratum 4 --out study/calibration.plan
+PYTHONPATH=bench:src python3 -m excerptbench cc check-plan --plan study/calibration.plan --data /path/to/data
+PYTHONPATH=bench:src python3 -m excerptbench cc run --config cc.json --plan study/calibration.plan --data /path/to/data --run-dir runs/calibration --stop-at-utilization 0.8
+PYTHONPATH=bench:src python3 -m excerptbench cc export --run-dir runs/calibration --out study/calibration.jsonl
+PYTHONPATH=bench:src python3 -m excerptbench cc params --export study/calibration.jsonl --plan study/calibration.plan --offline study/offline.jsonl --out study/params.json
+PYTHONPATH=bench:src python3 -m excerptbench cc plan-study --offline study/offline.jsonl --split test --kind main --seed 12 --per-stratum 100 --out study/main.plan
+PYTHONPATH=bench:src python3 -m excerptbench cc predict --plan study/main.plan --offline study/offline.jsonl --params study/params.json --out study/predictions
+PYTHONPATH=bench:src python3 -m excerptbench cc check-plan --plan study/main.plan --data /path/to/data --predictions study/predictions
+PYTHONPATH=bench:src python3 -m excerptbench cc run --config cc.json --plan study/main.plan --data /path/to/data --run-dir runs/main --predictions study/predictions --stop-at-utilization 0.8
+PYTHONPATH=bench:src python3 -m excerptbench cc export --run-dir runs/main --out study/main.jsonl
+PYTHONPATH=bench:src python3 -m excerptbench cc analyse --export study/main.jsonl --plan study/main.plan --predictions study/predictions --out study/analysis
+PYTHONPATH=bench:src python3 -m excerptbench cc picks --export study/main.jsonl --plan study/main.plan --predictions study/predictions --params study/params.json --calibration confirm_summary.json --out study/picks
 ```
 
 An exploratory plan with the instructions `urged` gets its predictions before it
@@ -1624,11 +1626,11 @@ runs, from the parameters of the calibration run (instructions `neutral`); it ru
 without `--predictions`, and `analyse` takes them afterwards:
 
 ```
-PYTHONPATH=bench:src python3 -m ogbench cc plan-study --offline study/offline.jsonl --split train --kind exploratory --instructions urged --seed 13 --per-stratum 20 --exclude study/calibration.plan --out study/exploratory.plan
-PYTHONPATH=bench:src python3 -m ogbench cc predict --plan study/exploratory.plan --offline study/offline.jsonl --params study/params.json --allow-other-instructions --out study/exploratory-predictions
-PYTHONPATH=bench:src python3 -m ogbench cc run --config cc.json --plan study/exploratory.plan --data /path/to/data --run-dir runs/exploratory --stop-at-usd 5
-PYTHONPATH=bench:src python3 -m ogbench cc export --run-dir runs/exploratory --out study/exploratory.jsonl
-PYTHONPATH=bench:src python3 -m ogbench cc analyse --export study/exploratory.jsonl --plan study/exploratory.plan --predictions study/exploratory-predictions --out study/exploratory-analysis
+PYTHONPATH=bench:src python3 -m excerptbench cc plan-study --offline study/offline.jsonl --split train --kind exploratory --instructions urged --seed 13 --per-stratum 20 --exclude study/calibration.plan --out study/exploratory.plan
+PYTHONPATH=bench:src python3 -m excerptbench cc predict --plan study/exploratory.plan --offline study/offline.jsonl --params study/params.json --allow-other-instructions --out study/exploratory-predictions
+PYTHONPATH=bench:src python3 -m excerptbench cc run --config cc.json --plan study/exploratory.plan --data /path/to/data --run-dir runs/exploratory --stop-at-usd 5
+PYTHONPATH=bench:src python3 -m excerptbench cc export --run-dir runs/exploratory --out study/exploratory.jsonl
+PYTHONPATH=bench:src python3 -m excerptbench cc analyse --export study/exploratory.jsonl --plan study/exploratory.plan --predictions study/exploratory-predictions --out study/exploratory-analysis
 ```
 
 The seeds, sizes and ceilings above are examples. `params`, `analyse` and `picks`

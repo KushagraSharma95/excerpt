@@ -1,4 +1,4 @@
-"""The trial plan (ogbench.cc.plan)."""
+"""The trial plan (excerptbench.cc.plan)."""
 from __future__ import annotations
 
 import hashlib
@@ -9,10 +9,10 @@ import pytest
 
 from test_cc_support import MODEL, library_plan, library_split, make_config
 
-from ogbench.cc import plan as plans
-from ogbench.cc.plan import PlanError
-from ogbench.cc.spec import ARMS, canonical
-from ogbench.live import prepare as live_prepare
+from excerptbench.cc import plan as plans
+from excerptbench.cc.plan import PlanError
+from excerptbench.cc.spec import ARMS, canonical
+from excerptbench.live import prepare as live_prepare
 
 
 @pytest.fixture(scope="module")
@@ -161,7 +161,7 @@ def test_a_kind_is_tied_to_its_split(split):
     plan = library_plan(split, 2)
     assert plans.SPLIT_OF_KIND == {"calibration": "train", "exploratory": "train", "main": "test",
                                    "secondary": "test"}
-    from ogbench.cc import study
+    from excerptbench.cc import study
     assert study.SPLIT_OF_KIND is plans.SPLIT_OF_KIND
     for kind, words in (("calibration", "a calibration plan is of the split train, not test"),
                         ("exploratory", "a exploratory plan is of the split train, not test"),
@@ -186,7 +186,7 @@ def test_a_kind_is_tied_to_its_split(split):
 
 def test_the_command_refuses_a_plan_whose_kind_does_not_fit_its_split(tmp_path, capsys):
     from conftest import write_live_data
-    from ogbench.cc import cli
+    from excerptbench.cc import cli
     data = write_live_data(tmp_path / "data")
     config = tmp_path / "config.json"
     config.write_text(make_config(tmp_path, {}).to_json(), encoding="utf-8")
@@ -245,7 +245,7 @@ def test_load_errors(tmp_path):
     ('"file_tokens":5,', '"file_tokens":' + "9" * 400 + ",", "an integer of 400 digits"),
 ])
 def test_a_plan_file_is_read_strictly(tmp_path, capsys, old, new, words):
-    from ogbench.cc import cli
+    from excerptbench.cc import cli
     assert OLD_TEXT.count(old) >= 1
     path = tmp_path / "plan.json"
     path.write_text(OLD_TEXT.replace(old, new, 1), encoding="utf-8")

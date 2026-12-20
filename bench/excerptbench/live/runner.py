@@ -95,11 +95,11 @@ class PrefixState:
 
 def code_info() -> Dict[str, Any]:
     """Package version, and the git commit and whether the code differs from it."""
-    import objectgraph
-    import ogbench
+    import excerpt
+    import excerptbench
 
-    here = Path(ogbench.__file__).resolve().parent
-    paths = [str(here), str(Path(objectgraph.__file__).resolve().parent)]
+    here = Path(excerptbench.__file__).resolve().parent
+    paths = [str(here), str(Path(excerpt.__file__).resolve().parent)]
     info: Dict[str, Any] = {"version": __version__, "git": None, "dirty": None}
     try:
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(here), capture_output=True,

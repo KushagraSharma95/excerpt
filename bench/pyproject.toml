@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "objectgraph-bench"
+name = "excerpt-bench"
 version = "0.1.0"
 description = "Offline benchmark of whole versus partial file reading by LLM agents under prompt caching"
 readme = "README.md"
@@ -14,11 +14,11 @@ dependencies = []
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
-# The real client of the live study runner (python -m ogbench live); the SDK needs Python 3.10+.
+# The real client of the live study runner (python -m excerptbench live); the SDK needs Python 3.10+.
 live = ["anthropic>=2.20,<3; python_version >= '3.10'"]
 
 [tool.setuptools]
-packages = ["ogbench", "ogbench.live", "ogbench.cc"]
+packages = ["excerptbench", "excerptbench.live", "excerptbench.cc"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -10,10 +10,10 @@ from pathlib import Path
 import pytest
 from test_live_support import CQA_TRAIN, QASPER_TRAIN, block, make_run, make_runner, of, records
 
-from ogbench.live import cli
-from ogbench.live import journal as jn
-from ogbench.live import prepare as prep
-from ogbench.live.fake import FakeClient, FakeClock, Fault
+from excerptbench.live import cli
+from excerptbench.live import journal as jn
+from excerptbench.live import prepare as prep
+from excerptbench.live.fake import FakeClient, FakeClock, Fault
 
 TS = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$")
 

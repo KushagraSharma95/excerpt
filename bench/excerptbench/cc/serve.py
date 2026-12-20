@@ -2,8 +2,8 @@
 
 The agent starts this file in isolated mode, where nothing but the standard
 library is importable. It puts `<repo>/bench` and `<repo>/src`, found from
-its own location (`bench/ogbench/cc/serve.py`), at the front of `sys.path`
-and runs `ogbench.cc.server.main`. It works from a plain checkout without
+its own location (`bench/excerptbench/cc/serve.py`), at the front of `sys.path`
+and runs `excerptbench.cc.server.main`. It works from a plain checkout without
 installation. It is the only module of the package that touches `sys.path`
 (the agent stand-in, `fake_claude.py`, does the same for itself).
 """
@@ -21,7 +21,7 @@ def bench_paths() -> list:
 
 def main() -> int:
     sys.path[:0] = bench_paths()
-    from ogbench.cc import server
+    from excerptbench.cc import server
     return server.main(sys.argv[1:])
 
 

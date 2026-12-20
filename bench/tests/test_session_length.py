@@ -18,10 +18,10 @@ from typing import Dict, List, Tuple
 import pytest
 
 from conftest import write_live_data
-from ogbench import confirm, costs, predict, retrieval, session_length, share
-from ogbench.__main__ import main
-from ogbench.files import clean, read_jsonl, write_jsonl
-from ogbench.report import NAMES_OF, ci, num, pct
+from excerptbench import confirm, costs, predict, retrieval, session_length, share
+from excerptbench.__main__ import main
+from excerptbench.files import clean, read_jsonl, write_jsonl
+from excerptbench.report import NAMES_OF, ci, num, pct
 from test_confirm import (BLIND, COVERED, N_BLOCKS, NEAR, avg, bars_for, digest, pick, refusal, rich_rows,
                           table_rows)
 from test_hygiene import BENCH, FORBIDDEN
@@ -195,19 +195,19 @@ def test_missing_or_malformed_inputs_are_refused(pilot, tmp_path, capsys):
     out = copy_of(pilot[1], tmp_path, predict.SUMMARY)
     argv = ["session-length", "--out", str(out)]
     lines, path = out / retrieval.LINES, out / predict.SUMMARY
-    assert refusal(capsys, argv) == f"ogbench: error: {lines}: not found; run the retrieval stage first"
+    assert refusal(capsys, argv) == f"excerptbench: error: {lines}: not found; run the retrieval stage first"
     shutil.copy(pilot[1] / retrieval.LINES, out)
     pub = json.loads(path.read_text(encoding="utf-8"))
     del pub["seed"]
     path.write_text(json.dumps(pub), encoding="utf-8")
-    assert refusal(capsys, argv) == f"ogbench: error: {path}: seed: expected an integer"
+    assert refusal(capsys, argv) == f"excerptbench: error: {path}: seed: expected an integer"
     for text, problem in (("{", "not valid JSON"), ("[]", "expected a JSON object")):
         path.write_text(text, encoding="utf-8")
-        assert refusal(capsys, argv).startswith(f"ogbench: error: {path}: {problem}")
+        assert refusal(capsys, argv).startswith(f"excerptbench: error: {path}: {problem}")
     path.unlink()
-    assert refusal(capsys, argv) == f"ogbench: error: {path}: not found"
+    assert refusal(capsys, argv) == f"excerptbench: error: {path}: not found"
     lines.write_text("{}\n", encoding="utf-8")
-    assert refusal(capsys, argv).startswith(f"ogbench: error: {lines}: line 1: missing doc_id, dataset")
+    assert refusal(capsys, argv).startswith(f"excerptbench: error: {lines}: line 1: missing doc_id, dataset")
     assert no_outputs(out)
 
 
@@ -216,7 +216,7 @@ def test_a_predict_summary_of_other_rows_is_refused(pilot, tmp_path, capsys):
     lines = (out / retrieval.LINES).read_text(encoding="utf-8").splitlines(keepends=True)
     (out / retrieval.LINES).write_text("".join(lines[:-1]), encoding="utf-8")
     assert refusal(capsys, ["session-length", "--out", str(out)]) == (
-        f"ogbench: error: {out}: {predict.SUMMARY} was not computed from the {retrieval.LINES} beside it; "
+        f"excerptbench: error: {out}: {predict.SUMMARY} was not computed from the {retrieval.LINES} beside it; "
         "rerun predict")
     assert no_outputs(out)
 
@@ -231,7 +231,7 @@ def test_a_predict_summary_whose_block_differs_is_refused_before_any_output(pilo
     path.write_text(json.dumps(pub), encoding="utf-8")
     err = refusal(capsys, ["session-length", "--out", str(out)])
     # QASPER, which comes first, is equal; nothing is written all the same.
-    assert err.startswith("ogbench: error: the main-scenario blocks recomputed for conditionalqa differ from "
+    assert err.startswith("excerptbench: error: the main-scenario blocks recomputed for conditionalqa differ from "
                           f"{path}: the replay on dev differs from the pilot's published values (1 of ")
     assert "block / grep-2call / opus-5.5 / 5000 / 50 / 60 / cost / 3: published " in err
     # Why a pilot from an interpreter on the other side of Python 3.12 can differ, and what to do.
@@ -245,7 +245,7 @@ def test_a_predict_summary_whose_block_differs_is_refused_before_any_output(pilo
 def test_seed_and_limit_are_refused(pilot, tmp_path, capsys, extra):
     out = copy_of(pilot[1], tmp_path)
     assert refusal(capsys, ["session-length", "--out", str(out)] + extra) == (
-        "ogbench: error: session-length refuses --limit and --seed: the seed is the one predict_summary.json "
+        "excerptbench: error: session-length refuses --limit and --seed: the seed is the one predict_summary.json "
         "records, whose blocks it must reproduce, and a limit would make a partial run")
     assert no_outputs(out)
 
@@ -257,7 +257,7 @@ def test_the_report_holds_the_confirmatory_section_for_each_dataset_with_the_sum
     s = json.loads((out / session_length.SUMMARY).read_text(encoding="utf-8"))
     report = (out / session_length.REPORT).read_text(encoding="utf-8")
     assert [line for line in report.splitlines() if line.startswith("#")] == [
-        "# ogbench session length on the pilot's evaluation splits"] + [
+        "# excerptbench session length on the pilot's evaluation splits"] + [
         h for d in DATASETS for h in (f"## {NAMES_OF[d]}", "### Session length unknown",
                                       "#### Max excess by inner reader", "#### Mixed workload")]
     head = report.split("\n## ", 1)[0]
@@ -322,7 +322,7 @@ def test_both_outputs_repeat_on_a_second_run_and_under_other_hash_seeds(pilot, m
     assert manifest["stages"]["session-length"]["args"] == {}
     assert {name: manifest["outputs"][name] for name in OUTPUTS} == {
         name: digest(again / name) for name in OUTPUTS}
-    code = ("import sys\nfrom pathlib import Path\nfrom ogbench import predict, session_length\n"
+    code = ("import sys\nfrom pathlib import Path\nfrom excerptbench import predict, session_length\n"
             f"predict.RESAMPLES = {RESAMPLES}\nsession_length.run(Path(sys.argv[1]))\n")
     for seed in (1, 2):
         out = copy_of(pilot[1], tmp_path / f"hash{seed}")
@@ -425,7 +425,7 @@ def test_a_seed_that_is_not_an_integer_is_refused(pilot, tmp_path, capsys, seed)
     pub["seed"] = seed  # 0.0 would draw as the pilot's seed 0 does, and True as the seed 1
     path.write_text(json.dumps(pub), encoding="utf-8")
     assert refusal(capsys, ["session-length", "--out", str(out)]) == (
-        f"ogbench: error: {path}: seed: expected an integer")
+        f"excerptbench: error: {path}: seed: expected an integer")
     assert no_outputs(out)
 
 
@@ -741,5 +741,5 @@ def test_rows_without_a_question_of_the_evaluation_split_are_refused(pilot, tmp_
     write_jsonl(lines, [r for r in read_jsonl(pilot[1] / retrieval.LINES) if r["split"] == "train"])
     assert main(["predict", "--out", str(out)]) == 0
     assert refusal(capsys, ["session-length", "--out", str(out)]) == (
-        f"ogbench: error: {lines}: no dataset has a question of the evaluation split, dev")
+        f"excerptbench: error: {lines}: no dataset has a question of the evaluation split, dev")
     assert no_outputs(out)

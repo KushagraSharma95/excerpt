@@ -1,4 +1,4 @@
-"""Parameters, predicted costs and the predictions' manifest (ogbench.cc.forecast, `cc params`, `cc predict`)."""
+"""Parameters, predicted costs and the predictions' manifest (excerptbench.cc.forecast, `cc params`, `cc predict`)."""
 from __future__ import annotations
 
 import hashlib
@@ -11,11 +11,11 @@ import pytest
 
 from test_cc_support import MODEL
 
-from ogbench.cc import analyse, cli, forecast, study
-from ogbench.cc import plan as plans
-from ogbench.cc.forecast import ExportError, ParamsError, PredictionsError
-from ogbench.files import InputError
-from ogbench.live import tools as live_tools
+from excerptbench.cc import analyse, cli, forecast, study
+from excerptbench.cc import plan as plans
+from excerptbench.cc.forecast import ExportError, ParamsError, PredictionsError
+from excerptbench.files import InputError
+from excerptbench.live import tools as live_tools
 
 TABLE = {
     "train": {"qA": {"doc_id": "doc-a", "file_tokens": 1000, "nodes_tokens": 300, "hit": True, "strict": True},
@@ -396,7 +396,7 @@ def test_usable_follows_the_runners_final_statuses():
     assert [s for s in ("ok", "no_final_line", "max_turns", "budget", "error", "timeout", "guard", "interrupted",
                         "record_error") if forecast.usable({"status": s})] == \
         ["ok", "no_final_line", "max_turns", "budget"]
-    assert forecast.FINAL is __import__("ogbench.cc.runner", fromlist=["FINAL"]).FINAL
+    assert forecast.FINAL is __import__("excerptbench.cc.runner", fromlist=["FINAL"]).FINAL
 
 
 # ---------------------------------------------------------------- predictions

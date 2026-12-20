@@ -6,8 +6,8 @@ build/
 dist/
 .venv/
 
-# ogbench run outputs and per-question lines stay out of the repository
-ogbench-out/
+# excerptbench run outputs and per-question lines stay out of the repository
+excerptbench-out/
 bench/results/**/*.jsonl
 # except the records of the session study, which are published: plans, the reduced
 # offline table, predictions and export lines (numbers and ids, no text of a data set)

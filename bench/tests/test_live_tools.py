@@ -4,15 +4,15 @@ from __future__ import annotations
 import hashlib
 
 import pytest
-from objectgraph import resolver
-from objectgraph.mcp_server import Server
+from excerpt import resolver
+from excerpt.mcp_server import Server
 from test_live_support import block, make_run, make_runner, records, session_requests, sessions_by_id
 
-from ogbench.datasets import Doc
-from ogbench.live import tools
-from ogbench.live.fake import FakeClient, FakeClock, Fault
-from ogbench.live.tools import BUDGET_ERROR, NOTHING_LEFT, Workspace
-from ogbench.readers import Prepared
+from excerptbench.datasets import Doc
+from excerptbench.live import tools
+from excerptbench.live.fake import FakeClient, FakeClock, Fault
+from excerptbench.live.tools import BUDGET_ERROR, NOTHING_LEFT, Workspace
+from excerptbench.readers import Prepared
 
 PATH = "qasper/w1.md"
 MD = """# Widget Handbook
@@ -60,14 +60,14 @@ def test_whole_arm(prepared):
 
 
 def test_nodes_arm_read_file_and_read_more(prepared):
-    assert [n.id for n in prepared.og.view(None)] == IDS
+    assert [n.id for n in prepared.parsed.view(None)] == IDS
     ws = Workspace("nodes", PATH, prepared)
     r = ws.call("read_file", {"path": PATH, "query": "calibration sensor log"})
-    expected = resolver.search(prepared.og, "calibration sensor log", k=4, known=set())
+    expected = resolver.search(prepared.parsed, "calibration sensor log", k=4, known=set())
     assert r.text == SELECTED.format(d=1) + "\n" + expected.text
     assert r.meta["delivered"] == ["calibration"] and ws.known == {"calibration"}
     more = ws.call("read_more", {"path": PATH})
-    rest = resolver.resolve_context(prepared.og, ["widget-handbook", "assembly", "storage", "disposal"],
+    rest = resolver.resolve_context(prepared.parsed, ["widget-handbook", "assembly", "storage", "disposal"],
                                     depth=0, known=set())
     assert more.text == "[rest of file: 4 sections]\n" + rest.text
     assert more.text.index("## Assembly") < more.text.index("## Storage")  # document order
@@ -92,7 +92,7 @@ def test_nodes_arm_after_two_queries_and_whole_file_line(prepared):
     # nothing matches: the engine's message under its own first line
     w3 = Workspace("nodes", PATH, prepared)
     r = w3.call("read_file", {"path": PATH, "query": "zzzz qqqq"})
-    assert r.text == "[no section matched the query]\nno node matches the query; call og_index to see all rows"
+    assert r.text == "[no section matched the query]\nno node matches the query; call excerpt_index to see all rows"
     assert not r.error and w3.known == set()
 
 
@@ -128,30 +128,30 @@ def test_read_lines(prepared):
         assert r.error and r.text.startswith("Invalid input for read_lines: ")
 
 
-def test_og_arm_equals_the_plugin_server(prepared, tmp_path):
+def test_index_arm_equals_the_plugin_server(prepared, tmp_path):
     root = tmp_path / "root"
     (root / "qasper").mkdir(parents=True)
     (root / PATH).write_text(MD, encoding="utf-8")
     server = Server(str(root))
-    ws = Workspace("og", PATH, prepared)
-    calls = [("og_index", {"path": PATH, "query": "calibration log"}),
-             ("og_index", {"path": PATH}),
-             ("og_resolve", {"path": PATH, "ids": ["calibration", "nope"]}),
-             ("og_resolve", {"path": PATH, "ids": ["calibration", "storage"], "depth": 0}),
-             ("og_resolve", {"path": PATH, "ids": ["assembly"], "level": "dense", "query": "bolt"}),
-             ("og_resolve", {"path": PATH, "ids": []})]
+    ws = Workspace("index", PATH, prepared)
+    calls = [("excerpt_index", {"path": PATH, "query": "calibration log"}),
+             ("excerpt_index", {"path": PATH}),
+             ("excerpt_resolve", {"path": PATH, "ids": ["calibration", "nope"]}),
+             ("excerpt_resolve", {"path": PATH, "ids": ["calibration", "storage"], "depth": 0}),
+             ("excerpt_resolve", {"path": PATH, "ids": ["assembly"], "level": "dense", "query": "bolt"}),
+             ("excerpt_resolve", {"path": PATH, "ids": []})]
     for name, args in calls:
         mine = ws.call(name, args)
         assert not mine.error
         assert mine.text == server.call(name, dict(args)), (name, args)
     assert ws.known == server.known[(root / PATH).resolve()]
-    assert [t["name"] for t in tools.tools_for("og")] == ["og_index", "og_resolve"]
-    assert tools.tools_for("og")[0]["input_schema"]["required"] == ["path"]
+    assert [t["name"] for t in tools.tools_for("index")] == ["excerpt_index", "excerpt_resolve"]
+    assert tools.tools_for("index")[0]["input_schema"]["required"] == ["path"]
 
 
 def test_errors(prepared):
     for arm, name, good in (("whole", "read_file", {"query": "x"}), ("grep", "grep", {"pattern": "x"}),
-                            ("og", "og_index", {"query": "x"})):
+                            ("index", "excerpt_index", {"query": "x"})):
         ws = Workspace(arm, PATH, prepared)
         r = ws.call(name, {"path": "qasper/other.md", **good})
         assert r.error and r.text == f"No such file: qasper/other.md. The only file in the workspace is {PATH}."
@@ -162,11 +162,11 @@ def test_errors(prepared):
     ws = Workspace("nodes", PATH, prepared)
     assert ws.call("read_file", {"path": PATH}).text == "Invalid input for read_file: query must be a string"
     assert ws.call("read_file", {"path": PATH, "query": 3}).error
-    og = Workspace("og", PATH, prepared)
-    assert og.call("og_resolve", {"path": PATH, "ids": "calibration"}).text == \
-        "Invalid input for og_resolve: ids must be a list of strings"
-    assert og.call("og_index", {"path": PATH, "query": 7}).error
-    assert og.call("og_resolve", {"path": PATH, "ids": ["calibration"], "depth": "deep"}).error
+    index = Workspace("index", PATH, prepared)
+    assert index.call("excerpt_resolve", {"path": PATH, "ids": "calibration"}).text == \
+        "Invalid input for excerpt_resolve: ids must be a list of strings"
+    assert index.call("excerpt_index", {"path": PATH, "query": 7}).error
+    assert index.call("excerpt_resolve", {"path": PATH, "ids": ["calibration"], "depth": "deep"}).error
     assert Workspace("grep", PATH, prepared).call("grep", {"path": PATH, "pattern": "x" * 1001}).error
 
 

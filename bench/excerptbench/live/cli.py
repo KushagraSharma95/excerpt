@@ -1,4 +1,4 @@
-"""Command line of the live study: python -m ogbench live <stage> ...
+"""Command line of the live study: python -m excerptbench live <stage> ...
 
 Stages: spec, prepare, plan, run, status. Errors are one line on stderr with
 exit status 2; `run` exits 0 when every selected session is finished and 3
@@ -24,7 +24,7 @@ STAGES = ("spec", "prepare", "plan", "run", "status")
 
 
 def _err(msg: str) -> int:
-    print(f"ogbench live: error: {msg}", file=sys.stderr)
+    print(f"excerptbench live: error: {msg}", file=sys.stderr)
     return 2
 
 
@@ -55,7 +55,7 @@ def _client(kind: str, key_env: str, base_url: Optional[str], out: Callable[[str
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="python -m ogbench live", description=__doc__.split("\n")[0])
+    p = argparse.ArgumentParser(prog="python -m excerptbench live", description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="stage", required=True)
 
     s = sub.add_parser("spec", help="write a preset run specification")
@@ -139,7 +139,7 @@ def _prepare(args: argparse.Namespace, out: Callable[[str], None]) -> int:
     spec = specs.RunSpec.from_json(args.spec.read_text(encoding="utf-8"))
     load_filler = getattr(datasets, "load_filler", None)
     if load_filler is None:
-        return _err("this ogbench has no datasets.load_filler yet; the filler files cannot be loaded")
+        return _err("this excerptbench has no datasets.load_filler yet; the filler files cannot be loaded")
     filler = load_filler(args.data)
     client = _client(args.client, args.key_env, args.base_url, out) if args.counts == "api" else None
     marker = prep.prepare(spec, args.data, args.run, filler, args.counts, client, log=out)

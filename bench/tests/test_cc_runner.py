@@ -1,4 +1,4 @@
-"""The runner end to end with the stand-in agent (ogbench.cc.runner)."""
+"""The runner end to end with the stand-in agent (excerptbench.cc.runner)."""
 from __future__ import annotations
 
 import dataclasses
@@ -16,15 +16,15 @@ from test_cc_support import (IDENTIFIERS, MODEL, READ_MORE_STEPS, alive, answer_
                              library_plan, library_split, main_plan, make_config, observed, quiet, records, result_obj,
                              sessions, single_plan, stops, tree)
 
-from ogbench import datasets
-from ogbench.cc import cli, guard, journal, report, runner, stream
-from ogbench.cc.spec import INSTRUCTION_VARIANTS, PROTOCOL, config_hash, profile
-from ogbench.files import InputError
-from ogbench.cc import plan as plans
-from ogbench.live import meter
-from ogbench.live import prompts as live_prompts
-from ogbench.live.tools import NOTHING_LEFT, Workspace
-from ogbench.readers import Prepared
+from excerptbench import datasets
+from excerptbench.cc import cli, guard, journal, report, runner, stream
+from excerptbench.cc.spec import INSTRUCTION_VARIANTS, PROTOCOL, config_hash, profile
+from excerptbench.files import InputError
+from excerptbench.cc import plan as plans
+from excerptbench.live import meter
+from excerptbench.live import prompts as live_prompts
+from excerptbench.live.tools import NOTHING_LEFT, Workspace
+from excerptbench.readers import Prepared
 
 FAST = runner.Timing(timeout_s=60, grace_s=1.0)
 
@@ -811,7 +811,7 @@ def test_a_run_is_not_resumed_with_other_predictions(tmp_path, capsys, monkeypat
     code = cli.main(["run", "--config", str(config), "--plan", str(plan_path), "--data", str(tmp_path),
                      "--run-dir", str(run_dir), "--predictions", str(other)])
     out, err = capsys.readouterr()
-    assert (code, out, err) == (2, "", f"ogbench cc run: error: {words}\n")
+    assert (code, out, err) == (2, "", f"excerptbench cc run: error: {words}\n")
     assert (run_dir / journal.JOURNAL).read_bytes() == before and not (run_dir / journal.LOCK).exists()
     assert sorted(os.listdir(run_dir / "sessions")) == [f"0-{plan['sessions'][0]['arm']}-a1"]
 

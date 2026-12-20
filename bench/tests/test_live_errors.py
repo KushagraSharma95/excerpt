@@ -4,9 +4,9 @@ from __future__ import annotations
 import pytest
 from test_live_support import CQA_TRAIN, QASPER_TRAIN, block, make_run, make_runner, of, records
 
-from ogbench.live import journal as jn
-from ogbench.live.fake import FakeClient, FakeClock, Fault
-from ogbench.live.runner import MAX_PAUSES, MAX_RETRIES, Gate
+from excerptbench.live import journal as jn
+from excerptbench.live.fake import FakeClient, FakeClock, Fault
+from excerptbench.live.runner import MAX_PAUSES, MAX_RETRIES, Gate
 
 
 def _lookup(i):
@@ -258,8 +258,8 @@ def _results(client):
 
 
 def test_unknown_tools_and_malformed_input_get_error_results(tmp_path):
-    run = make_run(tmp_path, [block(arms=("whole", "grep", "og"), later=0)])
-    first_tool = {"whole": "read_file", "grep": "grep", "og": "og_index"}
+    run = make_run(tmp_path, [block(arms=("whole", "grep", "index"), later=0)])
+    first_tool = {"whole": "read_file", "grep": "grep", "index": "excerpt_index"}
     client = _client(Fault("unknown_tool", lambda i: _lookup(i) and i.call == 0, times=1),
                      Fault("malformed", lambda i: _lookup(i) and i.call == 0, times=3))
     r, client, _ = make_runner(run, client)
@@ -307,7 +307,7 @@ def test_tool_calls_in_later_turns_are_answered_and_flagged(tmp_path):
 # ---------------------------------------------------------------- the client module, without the SDK
 
 def test_status_kinds_and_retry_after():
-    from ogbench.live.client import SPEND_LIMIT_CODE, kind_of_status, retry_after
+    from excerptbench.live.client import SPEND_LIMIT_CODE, kind_of_status, retry_after
 
     assert [kind_of_status(s, None) for s in (400, 401, 402, 403, 404, 408, 409, 413, 429, 500, 503, 529)] == \
         ["bad_request", "auth", "billing", "auth", "bad_request", "server", "server", "bad_request",
@@ -324,20 +324,20 @@ def test_status_kinds_and_retry_after():
 def test_purge_and_build_without_the_sdk(monkeypatch):
     import sys
 
-    from ogbench.live import client as client_mod
+    from excerptbench.live import client as client_mod
 
     env = {"ANTHROPIC_BASE_URL": "x", "ANTHROPIC_AUTH_TOKEN": "y", "ANTHROPIC_API_KEY": "z",
-           "ANTHROPIC_PROFILE": "p", "ANTHROPIC_CUSTOM_HEADERS": "h", "OGBENCH_ANTHROPIC_API_KEY": "k",
+           "ANTHROPIC_PROFILE": "p", "ANTHROPIC_CUSTOM_HEADERS": "h", "EXCERPTBENCH_ANTHROPIC_API_KEY": "k",
            "PATH": "/bin"}
     removed = client_mod.purge_environment(env)
     assert removed == ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
                        "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_PROFILE"]
-    assert env == {"OGBENCH_ANTHROPIC_API_KEY": "k", "PATH": "/bin"}
+    assert env == {"EXCERPTBENCH_ANTHROPIC_API_KEY": "k", "PATH": "/bin"}
     monkeypatch.setitem(sys.modules, "anthropic", None)
-    env = {"OGBENCH_ANTHROPIC_API_KEY": "k", "ANTHROPIC_API_KEY": "z"}
+    env = {"EXCERPTBENCH_ANTHROPIC_API_KEY": "k", "ANTHROPIC_API_KEY": "z"}
     with pytest.raises(client_mod.ClientError, match="the anthropic SDK is not installed"):
         client_mod.build(environ=env)
-    assert env == {"OGBENCH_ANTHROPIC_API_KEY": "k", "ANTHROPIC_API_KEY": "z"}  # nothing touched
+    assert env == {"EXCERPTBENCH_ANTHROPIC_API_KEY": "k", "ANTHROPIC_API_KEY": "z"}  # nothing touched
 
 
 def test_an_internal_error_in_a_worker_stops_the_run(tmp_path, monkeypatch):

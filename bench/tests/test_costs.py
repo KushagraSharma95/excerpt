@@ -7,7 +7,7 @@ from fractions import Fraction
 
 import pytest
 
-from ogbench.costs import (
+from excerptbench.costs import (
     ABOVE, BELOW, CACHED, MODES, PROFILES, STRADDLING, Call, Profile, Regime, bill, break_even,
     expected_closed, extra_call, extra_call_simple, extra_prompt, hold, net_cost, partial_closed,
     prompt_bounds, read_calls, read_cost, reads_closed, single_reads, tier_class, whole_closed,

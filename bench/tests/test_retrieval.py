@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from ogbench import files, retrieval
-from ogbench.readers import NAMES
+from excerptbench import files, retrieval
+from excerptbench.readers import NAMES
 
 
 def test_size_bins_hold_their_upper_edge():

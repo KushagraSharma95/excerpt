@@ -7,13 +7,13 @@ from collections import Counter
 import pytest
 from test_live_support import CQA_TRAIN, QASPER_TRAIN, block, filler, make_run, make_runner, of, records
 
-from ogbench import tokens
-from ogbench.datasets import Doc, Question, Split
-from ogbench.live import plan
-from ogbench.live import prepare as prep
-from ogbench.live import spec as specs
-from ogbench.live.fake import FakeClient, FakeClock
-from ogbench.live.spec import Block, RunSpec, SpecError
+from excerptbench import tokens
+from excerptbench.datasets import Doc, Question, Split
+from excerptbench.live import plan
+from excerptbench.live import prepare as prep
+from excerptbench.live import spec as specs
+from excerptbench.live.fake import FakeClient, FakeClock
+from excerptbench.live.spec import Block, RunSpec, SpecError
 
 HAIKU, SONNET = "claude-haiku-5-5", "claude-sonnet-5-5"
 
@@ -25,7 +25,7 @@ def test_presets_are_the_stated_numbers():
     rows = [(b.name, b.model, b.context, b.questions, b.later, b.long_questions, b.long_later,
              b.repeat_questions, b.repeats, b.corpora, b.arms) for b in conf.blocks]
     test = (("qasper", "test"), ("quality", "dev"), ("conditionalqa", "dev"))
-    arms = ("whole", "nodes", "grep", "og")
+    arms = ("whole", "nodes", "grep", "index")
     assert rows == [
         ("haiku-5k", HAIKU, 5000, 60, 10, 10, 50, 0, 1, test, arms),
         ("haiku-50k", HAIKU, 50000, 60, 10, 10, 50, 20, 3, test, arms),
@@ -163,7 +163,7 @@ def test_sampling_respects_documents_models_and_prefers_fresh_questions():
 
 def test_sessions_are_paired_and_arm_order_is_balanced():
     c = prep.corpus(_split("syn", list(range(10, 90, 10))), 0, 1000)
-    arms = ("whole", "nodes", "grep", "og")
+    arms = ("whole", "nodes", "grep", "index")
     spec = _spec(_b("a", questions=8, arms=arms))
     order = prep.sessions(spec, prep.sample(spec, {("syn", "train"): c}), {("syn", "train"): c})
     assert len(order) == 32
