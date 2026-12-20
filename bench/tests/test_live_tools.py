@@ -92,7 +92,7 @@ def test_nodes_arm_after_two_queries_and_whole_file_line(prepared):
     # nothing matches: the engine's message under its own first line
     w3 = Workspace("nodes", PATH, prepared)
     r = w3.call("read_file", {"path": PATH, "query": "zzzz qqqq"})
-    assert r.text == "[no section matched the query]\nno node matches the query; call excerpt_index to see all rows"
+    assert r.text == "[no section matched the query]\nno node matches the query; call excerpt_index for all rows"
     assert not r.error and w3.known == set()
 
 
