@@ -2,8 +2,9 @@
 import random
 from pathlib import Path
 
-from excerpt import (
-    Document, parse, rank, read, resolve, resolve_context, search, search_index,
+from excerpt import Document, parse
+from excerpt.resolver import (
+    rank, read, resolve, resolve_context, search, search_index,
 )
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "runbook.exc"

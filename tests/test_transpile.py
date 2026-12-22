@@ -2,8 +2,9 @@
 import random
 from pathlib import Path
 
-from excerpt import fidelity, load_text, parse, render, serialize, transpile, validate
+from excerpt import fidelity, parse, render, serialize, transpile, validate
 from excerpt.cli import main
+from excerpt.resolver import load_text
 
 ROOT = Path(__file__).resolve().parent.parent
 HANDBOOK = ROOT / "examples" / "handbook.md"

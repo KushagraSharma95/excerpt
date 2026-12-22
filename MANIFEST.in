@@ -1,0 +1,7 @@
+# What the tests need, so that they run from the source distribution.
+include CHANGELOG.md
+graft docs
+graft examples
+graft tests
+graft .*-plugin
+global-exclude *.py[cod]

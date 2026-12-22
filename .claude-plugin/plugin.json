@@ -1,6 +1,6 @@
 {
   "name": "excerpt",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Read long Markdown and .exc documents selectively: an index, BM25 search and dependency-aware section fetches instead of loading whole files.",
   "license": "Apache-2.0",
   "keywords": [
