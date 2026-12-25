@@ -4,14 +4,15 @@ Read long Markdown documents selectively from an LLM coding CLI. Instead of
 loading a whole runbook, handbook or spec into context, the agent searches it
 and receives only the sections it needs, plus the sections those depend on.
 
-It ships three things:
+It ships four things:
 
 - an **MCP server** with four tools (`excerpt_search`, `excerpt_index`,
   `excerpt_resolve`, `excerpt_read`) that works on plain `.md` files as
   they are, and on `.exc` files;
 - a **skill** that tells the agent when to read selectively and when not to;
 - the **`excerpt` command-line tool** to convert Markdown to `.exc`, validate,
-  format, render back, and query from the shell.
+  format, render back, and query from the shell;
+- a **Python library** with the same functions.
 
 No dependencies outside the Python standard library. Python 3.9 or newer.
 
@@ -102,6 +103,57 @@ Server options (flags or environment variables):
 | `--role NAME` | `EXCERPT_ROLE` | Reader role, fixed for the life of the server. |
 | `--audit-log FILE` | `EXCERPT_AUDIT_LOG` | Append one JSON line per delivery. |
 | `--no-session` | | Always resend dependencies that were already delivered. |
+
+## Use from Python
+
+The package that pip installs above is also a library. From a clone of this
+repository:
+
+```python
+import excerpt
+
+doc = excerpt.load("examples/handbook.md")  # Markdown or .exc
+found = excerpt.search(doc, "when is the staging database reset", k=1)
+print(found.delivered)
+# ['deploying']
+context = found.text  # what to give the model
+
+session = excerpt.Session(excerpt.load("examples/runbook.exc"), role="worker")
+first = session.search("install the dependencies", k=1)
+print(first.delivered)
+# ['concept-virtualenv', 'install']
+second = session.search("which region do we run in", k=1)
+print(second.delivered, second.stubbed)
+# ['api-keys', 'configure'] ['concept-virtualenv', 'install']
+```
+
+The second search of the session also needs the two sections of the first.
+They were already sent, so it returns a one-line stub for each.
+
+| Name | What it is |
+| --- | --- |
+| `load(path)`, `loads(text)` | Read a Markdown or `.exc` file, or text, into a `Document`. |
+| `search(doc, query)` | The sections that best match the query and what they require, up to `depth` steps (3 by default). |
+| `index(doc, query?)` | One row per section, `id\|keywords`, to choose ids from. |
+| `resolve(doc, ids)` | The named sections and what they require, up to `depth` steps (3 by default). |
+| `read(doc, query?)` | The whole document, or a selection where that is much smaller. Provisional. |
+| `Session(doc)` | The same four calls, with a memory of what was sent. |
+| `Delivery` | What `search`, `resolve` and `read` return: the `text`, and the ids `delivered`, `missing` and `stubbed`. |
+| `Document`, `Node` | A parsed document and its sections. |
+| `parse`, `serialize` | Read and write `.exc` text as it is. |
+| `transpile`, `render`, `fidelity` | Convert Markdown to `.exc` and back, and compare the two. |
+| `validate` | The errors and warnings of a document. |
+| `__version__` | The version of the package. |
+
+These names follow semantic versioning. While the version is 0.x a minor
+release may change them, and the changelog says so; a patch release never
+changes ranking or defaults. Not promised: the layout of `Delivery.text`, the
+ranking order, token estimates, and anything imported from a submodule. `read`
+is provisional and may change or go in a minor release. A role filters what is
+delivered; it does not hide the document from other code in the same process.
+
+Every signature, with examples and the full policy, is in
+[docs/api.md](https://github.com/KushagraSharma95/excerpt/blob/main/docs/api.md).
 
 ## Use it in a session
 
@@ -207,8 +259,8 @@ Implemented and tested:
 - Parser and serializer for the full tag grammar: 22 reserved names, the
   attribute syntax, fence rules, backslash escapes, the `raw` attribute,
   implicit nodes for plain Markdown.
-- `search_index` in plain, compact and hinted forms; BM25.
-- `resolve_context` computed closure first, then order,
+- `index` in plain, compact and hinted forms; BM25.
+- `resolve`, computed closure first, then order,
   with depth, conditional edges, full and dense levels, role views.
 - Passage-level delivery, session de-duplication of dependencies, and the
   whole-or-partial rule of `read`.
@@ -245,7 +297,7 @@ pip install pytest
 pytest
 ```
 
-41 tests, including randomized checks of the format's two guarantees on 300
+215 tests, including randomized checks of the format's two guarantees on 300
 generated documents each: the resolver returns exactly the depth-bounded
 dependency closure in prerequisite order and what a role
 receives is unchanged when everything outside its view is deleted.
