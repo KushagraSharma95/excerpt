@@ -309,6 +309,15 @@ def test_session_stubs_what_it_has_sent():
     assert "python -m venv" in session.resolve(["install"]).text  # asked for by id: sent again
 
 
+def test_session_does_not_count_a_node_sent_in_part():
+    session = Session(DOC)
+    assert session.resolve(["install"], level="dense").delivered == [
+        "concept-virtualenv", "install"]
+    assert session.delivered == {"concept-virtualenv"}
+    later = session.resolve(["configure"])
+    assert later.stubbed == ["concept-virtualenv"] and "python -m venv" in later.text
+
+
 def test_session_hands_its_memory_to_the_resolver():
     install, deploy = {"ids": ["install"]}, {"ids": ["deploy-prod"]}
     for calls in ([("resolve", install), ("search", {**ASK, "k": 1}), ("resolve", deploy)],

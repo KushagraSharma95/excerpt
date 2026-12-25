@@ -85,6 +85,39 @@ def test_session_stubs_delivered_dependencies():
     assert "python -m venv" in resolve_context(doc, ["install"], known=known).text
 
 
+def test_session_counts_only_nodes_delivered_whole():
+    text = ("::node[id=base]\nApples are red.\n\nBananas are yellow.\n::end\n"
+            "::node[id=top]\nCherries.\n::edges\n->[:requires] base\n::end\n::end\n")
+    doc = parse(text)
+
+    def later(known):
+        return resolve_context(doc, ["top"], known=known)
+
+    for part in ({"level": "dense"}, {"query": "yellow", "passages": 1}):
+        known = set()
+        assert resolve_context(doc, ["base"], known=known, **part).delivered == ["base"]
+        assert known == set()
+        d = later(known)
+        assert d.stubbed == [] and "Apples" in d.text  # sent whole, and so it counts now
+        assert known == {"base", "top"} and later(known).stubbed == ["base"]
+        # A node that was sent whole before stays so when a part of it is sent again.
+        resolve_context(doc, ["base"], known=known, **part)
+        assert later(known).stubbed == ["base"]
+    # `passages` that leave nothing out deliver the whole node.
+    for whole in ({"query": "yellow", "passages": 2}, {"query": "zebra", "passages": 1},
+                  {"passages": 1}):
+        known = set()
+        resolve_context(doc, ["base"], known=known, **whole)
+        assert known == {"base"}
+    # What a node sent in part requires is sent whole.
+    known = set()
+    resolve_context(doc, ["top"], level="dense", known=known)
+    assert known == {"base"}
+    known = set()
+    search(doc, "yellow", k=1, passages=1, known=known)
+    assert known == set()
+
+
 def test_search_and_read():
     doc = example()
     d = search(doc, "permission denied on deploy", k=1)

@@ -166,9 +166,9 @@ deploy")` and gets the matching section instead of the file. The tools:
 
 | Tool | What it does |
 | --- | --- |
-| `excerpt_search(path, query, k?, passages?)` | BM25 picks the `k` best sections (default 4) and returns them with everything they require, prerequisites first. With `passages`, only the best-matching paragraphs of each section; lists, steps, tables and code are never cut. |
+| `excerpt_search(path, query, k?, passages?)` | BM25 picks the `k` best sections (default 4) and returns them with what they require, up to 3 steps away, prerequisites first. With `passages`, only the best-matching passages of each of the `k` sections (best effort): prose is cut at blank lines, and a block typed as list, steps, table or code is kept or left out as a whole. |
 | `excerpt_index(path, query?)` | Call 1 of the two-call protocol: one row per section, `id\|keywords`. Rows ending in `\|*` best match the query. |
-| `excerpt_resolve(path, ids, query?, depth?, level?)` | Call 2: the named sections and their `requires` closure, each after its prerequisites. |
+| `excerpt_resolve(path, ids, query?, depth?, level?)` | Call 2: the named sections and what they require, up to `depth` steps (3 by default), each after its prerequisites. |
 | `excerpt_read(path, query?)` | Whole file when a selective reading would save little, otherwise selective. Says which, and why. |
 
 ## A working example
@@ -287,7 +287,7 @@ Deviations from the format's specification:
 - Plain Markdown read through the server is segmented with the converter's
   rules (finer than top-level sections), since that is the part with
   measured benefit.
-- In a session, any dependency already delivered is stubbed, not only those
+- In a session, any dependency already delivered whole is stubbed, not only those
   marked `skip-if-known`. A section requested by id is always sent in full.
 
 ## Tests
@@ -297,7 +297,7 @@ pip install pytest
 pytest
 ```
 
-215 tests, including randomized checks of the format's two guarantees on 300
+325 tests, including randomized checks of the format's two guarantees on 300
 generated documents each: the resolver returns exactly the depth-bounded
 dependency closure in prerequisite order and what a role
 receives is unchanged when everything outside its view is deleted.

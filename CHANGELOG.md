@@ -40,6 +40,18 @@ What a version number promises is in [docs/api.md](docs/api.md#stability).
 - BM25 adds up the terms of a query in a fixed order. Before, scores could
   differ in the last digits from one process to the next, and with them the
   order of nodes that match equally well.
+- The MCP server no longer stops on a request it cannot use. An argument of a
+  wrong type, outside the limits of the tool's schema or not among its choices
+  gives a tool error that names it, malformed parameters give the JSON-RPC
+  error -32602, and any other failure -32603. Numbers written as strings and
+  numbers outside the limits, which were accepted before, are now errors.
+- A byte order mark at the start of a UTF-8 file no longer hides the first
+  heading or tag, in `load`, the command and the server.
+- `validate` no longer raises `RecursionError` on a long chain of `requires`.
+- A heading with a long run of spaces, and a document with thousands of
+  sections of the same name, no longer take seconds to minutes to load.
+- In a session, a node sent only in part, at the `dense` level or cut by
+  `passages`, is no longer replaced by a stub when a later node requires it.
 
 ## [0.1.0] - 2026-12-12
 

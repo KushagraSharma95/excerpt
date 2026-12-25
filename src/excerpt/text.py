@@ -7,7 +7,7 @@ from collections import Counter
 from typing import Dict, List, Optional, Sequence, Tuple
 
 _FENCE_RE = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})(.*)$")
-_ATX_RE = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
+_ATX_RE = re.compile(r"^ {0,3}(#{1,6})(?:[ \t](.*))?$")
 _SETEXT_RE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 _TERM_RE = re.compile(r"[a-z0-9]+")
 
@@ -54,7 +54,13 @@ def atx_heading(line: str) -> Optional[Tuple[int, str]]:
     m = _ATX_RE.match(line)
     if not m:
         return None
-    return len(m.group(1)), (m.group(2) or "").strip()
+    # The closing #s are removed here and not by the pattern, which would
+    # backtrack over every run of spaces in the line.
+    text = (m.group(2) or "").strip(" \t")
+    body = text.rstrip("#")
+    if body != text and body.endswith((" ", "\t")):
+        text = body
+    return len(m.group(1)), text.strip()
 
 
 def setext_underline(line: str) -> Optional[int]:

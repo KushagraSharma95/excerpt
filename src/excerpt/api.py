@@ -6,6 +6,7 @@ a new session, so the functions keep no state.
 """
 from __future__ import annotations
 
+import codecs
 import os
 import reprlib
 from collections.abc import Sequence
@@ -53,8 +54,8 @@ def load(path: Union[str, os.PathLike[str]], *, encoding: str = "utf-8") -> Docu
 
     Args:
         path: The file, as a str or an `os.PathLike`.
-        encoding: The text encoding of the file. "utf-8-sig" also skips a
-            leading byte order mark, which would hide the first heading.
+        encoding: The text encoding of the file. In UTF-8 a leading byte order
+            mark is skipped, since it would hide the first heading.
 
     Returns:
         The `Document` to pass to the other functions.
@@ -72,14 +73,17 @@ def load(path: Union[str, os.PathLike[str]], *, encoding: str = "utf-8") -> Docu
     _check(isinstance(path, (str, os.PathLike)), TypeError,
            "path", "be a str or os.PathLike", path)
     _check(isinstance(encoding, str), TypeError, "encoding", "be a str", encoding)
-    return loads(Path(path).read_text(encoding=encoding))
+    text = Path(path).read_text(encoding=encoding)
+    if text.startswith("\ufeff") and codecs.lookup(encoding).name == "utf-8":
+        text = text[1:]
+    return loads(text)
 
 
 def loads(text: str) -> Document:
     """Read Markdown or .exc text into a document, as `load` does for a file.
 
-    The one difference: reading a file turns every line ending into a newline,
-    so a carriage return alone ends a line in a file but not in `text`.
+    Two things that reading a file does are not done to `text`: a leading byte
+    order mark is not skipped, and a carriage return alone does not end a line.
 
     Args:
         text: The text of the document.
@@ -250,7 +254,7 @@ class Session:
     A node that was sent before and is now only required by another one is
     replaced by a one-line stub and listed in `Delivery.stubbed`. A node that
     a query selects or that is requested by id is always sent. A node sent in
-    part, at the "dense" level or cut by `passages`, counts as sent.
+    part, at the "dense" level or cut by `passages`, does not count as sent.
 
     `Delivery.text` is laid out for a model to read and is not a stable format.
 
@@ -293,7 +297,7 @@ class Session:
 
     @property
     def delivered(self) -> FrozenSet[str]:
-        """The ids sent so far, as a copy that later calls do not change."""
+        """The ids sent whole so far, as a copy that later calls do not change."""
         return frozenset(self._sent)
 
     def reset(self) -> None:

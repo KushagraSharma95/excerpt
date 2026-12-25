@@ -77,7 +77,7 @@ def main(argv=None) -> int:
     a = p.parse_args(argv)
 
     if a.cmd == "transpile":
-        src = Path(a.file).read_text(encoding="utf-8")
+        src = Path(a.file).read_text(encoding="utf-8-sig")
         doc = transpile(src)
         text = serialize(doc, regenerate_index=True)
         fid = fidelity(src, parse(text))
@@ -93,14 +93,14 @@ def main(argv=None) -> int:
                          f"{'exact' if fid.exact else 'not exact'}\n")
         return 0
     if a.cmd == "render":
-        _write(render(parse(Path(a.file).read_text(encoding="utf-8"))), a.output)
+        _write(render(parse(Path(a.file).read_text(encoding="utf-8-sig"))), a.output)
         return 0
     if a.cmd == "fmt":
-        doc = parse(Path(a.file).read_text(encoding="utf-8"))
+        doc = parse(Path(a.file).read_text(encoding="utf-8-sig"))
         _write(serialize(doc, regenerate_index=True), a.output or a.file)
         return 0
     if a.cmd == "validate":
-        diags = validate(parse(Path(a.file).read_text(encoding="utf-8")))
+        diags = validate(parse(Path(a.file).read_text(encoding="utf-8-sig")))
         for sev, code, msg in diags:
             print(f"{sev} {code}: {msg}")
         errors = sum(1 for d in diags if d[0] == "error")

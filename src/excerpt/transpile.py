@@ -211,18 +211,19 @@ def transpile(markdown: str, tau_max: int = TAU_MAX, keywords: bool = True) -> D
         lines.pop()
 
     doc = Document(meta=["generator: excerpt-transpile", "verbatim: true"])
-    used: Dict[str, int] = {}
+    used: Dict[str, int] = {}  # id -> the first number to try after it
 
     def claim(base: str, parent: Optional[_Section]) -> str:
         cand = base
         if cand in used and parent is not None and parent.id:
             cand = f"{parent.id}-{base}"
         if cand in used:
-            k = 2
+            k = used[cand]
             while f"{cand}-{k}" in used:
                 k += 1
+            used[cand] = k + 1  # ids are never given back, so lower numbers stay taken
             cand = f"{cand}-{k}"
-        used[cand] = 1
+        used[cand] = 2
         return cand
 
     # Front matter becomes a meta node that holds it verbatim.
