@@ -70,7 +70,14 @@ Code was started in.
 
 ### Any MCP-capable CLI, server only
 
-Install the package, which provides the `excerpt` and `excerpt-mcp` commands:
+Install the package, which provides the `excerpt` and `excerpt-mcp` commands.
+The package on PyPI is `excerpt-md`; the import is `excerpt`.
+
+```sh
+pip install excerpt-md
+```
+
+Or install the current state of this repository:
 
 ```sh
 pip install git+https://github.com/KushagraSharma95/excerpt
@@ -92,8 +99,14 @@ gemini mcp add excerpt -- excerpt-mcp
 Without installing, with [uv](https://docs.astral.sh/uv/):
 
 ```sh
+# From PyPI
+claude mcp add excerpt -- uvx --from excerpt-md excerpt-mcp
+
+# From this repository
 claude mcp add excerpt -- uvx --from git+https://github.com/KushagraSharma95/excerpt excerpt-mcp
 ```
+
+In another CLI, register the command `uvx --from excerpt-md excerpt-mcp`.
 
 Server options (flags or environment variables):
 
@@ -288,7 +301,8 @@ Deviations from the format's specification:
   rules (finer than top-level sections), since that is the part with
   measured benefit.
 - In a session, any dependency already delivered whole is stubbed, not only those
-  marked `skip-if-known`. A section requested by id is always sent in full.
+  marked `skip-if-known`. A section requested by id is always sent again,
+  in full unless the call asks for the `dense` level.
 
 ## Tests
 
@@ -297,7 +311,7 @@ pip install pytest
 pytest
 ```
 
-325 tests, including randomized checks of the format's two guarantees on 300
+396 tests, including randomized checks of the format's two guarantees on 300
 generated documents each: the resolver returns exactly the depth-bounded
 dependency closure in prerequisite order and what a role
 receives is unchanged when everything outside its view is deleted.
@@ -314,7 +328,8 @@ identical.
   `::route` text steer what an agent reads, and warnings are always
   delivered, which makes them a channel for prompt injection.
 - The server only reads. It never executes anything named in a document,
-  and it refuses paths outside its root, including through symlinks.
+  and it refuses a path that resolves, with symlinks followed, to a place
+  outside its root.
 
 ## License
 

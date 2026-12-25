@@ -3,7 +3,7 @@ requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "excerpt"
+name = "excerpt-md"
 dynamic = ["version"]
 description = "Excerpt: selective reading of Markdown and .exc documents for LLM agents, as a library, CLI and MCP server"
 readme = "README.md"

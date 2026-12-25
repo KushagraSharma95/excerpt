@@ -2,6 +2,7 @@
 what the resolver returns."""
 import inspect
 import math
+import sys
 from fractions import Fraction
 from operator import attrgetter
 from pathlib import Path
@@ -95,6 +96,15 @@ def test_load_encoding_and_file_errors(tmp_path):
     for encoding in (None, 8, b"utf-8"):
         with pytest.raises(TypeError, match="^encoding must be a str, got "):
             excerpt.load(path, encoding=encoding)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 10), reason="the name is new in Python 3.10")
+def test_load_in_the_encoding_of_the_locale(tmp_path):
+    path = tmp_path / "doc.md"
+    path.write_bytes(b"\xef\xbb\xbf# Title\n")
+    text = path.read_text(encoding="locale")
+    doc = excerpt.load(path, encoding="locale")
+    assert doc == excerpt.loads(text[1:] if text[0] == "\ufeff" else text)
 
 
 def test_loads_keeps_a_byte_order_mark():

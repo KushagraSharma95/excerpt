@@ -140,6 +140,18 @@ def test_passages_cut_prose_only():
     assert "Apples" in whole and "1. one" in whole  # nothing matched: whole node
 
 
+def test_passages_never_cut_a_node_that_is_only_required():
+    doc = parse("::node[id=base]\nApples are red.\n\nBananas are yellow.\n\nCherries.\n::end\n"
+                "::node[id=top]\nYellow paint.\n\nGreen paint.\n::edges\n->[:requires] base\n"
+                "::end\n::end\n")
+    for d in (resolve_context(doc, ["top"], query="yellow paint", passages=1),
+              search(doc, "yellow paint", k=1, passages=1)):
+        assert d.delivered == ["base", "top"]
+        base, top = d.text.split("--- node: top")
+        assert "Apples" in base and "Cherries" in base and "omitted" not in base
+        assert "Green" not in top and "omitted" in top
+
+
 def test_closure_is_computed_before_order():
     # a -> b -> c -> d and a -> c. With depth 2, d is at distance 2 through the
     # short path; a depth-first search that reaches c first at the limit loses d.

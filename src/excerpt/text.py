@@ -4,12 +4,26 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 _FENCE_RE = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})(.*)$")
 _ATX_RE = re.compile(r"^ {0,3}(#{1,6})(?:[ \t](.*))?$")
 _SETEXT_RE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 _TERM_RE = re.compile(r"[a-z0-9]+")
+
+
+def drop_mark(text: str) -> str:
+    """The text of a UTF-8 file without the byte order mark at its start.
+
+    Used in place of the codec utf-8-sig, which takes a file that is only a
+    part of a mark for an empty one.
+    """
+    return text[1:] if text.startswith("\ufeff") else text
+
+
+def read_utf8(path) -> str:
+    return drop_mark(Path(path).read_text(encoding="utf-8"))
 
 
 def fence_open(line: str) -> Optional[Tuple[str, int]]:

@@ -17,6 +17,7 @@ from typing import FrozenSet, Optional, Set, Tuple, Type, Union
 from . import resolver
 from .model import Document
 from .resolver import DEFAULT_DEPTH, DEFAULT_HINTS, DEFAULT_K, DEFAULT_THETA, Delivery
+from .text import drop_mark
 
 
 # ---------------------------------------------------------------- checks
@@ -73,10 +74,10 @@ def load(path: Union[str, os.PathLike[str]], *, encoding: str = "utf-8") -> Docu
     _check(isinstance(path, (str, os.PathLike)), TypeError,
            "path", "be a str or os.PathLike", path)
     _check(isinstance(encoding, str), TypeError, "encoding", "be a str", encoding)
-    text = Path(path).read_text(encoding=encoding)
-    if text.startswith("\ufeff") and codecs.lookup(encoding).name == "utf-8":
-        text = text[1:]
-    return loads(text)
+    with Path(path).open(encoding=encoding) as f:
+        text = f.read()
+        used = f.encoding  # not `encoding`, which can be "locale", the name of no codec
+    return loads(drop_mark(text) if codecs.lookup(used).name == "utf-8" else text)
 
 
 def loads(text: str) -> Document:
@@ -254,7 +255,8 @@ class Session:
     A node that was sent before and is now only required by another one is
     replaced by a one-line stub and listed in `Delivery.stubbed`. A node that
     a query selects or that is requested by id is always sent. A node sent in
-    part, at the "dense" level or cut by `passages`, does not count as sent.
+    part, at the "dense" level or cut by `passages`, does not count as sent: a
+    later call that only requires it sends it whole.
 
     `Delivery.text` is laid out for a model to read and is not a stable format.
 

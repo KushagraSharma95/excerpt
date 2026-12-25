@@ -8,12 +8,11 @@ term statistics are always computed from the visible nodes.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from .model import ALWAYS_BLOCKS, NEVER_BLOCKS, Block, Document, Node
 from .parser import parse
-from .text import BM25, atx_heading, estimate_tokens, fence_mask, terms
+from .text import BM25, atx_heading, estimate_tokens, fence_mask, read_utf8, terms
 from .transpile import render_block, transpile
 
 DEFAULT_DEPTH = 3
@@ -36,7 +35,7 @@ def load_text(text: str) -> Document:
 
 
 def load(path) -> Document:
-    return load_text(Path(path).read_text(encoding="utf-8-sig"))
+    return load_text(read_utf8(path))
 
 
 # ---------------------------------------------------------------- index
@@ -110,11 +109,13 @@ def resolve(doc: Document, ids: Sequence[str], role: Optional[str] = None,
     adj = requirement_graph(doc, role, query)
     roots: List[str] = []
     missing: List[str] = []
+    unknown: Set[str] = set()  # what `missing` holds
     dist: Dict[str, int] = {}
     queue: List[str] = []
     for i in ids:
         if i not in adj:
-            if i not in missing:
+            if i not in unknown:
+                unknown.add(i)
                 missing.append(i)
         elif i not in dist:
             dist[i] = 0

@@ -26,8 +26,11 @@ _UL = re.compile(r"^ {0,3}[-*+](\s|$)")
 _HR = re.compile(r"^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$")
 _QUOTE = re.compile(r"^ {0,3}>")
 _ALERT = re.compile(r"^ {0,3}>\s*\[!(\w+)\]", re.I)
-_TABLE_DELIM = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
-_ANCHOR = re.compile(r"\]\(#([^)\s]+)\)")
+# These two are written so that a long line takes no more than linear time. In the
+# first, no two runs of spaces stand next to each other. The second also takes a link
+# without its closing parenthesis, and so does not search the same text again.
+_TABLE_DELIM = re.compile(r"^\s*(?:\|\s*)?:?-+:?\s*(?:\|\s*:?-+:?\s*)*(?:\|\s*)?$")
+_ANCHOR = re.compile(r"\]\(#([^)\s]+)(\)?)")
 _WORD = re.compile(r"[a-z0-9](?:[a-z0-9_.+-]*[a-z0-9+])?")
 _WARN = ("WARNING", "CAUTION", "DANGER", "IMPORTANT")
 _NOTE = ("NOTE", "TIP", "INFO")
@@ -296,8 +299,8 @@ def transpile(markdown: str, tau_max: int = TAU_MAX, keywords: bool = True) -> D
         for line, fenced in zip(sec.lines, m):
             if fenced:
                 continue
-            for a in _ANCHOR.findall(line):
-                target = anchors.get(a.lower())
+            for a, closed in _ANCHOR.findall(line):
+                target = anchors.get(a.lower()) if closed else None
                 if target and target != sec.id and target not in seen:
                     seen.add(target)
                     edges.append(f"  ->[:see-also] {target}")

@@ -1,7 +1,9 @@
 # Python API
 
 This page describes every name that the `excerpt` package exports. Import them
-from the top level; submodules are internal (see [Stability](#stability)).
+from the top level; submodules are internal (see [Stability](#stability)). The
+package on PyPI is `excerpt-md` (`pip install excerpt-md`); the import is
+`excerpt`.
 
 A document is a list of *nodes*: the sections of a Markdown file, or the nodes
 that an `.exc` file declares. Each node has an id, such as `deploying`. A node
@@ -264,8 +266,8 @@ functions above keep no state; a session has the same four as methods, without
 A node that was sent before and is now only required by another one is replaced
 by a one-line stub and listed in `Delivery.stubbed`. A node that a query
 selects or that is requested by id is always sent. A node sent in part, at the
-`"dense"` level or cut by `passages`, does not count as sent: if a later one
-requires it, it is sent whole.
+`"dense"` level or cut by `passages`, does not count as sent: a later call that
+delivers it only because another node requires it sends it whole.
 
 | Parameter | Meaning |
 | --- | --- |
@@ -381,6 +383,11 @@ print([block.kind for block in node.blocks])
 
 For converting, writing and checking `.exc` files. The `excerpt` command does
 the same from the shell. These functions do not check their arguments.
+
+A byte order mark at the start of a file is dropped when the file is read, by
+`load` as by the command, and is not written back: the output of `excerpt
+transpile`, `excerpt render` and `excerpt fmt` has none, also where `fmt`
+rewrites the file itself.
 
 | Function | Meaning |
 | --- | --- |
