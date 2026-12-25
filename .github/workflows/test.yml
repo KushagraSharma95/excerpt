@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
-  workflow_call:  # publish.yml runs these jobs before a release
+  workflow_call:  # for publish.yml, which will run these jobs after 0.2.0 is released
   workflow_dispatch:
 
 permissions:

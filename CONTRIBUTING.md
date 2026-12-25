@@ -14,6 +14,7 @@ pre-commit install
 After this, `git commit` runs the hooks on the files you changed, and `git push`
 runs them again together with the tests. Keep the virtual environment active when
 you push. The first run is slow, because it downloads and builds the tools.
+The hooks need Python 3.11 or newer. The library itself supports 3.9.
 
 This command runs every check on all files, the tests included:
 
@@ -27,7 +28,7 @@ The hooks are common open-source tools. `.pre-commit-config.yaml` lists them.
 
 | Hook | What it finds |
 | --- | --- |
-| `trailing-whitespace`, `end-of-file-fixer`, `mixed-line-ending` | Spaces at the end of a line, a missing last newline, mixed line endings. These hooks correct the file. Add it again and commit. |
+| `trailing-whitespace`, `end-of-file-fixer`, `mixed-line-ending` | Spaces at the end of a line, a missing last newline, line endings other than LF. These hooks correct the file. Add it again and commit. |
 | `check-yaml`, `check-toml`, `check-json` | Files that cannot be parsed. |
 | `check-merge-conflict`, `check-case-conflict` | Conflict markers, and names that differ only in case. |
 | `check-added-large-files` | Files over 500 KB. |
@@ -36,12 +37,17 @@ The hooks are common open-source tools. `.pre-commit-config.yaml` lists them.
 | `detect-private-key`, `gitleaks` | Private keys, passwords and tokens. Before a push, `gitleaks` reads every commit of the branch. |
 | `ruff-check` | Likely bugs, unused code, import order, long lines and missing docstrings. |
 | `codespell` | Common spelling mistakes. |
-| `actionlint`, `zizmor` | Errors and security problems in the workflows. |
+| `actionlint`, `zizmor` | Errors and security problems in the workflows. `actionlint` checks the shell code of `run:` steps only when `shellcheck` is installed. CI has it. `zizmor` skips `publish.yml` until 0.2.0 is released. |
 | `pytest` | Failing tests. It runs before a push only. |
 
 If `gitleaks` reports something that is not a secret, add the fingerprint that it
-prints to `.gitleaksignore`. If it is a real secret, revoke it. Deleting it in a later
-commit is not enough, because it stays in the history.
+prints to `.gitleaksignore`, but without the commit id at the start: `file:rule:line`.
+A squash or rebase merge changes commit ids. If it is a real secret, revoke it. Deleting
+it in a later commit is not enough, because it stays in the history.
+
+`zizmor` runs offline, so it cannot tell whether a pinned action is the version that its
+comment names. When a pin changes, the reviewer compares it with the output of
+`git ls-remote --tags https://github.com/<owner>/<repo>`.
 
 ## Style
 
@@ -108,8 +114,10 @@ repository's settings, under Rules.
    `CHANGELOG.md`: `## [X.Y.Z] - YYYY-MM-DD`. The tests fail if the versions differ.
 2. After the merge, tag that commit on `main` with `vX.Y.Z` and push the tag.
 
-The tag starts `publish.yml`. It runs `test.yml` again, compares the tag with the version
-and the changelog, and builds the package. Then it publishes to PyPI by trusted
-publishing, which needs no stored token, and creates the GitHub Release with the built
-files and this version's section of the changelog. PyPI knows the workflow by the file
-name `publish.yml` and the environment `pypi`, so do not rename them.
+The tag starts `publish.yml`. It runs the tests on Python 3.9 and 3.15, compares the tag
+with the version and the changelog, and builds the package. Then it publishes to PyPI by
+trusted publishing, which needs no stored token. PyPI knows the workflow by the file name
+`publish.yml` and the environment `pypi`, so do not rename them.
+
+If a run fails after the upload to PyPI, use "Re-run failed jobs", never "Re-run all jobs".
+The second one builds the files again. They differ, and PyPI refuses them.
