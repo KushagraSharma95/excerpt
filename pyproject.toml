@@ -36,6 +36,7 @@ Changelog = "https://github.com/KushagraSharma95/excerpt/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
+dev = ["pytest>=7", "pre-commit>=4"]
 
 [project.scripts]
 excerpt = "excerpt.cli:main"
@@ -52,3 +53,35 @@ excerpt = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+# Google's Python style guide says 80. The code was written to 100, and several modules
+# cannot be reformatted, so 100 is the limit that is enforced.
+line-length = 100
+target-version = "py39"
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+# The rules that each file broke when ruff was added, and no others. A new file gets every
+# rule, so do not add an entry for one. Remove a code when its file no longer breaks the rule.
+[tool.ruff.lint.per-file-ignores]
+"src/excerpt/api.py" = ["D107", "I001"]
+"src/excerpt/cli.py" = ["D103", "E741", "I001"]
+"src/excerpt/mcp_server.py" = ["D101", "D102", "D103", "D107", "I001"]
+"src/excerpt/model.py" = ["D101", "D102"]
+"src/excerpt/parser.py" = ["D103", "E741", "I001"]
+"src/excerpt/resolver.py" = ["D101", "D103", "D415", "E741", "F401"]
+"src/excerpt/text.py" = ["D102", "D103", "D107"]
+"src/excerpt/transpile.py" = ["D101", "D103", "E741", "I001"]
+"src/excerpt/validate.py" = ["D103"]
+"tests/**" = ["D"]  # tests need no docstrings
+"tests/test_api.py" = ["B023"]
+"tests/test_format.py" = ["E731"]
+"tests/test_mcp_server.py" = ["E741", "F401"]
+"tests/test_resolver.py" = ["I001"]
+"tests/test_transpile.py" = ["E501", "E731"]
