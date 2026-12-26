@@ -8,12 +8,11 @@ term statistics are always computed from the visible nodes.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from .model import ALWAYS_BLOCKS, NEVER_BLOCKS, Block, Document, Node
 from .parser import parse
-from .text import BM25, atx_heading, estimate_tokens, fence_mask, terms
+from .text import BM25, atx_heading, estimate_tokens, fence_mask, read_utf8, terms
 from .transpile import render_block, transpile
 
 DEFAULT_DEPTH = 3
@@ -36,7 +35,7 @@ def load_text(text: str) -> Document:
 
 
 def load(path) -> Document:
-    return load_text(Path(path).read_text(encoding="utf-8"))
+    return load_text(read_utf8(path))
 
 
 # ---------------------------------------------------------------- index
@@ -110,11 +109,13 @@ def resolve(doc: Document, ids: Sequence[str], role: Optional[str] = None,
     adj = requirement_graph(doc, role, query)
     roots: List[str] = []
     missing: List[str] = []
+    unknown: Set[str] = set()  # what `missing` holds
     dist: Dict[str, int] = {}
     queue: List[str] = []
     for i in ids:
         if i not in adj:
-            if i not in missing:
+            if i not in unknown:
+                unknown.add(i)
                 missing.append(i)
         elif i not in dist:
             dist[i] = 0
@@ -187,6 +188,12 @@ def _edge_line(node: Node, visible: Set[str], query: Optional[str]) -> Optional[
 def render_node(node: Node, visible: Set[str], level: str = "full",
                 query: Optional[str] = None, passages: int = 0) -> str:
     """Text delivered for one node at the `full` or `dense` level."""
+    return _render(node, visible, level, query, passages)[0]
+
+
+def _render(node: Node, visible: Set[str], level: str, query: Optional[str],
+            passages: int) -> Tuple[str, bool]:
+    """The text of `render_node`, and whether it is the whole node."""
     if level == "dense":
         out = [f"--- node: {node.id} ({node.type}, dense) ---"]
         kws = node.keywords()
@@ -198,7 +205,7 @@ def render_node(node: Node, visible: Set[str], level: str = "full",
             out += _strip(summ[0].lines)
         for b in node.blocks_of(*ALWAYS_BLOCKS):
             out += _strip(render_block(b))
-        return "\n".join(out)
+        return "\n".join(out), False
 
     # Units: (lines, always_kept). Prose is cut by paragraph; lists,
     # procedures, tables and code are never cut.
@@ -247,7 +254,7 @@ def render_node(node: Node, visible: Set[str], level: str = "full",
         out.append(edge)
     while out and not out[-1].strip():
         out.pop()
-    return "\n".join(out)
+    return "\n".join(out), all(keep)
 
 
 @dataclass
@@ -266,7 +273,8 @@ def resolve_context(doc: Document, ids: Sequence[str], role: Optional[str] = Non
                     passages: int = 0, known: Optional[Set[str]] = None) -> Delivery:
     """Content of the requested nodes and every node they require.
 
-    `known` is the set of identifiers already delivered in this session. A
+    `known` is the set of identifiers already delivered whole in this session;
+    a node sent at the `dense` level or cut by `passages` is not added to it. A
     dependency in it is replaced by a one-line stub; a node requested by
     identifier is always delivered, so a reader can recover lost context.
     An identifier outside the view and one that does not exist are reported
@@ -276,24 +284,28 @@ def resolve_context(doc: Document, ids: Sequence[str], role: Optional[str] = Non
     view = {n.id: n for n in doc.view(role)}
     visible = set(view)
     parts: List[str] = []
+    complete: List[str] = []
     out = Delivery("", missing=missing)
     for i in order:
         node = view[i]
         if dist[i] == 0:
-            parts.append(render_node(node, visible, level, query, passages))
+            text, is_whole = _render(node, visible, level, query, passages)
         elif known is not None and i in known:
             parts.append(f"--- node: {i} (required; already delivered in this session, "
                          "request it by id to get it again) ---")
             out.stubbed.append(i)
             continue
         else:
-            parts.append(render_node(node, visible, dep_level, query, 0))
+            text, is_whole = _render(node, visible, dep_level, query, 0)
+        parts.append(text)
         out.delivered.append(i)
+        if is_whole:
+            complete.append(i)
     if missing:
         parts.append("missing: " + ", ".join(missing))
     out.text = "\n\n".join(parts)
     if known is not None:
-        known.update(out.delivered)
+        known.update(complete)
     return out
 
 

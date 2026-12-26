@@ -26,8 +26,11 @@ _UL = re.compile(r"^ {0,3}[-*+](\s|$)")
 _HR = re.compile(r"^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$")
 _QUOTE = re.compile(r"^ {0,3}>")
 _ALERT = re.compile(r"^ {0,3}>\s*\[!(\w+)\]", re.I)
-_TABLE_DELIM = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
-_ANCHOR = re.compile(r"\]\(#([^)\s]+)\)")
+# These two are written so that a long line takes no more than linear time. In the
+# first, no two runs of spaces stand next to each other. The second also takes a link
+# without its closing parenthesis, and so does not search the same text again.
+_TABLE_DELIM = re.compile(r"^\s*(?:\|\s*)?:?-+:?\s*(?:\|\s*:?-+:?\s*)*(?:\|\s*)?$")
+_ANCHOR = re.compile(r"\]\(#([^)\s]+)(\)?)")
 _WORD = re.compile(r"[a-z0-9](?:[a-z0-9_.+-]*[a-z0-9+])?")
 _WARN = ("WARNING", "CAUTION", "DANGER", "IMPORTANT")
 _NOTE = ("NOTE", "TIP", "INFO")
@@ -211,18 +214,19 @@ def transpile(markdown: str, tau_max: int = TAU_MAX, keywords: bool = True) -> D
         lines.pop()
 
     doc = Document(meta=["generator: excerpt-transpile", "verbatim: true"])
-    used: Dict[str, int] = {}
+    used: Dict[str, int] = {}  # id -> the first number to try after it
 
     def claim(base: str, parent: Optional[_Section]) -> str:
         cand = base
         if cand in used and parent is not None and parent.id:
             cand = f"{parent.id}-{base}"
         if cand in used:
-            k = 2
+            k = used[cand]
             while f"{cand}-{k}" in used:
                 k += 1
+            used[cand] = k + 1  # ids are never given back, so lower numbers stay taken
             cand = f"{cand}-{k}"
-        used[cand] = 1
+        used[cand] = 2
         return cand
 
     # Front matter becomes a meta node that holds it verbatim.
@@ -295,8 +299,8 @@ def transpile(markdown: str, tau_max: int = TAU_MAX, keywords: bool = True) -> D
         for line, fenced in zip(sec.lines, m):
             if fenced:
                 continue
-            for a in _ANCHOR.findall(line):
-                target = anchors.get(a.lower())
+            for a, closed in _ANCHOR.findall(line):
+                target = anchors.get(a.lower()) if closed else None
                 if target and target != sec.id and target not in seen:
                     seen.add(target)
                     edges.append(f"  ->[:see-also] {target}")

@@ -1,11 +1,14 @@
 # Python API
 
 This page describes every name that the `excerpt` package exports. Import them
-from the top level; submodules are internal (see [Stability](#stability)).
+from the top level; submodules are internal (see [Stability](#stability)). The
+package on PyPI is `excerpt-md` (`pip install excerpt-md`); the import is
+`excerpt`.
 
 A document is a list of *nodes*: the sections of a Markdown file, or the nodes
 that an `.exc` file declares. Each node has an id, such as `deploying`. A node
-can *require* others, and a delivery puts those before it.
+can *require* others, and a delivery puts those before it, except inside a
+cycle of `requires`.
 
 | Part | Names |
 | --- | --- |
@@ -47,7 +50,7 @@ The content decides, not the file name.
 | Parameter | Meaning |
 | --- | --- |
 | `path` | The file, as a `str` or an `os.PathLike`. |
-| `encoding` | The text encoding of the file. `"utf-8-sig"` also skips a leading byte order mark, which would hide the first heading. |
+| `encoding` | The text encoding of the file. In UTF-8 a leading byte order mark is skipped, since it would hide the first heading. |
 
 Returns a [`Document`](#document).
 
@@ -70,9 +73,9 @@ print(len(doc.nodes), doc.nodes[2].id)
 loads(text)
 ```
 
-Does the same for text that is already in memory. The one difference is that
-reading a file turns every line ending into a newline, so a carriage return
-alone ends a line in a file but not in `text`.
+Does the same for text that is already in memory. Two things that reading a
+file does are not done to `text`: a leading byte order mark is not skipped, and
+a carriage return alone does not end a line.
 
 | Parameter | Meaning |
 | --- | --- |
@@ -263,8 +266,8 @@ functions above keep no state; a session has the same four as methods, without
 A node that was sent before and is now only required by another one is replaced
 by a one-line stub and listed in `Delivery.stubbed`. A node that a query
 selects or that is requested by id is always sent. A node sent in part, at the
-`"dense"` level or cut by `passages`, counts as sent; request it by id to get
-all of it.
+`"dense"` level or cut by `passages`, does not count as sent: a later call that
+delivers it only because another node requires it sends it whole.
 
 | Parameter | Meaning |
 | --- | --- |
@@ -278,7 +281,7 @@ all of it.
 | `resolve(ids, *, depth=3, query=None, level="full")` | As the function `resolve`. |
 | `read(query=None, *, k=4, theta=0.8, passages=0)` | As the function `read`, and provisional like it. |
 | `doc`, `role` | What the session was made with. Read-only. |
-| `delivered` | The ids sent so far, as a `frozenset`. It is a copy that later calls do not change. |
+| `delivered` | The ids sent whole so far, as a `frozenset`. It is a copy that later calls do not change. |
 | `reset()` | Forgets what was sent. Call it when the model no longer has the earlier text. |
 
 Raises `TypeError` if `doc` is not a `Document` or `role` not a `str` or
@@ -313,7 +316,7 @@ The result of `search`, `resolve` and `read`, a dataclass.
 | `text` | What to give the model. Its layout is for a model to read and is not a stable format; use the other fields in code. |
 | `delivered` | The ids of the nodes whose content is in `text`, in that order. |
 | `missing` | The requested ids that do not exist or that the role does not see. The two are not told apart. |
-| `stubbed` | The required ids that a session had sent before and replaced by a stub. |
+| `stubbed` | The required ids that a session had sent whole before and replaced by a stub. |
 | `whole` | `True` if `read` delivered everything the role sees. |
 | `reason` | `"no match"` if `search` found nothing. For `read`, why it read whole or in part, in words. Otherwise empty. |
 
@@ -380,6 +383,11 @@ print([block.kind for block in node.blocks])
 
 For converting, writing and checking `.exc` files. The `excerpt` command does
 the same from the shell. These functions do not check their arguments.
+
+A byte order mark at the start of a file is dropped when the file is read, by
+`load` as by the command, and is not written back: the output of `excerpt
+transpile`, `excerpt render` and `excerpt fmt` has none, also where `fmt`
+rewrites the file itself.
 
 | Function | Meaning |
 | --- | --- |

@@ -29,14 +29,18 @@ not delivered. So:
 Fast path, one call:
 
 1. `excerpt_search(path, query)` ranks nodes against the question with BM25 and
-   returns the best ones plus every node they require, prerequisites first.
+   returns the best ones plus the nodes they require, up to 3 `requires` steps
+   away, prerequisites first. With `passages`, a selected node is cut to its
+   best-matching passages (best effort): a block typed as list, steps, table or
+   code is kept or left out as a whole.
 
 Two-call protocol, when you want to choose the sections yourself or the
 question words are unlikely to appear in the text:
 
 1. `excerpt_index(path, query)` returns one row per node, `id|keywords`. Rows
    ending in `|*` contain words from the query: a strong hint, not proof.
-2. `excerpt_resolve(path, ids)` returns those nodes and what they require.
+2. `excerpt_resolve(path, ids)` returns those nodes and what they require, up to
+   `depth` steps (3 by default).
 
 Rules:
 
