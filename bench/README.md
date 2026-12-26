@@ -1380,6 +1380,7 @@ tokens, gets no price and sets the flag `unpriced_call`.
 | `predict` | the predicted session costs of a plan and their manifest; `--allow-other-instructions` takes parameters of another instruction variant than the plan's (see below) |
 | `analyse` | the study's measures from export files, the plan and its predictions (see below) |
 | `picks` | what the same records say beyond the measures, all of it chosen after the sessions ran and without bars: a constant guess against the predictions, picks of one arm per question, the offline size rule replayed with the session costs, the cost formulas with more context (see below) |
+| `review` | further numbers from the same records, without bars: what the two starts cost in cents, in calls, in seconds and from a cold cache, the answers by what the first read held, second searches, the recorded calls priced again with more context, the order of the plan; a review of the draft write-up first computed numbers of this kind on 25 December 2026, and the command was added on 26 December 2026 (see below) |
 
 ```
 PYTHONPATH=bench:src python3 -m excerptbench cc init-config --claude /opt/homebrew/bin/claude --session-cwd ~/cc-sessions --model haiku --out cc.json
@@ -1619,6 +1620,7 @@ PYTHONPATH=bench:src python3 -m excerptbench cc run --config cc.json --plan stud
 PYTHONPATH=bench:src python3 -m excerptbench cc export --run-dir runs/main --out study/main.jsonl
 PYTHONPATH=bench:src python3 -m excerptbench cc analyse --export study/main.jsonl --plan study/main.plan --predictions study/predictions --out study/analysis
 PYTHONPATH=bench:src python3 -m excerptbench cc picks --export study/main.jsonl --plan study/main.plan --predictions study/predictions --params study/params.json --calibration confirm_summary.json --out study/picks
+PYTHONPATH=bench:src python3 -m excerptbench cc review --export study/main.jsonl --plan study/main.plan --predictions study/predictions --out study/review
 ```
 
 An exploratory plan with the instructions `urged` gets its predictions before it
@@ -1633,9 +1635,9 @@ PYTHONPATH=bench:src python3 -m excerptbench cc export --run-dir runs/explorator
 PYTHONPATH=bench:src python3 -m excerptbench cc analyse --export study/exploratory.jsonl --plan study/exploratory.plan --predictions study/exploratory-predictions --out study/exploratory-analysis
 ```
 
-The seeds, sizes and ceilings above are examples. `params`, `analyse` and `picks`
-refuse a record whose `agent` is not `claude` unless `--allow-stand-in` is given (for
-tests).
+The seeds, sizes and ceilings above are examples. `params`, `analyse`, `picks` and
+`review` refuse a record whose `agent` is not `claude` unless `--allow-stand-in` is
+given (for tests).
 
 **The offline table.** `offline-rows --rows FILE --out FILE` reads the offline
 stage's rows (`confirm_rows.jsonl`, one row per question, reader and query variant)
@@ -1720,8 +1722,8 @@ check, before anything is written, for every plan with a `source` key.
 **Which sessions count.** A session is usable when its status is one of
 `runner.FINAL`: `ok`, `no_final_line`, `max_turns` or `budget`. Sessions of any other
 status (`error`, `timeout`, `guard`, `interrupted`, `record_error`) are counted by
-status and arm, never dropped silently. `params`, `analyse` and `picks` merge their
-export files by (qid, arm): the same record twice counts once, and two different
+status and arm, never dropped silently. `params`, `analyse`, `picks` and `review` merge
+their export files by (qid, arm): the same record twice counts once, and two different
 records of one (qid, arm) are an error. Every record must have the shape of an export
 line, the keys it lacks aside: `calls`, `n`, `reads`, `num_turns`, `side` and the entries of
 `tool_tokens` are counts (non-negative integers); `units`, `usd` and `wall_s` are
@@ -1844,9 +1846,9 @@ of the plan and none for any other question. The manifest must have both
 before the preflight and before anything is written, and `run_start` records the
 SHA-256 of the manifest file. A run is resumed only with the predictions it started
 with (the same manifest SHA-256, see "Run directory"), and every exported session
-carries that SHA-256 as `manifest_sha256`. `analyse` and `picks` measure a main or
-secondary plan only from export records that carry the SHA-256 of the manifest they
-are given (below). `check-plan --predictions` makes the same checks of the
+carries that SHA-256 as `manifest_sha256`. `analyse`, `picks` and `review` measure a
+main or secondary plan only from export records that carry the SHA-256 of the manifest
+they are given (below). `check-plan --predictions` makes the same checks of the
 predictions as `run`.
 
 **The utilization ceiling.** `run --stop-at-utilization U`, with 0 < U <= 1. After
@@ -2122,6 +2124,165 @@ forecast, one sentence gives the measured mean cost per pair of `always whole` a
 command prints three lines: both files with their SHA-256, the complete pairs with
 how many pairs the best constant guess, M and C get right, and the mean measured cost
 per pair of always `whole`, always `nodes`, the size rule and hindsight.
+
+**Review.** `review --export FILE [FILE ...] --plan PLAN [--predictions DIR] --out
+DIR [--context N [N ...]] [--first N] [--samples PLAN [PLAN ...]] [--parts N]
+[--resamples 10000] [--seed 20261215] [--allow-stand-in]`. On 25 December 2026 a
+review of the draft write-up first computed further descriptive numbers from the same
+records; the command `review`, added on 26 December 2026, computes numbers of this
+kind: what the two starts cost in cents, in calls, in seconds and from a cold cache,
+the answers by what the first read held, what a second search sends again, what the
+recorded calls would cost with more context, and how the sessions ended in the order
+of the plan. Nothing in it has a bar or a verdict, and all of it was chosen after the
+sessions ran and their results were known; its report says so in its opening.
+
+`--export`, `--plan`, `--resamples`, `--seed` and `--allow-stand-in` are those of
+`analyse`. `--context` takes the same numbers as that of `picks`, by default 0, 20000,
+50000, 100000 and 150000: each must be a non-negative integer of at most 15 digits,
+and none may be given twice. (`picks` also checks them against its parameters file,
+which `review` does not have.) `--predictions` is that of `analyse` too, but only a
+main or secondary plan needs it; with a plan of another kind the predictions are used
+when they are given. Without them, the numbers that rest on the offline judgement of a
+question (`hit` of its prediction) are null, and the report leaves them out:
+`offline_misses`, `rates` and `expected` of `order.first`, and `main` of
+`order.calls_priced`. `--first N` compares the complete pairs among the first N
+questions of the plan with the other complete pairs. `--samples` names plans whose
+questions should be the first ones of this plan; without `--first`, N is their number
+of questions. `--parts` is the number of parts the plan's order is cut into (default
+10). `--first` and `--parts` take positive integers.
+
+Besides the refusals of `analyse`, the command refuses (exit 2, one line, nothing
+written) when `--out` exists and is not a directory, and when `review.json` or
+`review.md` exists in it (both checked as `picks` does); when a main or secondary plan
+comes without `--predictions`, because such a plan is measured only against the
+predictions its sessions ran with; when a context is given twice; when a plan of
+`--samples` cannot be read or is not a valid plan (the line names its file); when the
+plans of `--samples` have different numbers of questions, or another number than
+`--first`; when N is above the number of the plan's questions; when no pair is
+complete; and when the calls of a session of the complete pairs, priced again with the
+profile of the plan's model, do not give its measured cost: the exact price, converted
+to a float, must be equal to it, without a tolerance. `checks.repriced_sessions` is
+the number of these sessions, two for each complete pair (a session without `units` is
+one of them, though its measured cost is the price of its calls).
+
+The pairs are the complete pairs of `analyse`, in the plan's order of questions; a
+session's cost is its measured cost, and its score is that of B4, times 100. In units,
+w is the price of a token written to the cache for five minutes, and r that of a token
+read from it. `nodes_over_whole` is always the sum of the costs of the `nodes`
+sessions over the sum of those of the `whole` sessions, minus 1 (`ratio`), with the
+`interval` that `picks` gives a ratio (both null when the `whole` costs sum to 0). The
+`interval` of a mean or of a share is `Bootstrap.mean_ci`. Every set of pairs has its
+own resampling plan, `stats.Bootstrap` over the documents of its pairs in the plan's
+order, as the subsets of B4 have.
+
+- `pairs`: `planned`, the number of the plan's questions, the `complete` pairs, and
+  the `documents` among the complete pairs.
+- `cost`: `mean_whole` and `mean_nodes`, the mean cost of a session of each arm, and
+  `nodes_over_whole`. `difference`: the mean of `whole` minus that of `nodes`, in
+  `units` and in US `cents` at the profile's list price, taken before any rounding.
+  `dearer`: the `pairs` whose `nodes` session cost strictly more than the `whole`
+  session, their `share` of all pairs with its `interval`, the `ties` (two equal
+  costs), and `median_ratio`, the median of `nodes` cost over `whole` cost among the
+  dearer pairs; a dearer pair whose `whole` session cost 0 has no such ratio and is
+  counted as `left_out`, and without any ratio the median is null. `calls` and
+  `seconds`: the mean number of calls and the mean `wall_s` of a session of each arm
+  (`whole`, `nodes`), and `difference`, `nodes` minus `whole`; `seconds` is null when a
+  session of the pairs has no `wall_s`. `cold_start`: almost every session of the study
+  found its fixed prompt in the cache. Its `nodes_over_whole` prices every session as if
+  its first call had written the tokens that it read from the cache: the calls are
+  priced again with the cache reads of the first call moved to its five-minute cache
+  writes. The prompt of that call keeps its size and so its price tier; a session whose
+  first call read nothing, or that made no call, costs what it cost. The other three
+  numbers describe the usual case, over the sessions of both arms (one without calls
+  does not count): `prefix` is the number of tokens that the first call of a session
+  most often read from the cache (the larger number on a tie), `sessions` how many
+  sessions read exactly that many, and `extra` = (w - r) * `prefix` what a session that
+  writes them instead pays more, in units at the base prices; it is added to nothing.
+  `cold_start` is null when no session made a call.
+- `answers`: for a set of pairs, its size (`pairs`), `mean_whole` and `mean_nodes`,
+  the mean score of each arm, and `difference`, the mean of `nodes` minus `whole`,
+  with its `interval`, as in B4; an empty set has the size 0 and null for the rest.
+  The sets are `all` pairs; the pairs of each size stratum that occurs among them
+  (`by_stratum`, the stratum as text, "None" for a null one); and the pairs by the
+  `nodes` session's own first read (`by_first_read`), judged as in B3: it held the
+  evidence (`held`), it missed it (`missed`), it missed it and the session had the
+  whole file by the end (`missed_whole_by_end`), and it missed it and the session had
+  not (`missed_not_whole_by_end`). `by_first_read.no_judgement` counts the pairs that
+  enter neither rate of B3.
+- `repeats`: `second_search` counts the `nodes` `sessions` with two or more
+  `read_file`, and how many of them had the whole file by the end (`whole_by_end`) and
+  how many had not (`not_whole_by_end`). A further `read_file` searches the file again
+  and can send a section a second time. The surplus of a session is the sum of its
+  `tool_tokens` minus the first of the `tool_tokens` of the `whole` session of the
+  same question. That first result is not the bare file: it is the whole file under
+  one line that names it. A session has no surplus when one of these numbers is
+  missing: when it has fewer `tool_tokens` than `tools` or a null among them, or when
+  the `whole` session has no first entry or a null one (its later entries do not
+  matter). `surplus` describes the sessions with a second search that had the whole
+  file by the end, and `comparison` those whose tools are exactly
+  `read_file,read_more`, which send every section once. In each, `sessions` counts
+  every session of the group and `left_out` those of them without a surplus;
+  `minimum`, `median`, `maximum` and `total` are the smallest surplus, the median, the
+  largest and the sum over the others (of no session the total is 0 and the other
+  three are null). `priced` is w times (the total of `surplus` minus the median of
+  `comparison` for each session in that total), in `units` and as a `share` of the
+  summed cost of all `nodes` sessions (null when that sum is 0); `priced_all` is the
+  same for the whole total. Both are null when either group has no surplus.
+  `tool_tokens` are the tool server's estimates, so these are estimates too.
+- `context`: no session ran with more context. In `repriced`, for each X of
+  `--context` (`context`), every recorded call is priced again with X more tokens read
+  from the cache, each call at its own price tier. `nodes_over_whole` at these prices;
+  `without_tier`, the same ratio at the base prices, a number alone without an
+  interval (null when the `whole` sessions cost 0); and `tier_sessions`, how many of
+  the `sessions` (both arms) have a call whose prompt is over the tier's threshold,
+  not exactly at it (0 for a model without a tier). `tie_without_tier` is the X at
+  which both arms cost the same at the base prices: (the summed `whole` costs minus
+  the summed `nodes` costs) / (r * (the calls of all `nodes` sessions minus the calls
+  of all `whole` sessions)), the costs at the base prices without more context. It is
+  null when `nodes` made as many calls as `whole` or fewer, and below 0 when `nodes`
+  already cost more at these prices: then no added context brings the two together,
+  and the report says so.
+- `order`: `parts` cuts the n pairs into P parts in the plan's order, part k = 0, 1,
+  ... holding `pairs[k * n // P : (k + 1) * n // P]`, and gives for each its `pairs`,
+  how many of their `nodes` sessions had the whole file by the end (`whole_by_end`),
+  and their `share` (null for an empty part). `first` (null without `--first` and
+  `--samples`) gives the same for the complete pairs among the first N questions of
+  the plan (`first_pairs`, fewer than N when one of these pairs is not complete) and
+  for the other complete pairs (`other_pairs`), with the first reads that missed the
+  evidence (`first_read_missed`) and the offline misses among these pairs
+  (`offline_misses`); `rates`, the same three numbers over all complete pairs after an
+  offline hit (`offline_hit`) and after an offline miss (`offline_miss`); and
+  `expected`, how many of the `nodes` sessions of `first_pairs` would have had the
+  whole file by the end at these two shares: the offline hits among `first_pairs`
+  times the share after a hit, plus the offline misses among them times the share
+  after a miss (a kind that does not occur among them adds 0). `samples` (null without
+  the option): for each plan of `--samples`, in the order given, its `plan_sha256`,
+  `kind` and `model`, its number of `questions`, and `same_questions`, whether they
+  are the first that many of this plan, complete or not, in the same order.
+  `calls_priced`, the extra calls per question: `main`, the offline misses over the
+  pairs, which the cost formulas charge in their scenario `main`; `measured`, the
+  `nodes` sessions that had the whole file by the end over the pairs, which they
+  charge at the measured rates; and `recorded`, the difference in `cost.calls`.
+
+`DIR/review.json` holds every section, with sorted keys and floats rounded to 6
+decimals, and `kind`, `model`, `profile`, `dataset`, `split`, `instructions`,
+`plan_sha256`, `export_sha256` (a list, one for each export file in the order given),
+`manifest_sha256` (null without predictions), `resamples`, `seed`, `contexts`
+(sorted), `first` (the N that was used, from `--first` or from `--samples`, or null),
+`parts`, `prices` and `checks`. `prices` are those of the profile, in units for one
+token: `input`, `write_5m`, `write_1h`, `read` and `output`; its `tier` with
+`threshold` and `factor`, null for a model without one; and `usd_per_million_units`.
+The module docstring of `excerptbench/cc/review.py` ends with the layout of the file,
+key by key. Like `picks.json`, it has the same bytes on every run and on Python 3.9
+and 3.13, and a value that is not a finite number is refused. `DIR/review.md` is made
+from the rounded data alone, with the sections in the order above, and rounds as
+`picks.md` does. Its opening says that everything in it was chosen after the sessions
+ran and their results were known, that a review of the draft write-up first computed
+numbers of this kind on 25 December 2026, that the command was added on 26 December
+2026, and that nothing in it has a bar or carries a verdict. The command prints three
+lines: both files with their SHA-256, the complete pairs with the mean measured cost
+per pair of each arm and the pairs in which `nodes` cost more, and the difference of
+the answers with its interval.
 
 ### The study of December 2026
 
