@@ -14,6 +14,14 @@ def pyproject():
     return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
 
+def test_name(pyproject):
+    # PyPI refuses the name `excerpt`. The import, the commands and the plugin have it.
+    assert pyproject["project"]["name"] == "excerpt-md"
+    for file in ("README.md", "docs/api.md"):
+        text = (ROOT / file).read_text(encoding="utf-8")
+        assert "pip install excerpt-md" in text and "pip install excerpt\n" not in text
+
+
 def test_commands(pyproject):
     scripts = pyproject["project"]["scripts"]
     assert scripts == {"excerpt": "excerpt.cli:main", "excerpt-mcp": "excerpt.mcp_server:main"}

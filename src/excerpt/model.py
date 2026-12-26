@@ -36,7 +36,9 @@ _EDGE_RE = re.compile(
     r"^\s*(->|<-|<>)\s*\[\s*:([A-Za-z_][\w-]*)"
     r"(?:\s+condition=(?:'([^']*)'|\"([^\"]*)\"))?\s*\]\s*(\S+)\s*$"
 )
-_COND_RE = re.compile(r"^\s*query\s+contains\s+(.+?)\s*$", re.I)
+# The text begins and ends with a character that is not a space, which keeps the search
+# linear. The second form is for a text of spaces alone; its last character stands for it.
+_COND_RE = re.compile(r"^\s*query\s+contains\s+(\S(?:.*\S)?|[^\S\n])\s*$", re.I)
 
 
 @dataclass

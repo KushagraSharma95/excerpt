@@ -49,14 +49,24 @@ def validate(doc: Document) -> List[Diagnostic]:
                 adj.setdefault(e.src, []).append(e.dst)
 
     # Cycles among requires edges: prerequisite order needs an acyclic graph.
-    state: Dict[str, int] = {}
+    state: Dict[str, int] = {}  # 1: the walk is inside the node; 2: done, no cycle
 
-    def cyclic(u: str) -> bool:
-        state[u] = 1
-        for w in adj.get(u, []):
-            if state.get(w) == 1 or (state.get(w) is None and cyclic(w)):
-                return True
-        state[u] = 2
+    def cyclic(root: str) -> bool:
+        """Whether a depth-first walk from `root` meets a node it is still inside."""
+        state[root] = 1
+        stack = [(root, iter(adj[root]))]
+        while stack:
+            u, targets = stack[-1]
+            for w in targets:
+                if state.get(w) == 1:
+                    return True
+                if state.get(w) is None:
+                    state[w] = 1
+                    stack.append((w, iter(adj.get(w, []))))
+                    break
+            else:
+                state[u] = 2
+                stack.pop()
         return False
 
     for u in list(adj):

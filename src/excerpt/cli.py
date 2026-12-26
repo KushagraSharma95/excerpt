@@ -11,7 +11,7 @@ from .resolver import (
     DEFAULT_DEPTH, DEFAULT_K, DEFAULT_THETA, load, predicted_share, read,
     resolve_context, search, search_index,
 )
-from .text import estimate_tokens
+from .text import estimate_tokens, read_utf8
 from .transpile import fidelity, render, transpile
 from .validate import validate
 
@@ -77,7 +77,7 @@ def main(argv=None) -> int:
     a = p.parse_args(argv)
 
     if a.cmd == "transpile":
-        src = Path(a.file).read_text(encoding="utf-8")
+        src = read_utf8(a.file)
         doc = transpile(src)
         text = serialize(doc, regenerate_index=True)
         fid = fidelity(src, parse(text))
@@ -93,14 +93,14 @@ def main(argv=None) -> int:
                          f"{'exact' if fid.exact else 'not exact'}\n")
         return 0
     if a.cmd == "render":
-        _write(render(parse(Path(a.file).read_text(encoding="utf-8"))), a.output)
+        _write(render(parse(read_utf8(a.file))), a.output)
         return 0
     if a.cmd == "fmt":
-        doc = parse(Path(a.file).read_text(encoding="utf-8"))
+        doc = parse(read_utf8(a.file))
         _write(serialize(doc, regenerate_index=True), a.output or a.file)
         return 0
     if a.cmd == "validate":
-        diags = validate(parse(Path(a.file).read_text(encoding="utf-8")))
+        diags = validate(parse(read_utf8(a.file)))
         for sev, code, msg in diags:
             print(f"{sev} {code}: {msg}")
         errors = sum(1 for d in diags if d[0] == "error")

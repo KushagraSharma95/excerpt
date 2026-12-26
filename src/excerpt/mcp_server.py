@@ -8,12 +8,15 @@ a one-line stub.
 from __future__ import annotations
 
 import argparse
+import io
 import json
+import math
 import os
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Optional, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, TextIO, Tuple
 
 from . import __version__
 from .model import Document
@@ -21,6 +24,7 @@ from .resolver import (
     DEFAULT_DEPTH, DEFAULT_K, load_text, read, resolve_context, search,
     search_index,
 )
+from .text import drop_mark
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 FALLBACK_PROTOCOL = "2025-06-18"
@@ -40,7 +44,7 @@ _PATH = {"type": "string",
          "description": "Path of a .md or .exc file, relative to the server root."}
 _QUERY = {"type": "string", "description": "The question or task, in plain words."}
 
-TOOLS = [
+TOOLS: List[Dict[str, Any]] = [
     {
         "name": "excerpt_search",
         "description": (
@@ -111,10 +115,60 @@ TOOLS = [
         },
     },
 ]
+_ARGUMENTS = {t["name"]: t["inputSchema"]["properties"] for t in TOOLS}
 
 
 class ToolError(Exception):
     pass
+
+
+def _query(args: Dict[str, Any]) -> Optional[str]:
+    value = args.get("query")
+    if value is not None and not isinstance(value, str):
+        raise ToolError("query must be a string")
+    return value or None
+
+
+def _integer(tool: str, args: Dict[str, Any], name: str, default: int) -> int:
+    value = args.get(name)
+    if value is None:
+        return default
+    schema = _ARGUMENTS[tool][name]
+    low, high = schema["minimum"], schema["maximum"]
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)  # JSON has one number type: 4.0 is an integer
+    if isinstance(value, bool) or not isinstance(value, int) \
+            or not (low <= value <= high or value == 0):
+        raise ToolError(f"{name} must be an integer from {low} to {high}")
+    return value if value >= low else default  # a 0 below the minimum: not given
+
+
+def _choice(tool: str, args: Dict[str, Any], name: str, default: str) -> str:
+    value = args.get(name)
+    if value is None or value == "":
+        return default
+    allowed = _ARGUMENTS[tool][name]["enum"]
+    if value not in allowed:
+        raise ToolError(f"{name} must be one of: " + ", ".join(allowed))
+    return value
+
+
+def _open_no_follow(path: str, flags: int) -> int:
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0))  # Windows has no such flag
+
+
+@contextmanager
+def _utf8(stream: TextIO, errors: str, newline: Optional[str]) -> Iterator[TextIO]:
+    """A stream of the process as UTF-8 text, whatever encoding the platform chose for it."""
+    text = io.TextIOWrapper(stream.buffer, encoding="utf-8", errors=errors, newline=newline)
+    try:
+        yield text
+    finally:
+        text.detach()  # or the stream would be closed together with `text`
+
+
+def _error(mid: Any, code: int, message: str) -> Dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
 
 
 class Server:
@@ -132,23 +186,24 @@ class Server:
     def _doc(self, rel: Any) -> Tuple[Path, Document]:
         if not isinstance(rel, str) or not rel:
             raise ToolError("path must be a non-empty string")
-        path = (self.root / rel).resolve()
-        if path != self.root and self.root not in path.parents:
+        try:
+            path = (self.root / rel).resolve()
+        except (ValueError, RuntimeError):  # a null character, a loop of symlinks
+            raise ToolError("path cannot be resolved") from None
+        if Path(*path.parts[:len(self.root.parts)]) != self.root:
             raise ToolError("path is outside the server root")
         if path.suffix.lower() not in EXTENSIONS:
             raise ToolError("only " + ", ".join(EXTENSIONS) + " files can be read")
         if not path.is_file():
             raise ToolError(f"no such file: {rel}")
-        mtime = path.stat().st_mtime
         hit = self.cache.get(path)
-        if hit is None or hit[0] != mtime:
-            hit = (mtime, load_text(path.read_text(encoding="utf-8")))
+        if hit is None or hit[0] != path.stat().st_mtime:
+            # The path is resolved: a link in the place of the file is newer than the check.
+            with open(path, encoding="utf-8", opener=_open_no_follow) as f:
+                hit = (os.fstat(f.fileno()).st_mtime, load_text(drop_mark(f.read())))
             self.cache[path] = hit
             self.known.pop(path, None)  # the file changed; forget deliveries
         return path, hit[1]
-
-    def _known(self, path: Path) -> Optional[Set[str]]:
-        return self.known.setdefault(path, set()) if self.session else None
 
     def _audit(self, tool: str, args: Dict[str, Any], delivered) -> None:
         if not self.audit_log:
@@ -162,30 +217,33 @@ class Server:
     # -- tools
 
     def call(self, name: str, args: Dict[str, Any]) -> str:
+        if name not in _ARGUMENTS:
+            raise ToolError(f"unknown tool: {name}")
         path, doc = self._doc(args.get("path"))
-        query = args.get("query") or None
+        query = _query(args)
+        # A copy, kept only once nothing can fail any more.
+        known = set(self.known.get(path, ())) if self.session else None
         if name == "excerpt_index":
             self._audit(name, args, [])
             return search_index(doc, query, self.role) or "(no visible nodes)"
         if name == "excerpt_search":
             if not query:
                 raise ToolError("query is required")
-            d = search(doc, query, self.role, int(args.get("k") or DEFAULT_K),
-                       passages=int(args.get("passages") or 0), known=self._known(path))
+            d = search(doc, query, self.role, _integer(name, args, "k", DEFAULT_K),
+                       passages=_integer(name, args, "passages", 0), known=known)
         elif name == "excerpt_resolve":
             ids = args.get("ids")
             if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
                 raise ToolError("ids must be a list of strings")
-            depth = args.get("depth")
             d = resolve_context(doc, ids, self.role,
-                                DEFAULT_DEPTH if depth is None else int(depth), query,
-                                level=args.get("level") or "full", known=self._known(path))
-        elif name == "excerpt_read":
-            d = read(doc, query, self.role, known=self._known(path))
+                                _integer(name, args, "depth", DEFAULT_DEPTH), query,
+                                level=_choice(name, args, "level", "full"), known=known)
+        else:  # excerpt_read
+            d = read(doc, query, self.role, known=known)
             d.text = f"[{d.reason}]\n\n{d.text}"
-        else:
-            raise ToolError(f"unknown tool: {name}")
         self._audit(name, args, d.delivered)
+        if known is not None:
+            self.known[path] = known
         return d.text or "(nothing to deliver)"
 
     # -- JSON-RPC
@@ -194,12 +252,20 @@ class Server:
         mid, method = msg.get("id"), msg.get("method")
         if method is None or mid is None:
             return None  # a response or a notification: nothing to answer
+        if isinstance(mid, bool) or not isinstance(mid, (str, int, float)) \
+                or isinstance(mid, float) and not math.isfinite(mid):
+            return _error(None, -32600, "invalid request: id must be a string or a number")
 
         def ok(result):
             return {"jsonrpc": "2.0", "id": mid, "result": result}
 
+        params = msg.get("params")
+        if params is None:
+            params = {}
+        if method in ("initialize", "tools/call") and not isinstance(params, dict):
+            return _error(mid, -32602, "invalid params: params must be an object")
         if method == "initialize":
-            asked = (msg.get("params") or {}).get("protocolVersion")
+            asked = params.get("protocolVersion")
             return ok({
                 "protocolVersion": asked if asked in PROTOCOLS else FALLBACK_PROTOCOL,
                 "capabilities": {"tools": {}},
@@ -211,35 +277,57 @@ class Server:
         if method == "tools/list":
             return ok({"tools": TOOLS})
         if method == "tools/call":
-            params = msg.get("params") or {}
+            name, args = params.get("name"), params.get("arguments")
+            if not isinstance(name, str):
+                return _error(mid, -32602, "invalid params: name must be a string")
+            if args is not None and not isinstance(args, dict):
+                return _error(mid, -32602, "invalid params: arguments must be an object")
             try:
-                text = self.call(params.get("name", ""), params.get("arguments") or {})
+                text = self.call(name, args or {})
                 return ok({"content": [{"type": "text", "text": text}], "isError": False})
             except (ToolError, ValueError, OSError, UnicodeDecodeError) as e:
                 return ok({"content": [{"type": "text", "text": f"error: {e}"}],
                            "isError": True})
-        return {"jsonrpc": "2.0", "id": mid,
-                "error": {"code": -32601, "message": f"method not found: {method}"}}
+        return _error(mid, -32601, f"method not found: {method}")
 
-    def serve(self, stdin=None, stdout=None) -> None:
-        stdin = stdin or sys.stdin
-        stdout = stdout or sys.stdout
+    def _answer(self, msg: Any) -> Optional[Dict[str, Any]]:
+        """The response to one message of any form, or None if it gets none."""
+        if not isinstance(msg, dict):
+            return _error(None, -32600, "invalid request: a message must be an object")
+        try:
+            return self.handle(msg)
+        except Exception as e:
+            return _error(msg.get("id"), -32603, f"internal error: {type(e).__name__}: {e}")
+
+    def serve(self, stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None) -> None:
+        """Read one message or batch per line until the end of input.
+
+        Each request is answered on one line, and a batch with one array of the
+        answers to its requests. A line that is no valid message gets an error
+        response; a notification gets none.
+        """
+        stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
         for line in stdin:
             line = line.strip()
             if not line:
                 continue
+            resp: Any
             try:
                 msg = json.loads(line)
-            except json.JSONDecodeError:
-                resp = {"jsonrpc": "2.0", "id": None,
-                        "error": {"code": -32700, "message": "parse error"}}
+            except (ValueError, RecursionError):  # also a number too long, nesting too deep
+                resp = _error(None, -32700, "parse error")
             else:
-                if not isinstance(msg, dict):
-                    continue
-                resp = self.handle(msg)
-            if resp is not None:
+                if isinstance(msg, list) and msg:
+                    resp = [r for r in map(self._answer, msg) if r is not None]
+                else:
+                    resp = self._answer(msg)
+            if not resp:
+                continue
+            try:
                 stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
-                stdout.flush()
+            except UnicodeEncodeError:  # half of a surrogate pair, which only JSON can escape
+                stdout.write(json.dumps(resp) + "\n")
+            stdout.flush()
 
 
 def main(argv=None) -> int:
@@ -253,7 +341,10 @@ def main(argv=None) -> int:
     p.add_argument("--no-session", action="store_true",
                    help="do not stub dependencies that were already delivered")
     a = p.parse_args(argv)
-    Server(a.root, a.role, a.audit_log, not a.no_session).serve()
+    server = Server(a.root, a.role, a.audit_log, not a.no_session)
+    # Bytes that are not UTF-8 are replaced, so that they do not end the session.
+    with _utf8(sys.stdin, "replace", None) as stdin, _utf8(sys.stdout, "strict", "\n") as stdout:
+        server.serve(stdin, stdout)
     return 0
 
 

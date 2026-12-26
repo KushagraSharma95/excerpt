@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from excerpt import parse, serialize, validate
+from excerpt.cli import main
 from excerpt.model import RESERVED
 from excerpt.parser import parse_tag
 
@@ -98,3 +99,29 @@ def test_validator_reports_problems():
     assert "E011" in codes("::node[id=a]\n::edges\nrequires b\n::end\n::end\n")
     assert "W022" in codes("::index\nzzz|concept|all|-|\n::end\n::node[id=a]\nx\n::end\n")
     assert "E005" in codes("::node[id=a]\nx\n")
+    # Two cycles give one warning.
+    two = "".join(f"::node[id={a}]\n::edges\n->[:requires] {b}\n::end\n::end\n"
+                  for a, b in ("ab", "ba", "cd", "dc"))
+    assert [c for _, c, _ in validate(parse(two))] == ["W021"]
+
+
+def test_validate_command_status(tmp_path, capsys):
+    path = tmp_path / "a.exc"
+    for text, status, summary in (
+            ("::node[id=a]\nx\n::end\n", 0, "0 error(s), 0 warning(s)"),
+            ("::node[id=a]\n::edges\n->[:requires] b\n::end\n::end\n", 0,
+             "0 error(s), 1 warning(s)"),
+            ("::node[id=a]\nx\n", 1, "1 error(s), 0 warning(s)")):
+        path.write_text(text)
+        assert main(["validate", str(path)]) == status
+        assert capsys.readouterr().out.splitlines()[-1] == summary
+
+
+def test_fmt_writes_to_the_output(tmp_path):
+    source, out = tmp_path / "a.exc", tmp_path / "b.exc"
+    text = "::node[id=a   type=step]\nx\n::end\n"
+    source.write_text(text)
+    assert main(["fmt", str(source), "-o", str(out)]) == 0
+    assert source.read_text() == text
+    assert out.read_text() == serialize(parse(text), regenerate_index=True) != text
+    assert main(["fmt", str(source)]) == 0 and source.read_text() == out.read_text()
