@@ -248,7 +248,7 @@ def test_server_speaks_utf8(tmp_path, env):
     lines = [json.dumps(messages[0], ensure_ascii=False), json.dumps(messages[1]),
              json.dumps(messages[2], ensure_ascii=False)]
     with start(tmp_path, **env) as process:
-        out, err = process.communicate("".join(l + "\n" for l in lines).encode("utf-8"), timeout=60)
+        out, err = process.communicate("".join(s + "\n" for s in lines).encode("utf-8"), timeout=60)
     assert process.returncode == 0 and err == b""
     out = out.decode("utf-8").split("\n")  # strict, and no carriage returns
     assert out.pop() == "" and len(out) == 3
