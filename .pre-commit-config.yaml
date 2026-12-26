@@ -47,9 +47,6 @@ repos:
     hooks:
       - id: zizmor
         args: [--no-progress, --offline]  # the same result with and without a GitHub token
-        # publish.yml stays as it is until 0.2.0 is released, and its actions are not pinned.
-        # Remove this line together with the change of the release pipeline after 0.2.0.
-        exclude: ^\.github/workflows/publish\.yml$
 
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.1
