@@ -3,7 +3,7 @@
 The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 What a version number promises is in [docs/api.md](docs/api.md#stability).
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-26
 
 ### Added
 
