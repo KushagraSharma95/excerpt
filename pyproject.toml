@@ -85,3 +85,7 @@ convention = "google"
 "tests/test_mcp_server.py" = ["E741", "F401"]
 "tests/test_resolver.py" = ["I001"]
 "tests/test_transpile.py" = ["E501", "E731"]
+
+[tool.codespell]
+# "caf" is what codespell sees of "caf\u00e9" in a test.
+ignore-words-list = "caf"
