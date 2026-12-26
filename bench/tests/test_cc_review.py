@@ -1505,3 +1505,188 @@ def test_a_report_for_a_model_without_a_tier_names_none(tmp_path, capsys):
         review.review(records, dict(plan, model=SONNET), pred, [0], None, [], 1, 20, 1)))))
     assert "The model has no price tier." in md and "pays 5 times" not in md
     assert "a million units are 2.0 USD" in md
+
+
+# ---------------------------------------------------------------- the committed records of the study
+
+RUNS = {"main": ["--predictions", "predictions/main", "--first", "60", "--samples", "plans/secondary-sonnet.plan",
+                 "plans/secondary-opus.plan", "plans/secondary-fable.plan"],
+        "calibration": [], "exploratory": ["--predictions", "predictions/exploratory"]}
+
+
+def committed(*names):
+    """The paths of files of the study under bench/results; the test fails when one of them is not there."""
+    paths = [STUDY / name for name in names]
+    missing = [str(p) for p in paths if not p.exists()]
+    assert not missing, f"no {', '.join(missing)}"
+    return paths
+
+
+def note():
+    """The passage of the README on these records."""
+    readme = (BENCH / "README.md").read_text(encoding="utf-8")
+    return readme.split("**Further numbers from the same records.**")[1].split("**The samples of the other models.**")[0]
+
+
+@pytest.mark.parametrize("run", list(RUNS))
+def test_the_command_of_the_readme_makes_the_committed_record(tmp_path, capsys, monkeypatch, run):
+    lines = note().split("```")[1].strip().splitlines()
+    assert len(lines) == len(RUNS)
+    words = lines[list(RUNS).index(run)].split()
+    # the command is the one that made the record: these files, these options and no other
+    options = ["--export", f"exports/{run}.jsonl", "--plan", f"plans/{run}.plan", *RUNS[run], "--out",
+               f"review/{run}"]
+    options = [f"results/cc-study/{x}" if "/" in x else x for x in options]
+    assert words == ["PYTHONPATH=.:../src", "python3", "-m", "excerptbench", "cc", "review", *options]
+    names = (review.REVIEW_JSON, review.REVIEW_MD)
+    records = committed(*(f"review/{run}/{name}" for name in names))
+    committed(*(x[len("results/cc-study/"):] for x in options[:-1] if "/" in x))
+    monkeypatch.chdir(BENCH)
+    code, _, err = call(capsys, *words[5:-1], tmp_path / run)
+    assert (code, err) == (0, ""), err
+    for name, path in zip(names, records):
+        assert (tmp_path / run / name).read_bytes() == path.read_bytes(), name
+
+
+def test_the_readme_gives_the_hashes_of_the_committed_records():
+    lines = (BENCH / "README.md").read_text(encoding="utf-8").splitlines()
+    for run in RUNS:
+        paths = committed(f"review/{run}/{review.REVIEW_JSON}", f"review/{run}/{review.REVIEW_MD}")
+        row = f"| `review/{run}/` | `{sha(paths[0])}` | `{sha(paths[1])}` |"
+        assert [line for line in lines if line.startswith(f"| `review/{run}/` |")] == [row]
+
+
+@pytest.mark.parametrize("run", ["main", "exploratory"])
+def test_the_committed_record_agrees_with_the_committed_measures(run):
+    paths = committed(f"review/{run}/{review.REVIEW_JSON}", f"analysis/{run}/{analyse.ANALYSIS_JSON}")
+    mine, measures = [json.loads(p.read_text(encoding="utf-8")) for p in paths]
+    b3, b4, cost = measures["B3"]["whole_by_end"], measures["B4"], measures["description"]["mean_cost"]
+
+    def only(x):
+        return {k: x[k] for k in ("pairs", "difference", "interval")}
+    answers, first = mine["answers"], mine["answers"]["by_first_read"]
+    assert only(answers["all"]) == only(b4)
+    assert [answers["all"][k] for k in ("mean_whole", "mean_nodes")] == [b4["mean_whole"], b4["mean_nodes"]]
+    assert {k: only(x) for k, x in answers["by_stratum"].items()} == b4["by_stratum"]
+    assert [only(first["held"]), only(first["missed"])] == [b4["by_live_first_hit"][k] for k in ("live_hit",
+                                                                                                 "live_miss")]
+    assert [first[k]["pairs"] for k in ("held", "missed", "missed_whole_by_end")] == [
+        b3["hits"], b3["misses"], b3["miss_events"]]
+    assert [mine["cost"][k] for k in ("mean_whole", "mean_nodes")] == [cost[W]["all"], cost[N]["all"]]
+    assert (mine["export_sha256"], mine["manifest_sha256"]) == (measures["export_sha256"], measures["manifest_sha256"])
+
+
+def test_the_committed_record_agrees_with_the_committed_picks():
+    paths = committed(f"review/main/{review.REVIEW_JSON}", f"picks/main/{picks.PICKS_JSON}")
+    mine, chosen = [json.loads(p.read_text(encoding="utf-8")) for p in paths]
+    nodes = next(x for x in chosen["picks"] if x["name"] == "always nodes")
+    assert mine["cost"]["nodes_over_whole"] == nodes["against_whole"]
+    whole = chosen["guess"]["arms"][W]  # whole is the cheaper arm in the pairs in which nodes cost more
+    assert [mine["cost"]["dearer"][k] for k in ("pairs", "share", "interval")] == [
+        whole[k] for k in ("right", "share", "interval")]
+    assert mine["cost"]["dearer"]["ties"] == chosen["pairs"]["ties"] and mine["contexts"] == chosen["contexts"]
+    for name, x in mine["order"]["first"]["rates"].items():
+        assert (x["pairs"], x["whole_by_end"], x["share"]) == tuple(
+            chosen["endings"]["rates"][name][k] for k in ("sessions", "whole_by_end", "rate"))
+
+
+def said(value, digits=0, scale=1):
+    """A number of a record as the README writes it: rounded half up, without its sign and with commas."""
+    n = math.floor(abs(Fraction(repr(value))) * scale * 10 ** digits + Fraction(1, 2))
+    return f"{n // 10 ** digits:,}" + (f".{n % 10 ** digits:0{digits}d}" if digits else "")
+
+
+def in_percent(value, digits=1):
+    return said(value, digits, 100) + "%"
+
+
+def in_points(interval):
+    return " to ".join(f"{'-' if x < 0 else ''}{said(x, 2)}" for x in interval)
+
+
+def in_percents(interval):
+    """The two ends of the interval of a ratio, the smaller number first."""
+    return " to ".join(in_percent(x) for x in sorted(interval, key=abs))
+
+
+def test_the_numbers_of_the_readme_are_those_of_the_committed_records():
+    text = " ".join(note().split())
+    *paths_, picked = committed(*(f"review/{run}/{review.REVIEW_JSON}" for run in RUNS),
+                                f"picks/main/{picks.PICKS_JSON}")
+    d, calibration, exploratory = data = [json.loads(p.read_text(encoding="utf-8")) for p in paths_]
+    forecasts = json.loads(picked.read_text(encoding="utf-8"))["forecast"]
+    formulas = {name: x[name]["nodes_over_whole"] for x in forecasts if x["context"] == 100000
+                for name in ("main", "measured")}
+    cost, first_read, again, order = d["cost"], d["answers"]["by_first_read"], d["repeats"], d["order"]
+    cold, dearer, difference, calls, seconds = [cost[k] for k in ("cold_start", "dearer", "difference", "calls",
+                                                                  "seconds")]
+    at = {x["context"]: x["nodes_over_whole"] for x in d["context"]["repriced"]}
+    lost, back = first_read["missed_not_whole_by_end"], first_read["missed_whole_by_end"]
+    lost_cal, lost_exp = [x["answers"]["by_first_read"]["missed_not_whole_by_end"] for x in (calibration, exploratory)]
+    first, others, rates = order["first"]["first_pairs"], order["first"]["other_pairs"], order["first"]["rates"]
+    shares, priced = [x["share"] for x in order["parts"]], order["calls_priced"]
+    second, surplus, comparison = again["second_search"], again["surplus"], again["comparison"]
+    ties = [x["context"]["tie_without_tier"] for x in data]
+    # the words "less", "more", "below", "the only one" and "eight in each"
+    sets = [[x["answers"]["all"], *x["answers"]["by_stratum"].values(),
+             *(v for k, v in x["answers"]["by_first_read"].items() if k != "no_judgement")] for x in data]
+    assert [len(x) for x in sets] == [8, 8, 8]
+    assert [x for group in sets for x in group if x["interval"][0] > 0 or x["interval"][1] < 0] == [lost_cal]
+    assert max(at[20000]["interval"] + at[50000]["interval"]) < 0 < min(at[100000]["interval"] + at[150000]["interval"])
+    assert max(formulas.values()) < 0 < difference["units"]
+    statements = [
+        f"A question cost {said(difference['units'])} units less with `nodes` than with `whole` on average, "
+        f"{said(difference['cents'], 3)} US cents",
+        f"made {said(calls[N], 2)} calls and took {said(seconds[N], 2)} seconds, one of `whole` {said(calls[W], 2)} "
+        f"calls and {said(seconds[W], 2)} seconds.",
+        f"`nodes` cost more in {dearer['pairs']} of the {d['pairs']['complete']} pairs ({in_percent(dearer['share'])}, "
+        f"95% interval {in_percents(dearer['interval'])}), and in the median of these pairs "
+        f"{in_percent(dearer['median_ratio'] - 1)} more.",
+        f"In {cold['sessions']:,} of the {d['checks']['repriced_sessions']:,} sessions the first call read all "
+        f"{cold['prefix']:,} tokens of the shared prefix from the cache; writing them instead costs "
+        f"{said(cold['extra'])} units more.",
+        f"`nodes` cost {in_percent(cold['nodes_over_whole']['ratio'])} less than `whole` (interval "
+        f"{in_percents(cold['nodes_over_whole']['interval'])}), not {in_percent(cost['nodes_over_whole']['ratio'])}.",
+        f"`nodes` scored {said(lost['difference'], 2)} points below `whole` over {lost['pairs']} pairs (interval "
+        f"{in_points(lost['interval'])}); where it ended with the whole file, {said(back['difference'], 2)} points "
+        f"above over {back['pairs']} pairs (interval {in_points(back['interval'])}).",
+        f"is -{said(lost_cal['difference'], 2)} points over {lost_cal['pairs']} pairs in the calibration run (interval "
+        f"{in_points(lost_cal['interval'])}) and -{said(lost_exp['difference'], 2)} over {lost_exp['pairs']} pairs in "
+        f"the exploratory run (interval {in_points(lost_exp['interval'])}).",
+        f"hold {sum(map(len, sets))} intervals, eight sets of pairs in each, and that of the calibration run, "
+        f"{in_points(lost_cal['interval'])}, is the only one that excludes 0.",
+        f"{second['sessions']} sessions of `nodes` searched the file a second time, and {second['whole_by_end']} of "
+        "them had the whole file by the end.",
+        f"these {surplus['sessions']} were sent {surplus['total']:,} tokens more than",
+        f"(median {said(surplus['median'])})",
+        f"the {comparison['sessions']} sessions with one `read_file` and then one `read_more` were sent a median of "
+        f"{said(comparison['median'])} more",
+        f"What the {surplus['sessions']} were sent beyond that median is worth {said(again['priced']['units'])} units "
+        f"at the price of a cache write, {in_percent(again['priced']['share'], 2)} of",
+        f"`nodes` costs {in_percent(at[20000]['ratio'])} less than `whole` at 20,000 tokens more (interval "
+        f"{in_percents(at[20000]['interval'])}) and {in_percent(at[50000]['ratio'])} less at 50,000 "
+        f"({in_percents(at[50000]['interval'])}), but {in_percent(at[100000]['ratio'])} more at 100,000 "
+        f"({in_percents(at[100000]['interval'])}) and {in_percent(at[150000]['ratio'])} more at 150,000 "
+        f"({in_percents(at[150000]['interval'])}).",
+        f"both arms cost the same at {said(ties[0])} tokens more;",
+        f"at {said(ties[1])} (calibration) and at {said(ties[2])} (exploratory).",
+        f"at 100,000 tokens more they put it {in_percent(formulas['main'])} (`main`) and "
+        f"{in_percent(formulas['measured'])} (`measured`) below `whole`",
+        f"They charge {said(priced['main'], 4)} and {said(priced['measured'], 4)} extra calls per question, the "
+        f"sessions made {said(priced['recorded'], 4)},",
+        f"In the first tenth of the plan's order {in_percent(shares[0])} of the sessions of `nodes` had the whole file "
+        f"by the end, in the other tenths {in_percent(min(shares[1:]))} to {in_percent(max(shares[1:]))}.",
+        f"hold exactly the first {d['first']} questions of the main plan",
+        f"{first['whole_by_end']} of {first['pairs']} sessions of `nodes` had the whole file by the end "
+        f"({in_percent(first['share'])}), on the others {others['whole_by_end']} of {others['pairs']} "
+        f"({in_percent(others['share'])}).",
+        f"The first {d['first']} are {first['pairs'] - first['offline_misses']} offline hits and "
+        f"{first['offline_misses']} offline misses.",
+        f"after an offline hit ({in_percent(rates['offline_hit']['share'])}) and after an offline miss "
+        f"({in_percent(rates['offline_miss']['share'])}) over all pairs, {said(order['first']['expected'], 1)} of the "
+        f"{d['first']} would"]
+    assert [x for x in statements if x not in text] == []
+    for x in sorted(statements, key=len, reverse=True):
+        text = text.replace(x, "")
+    # and the bullets hold no other number
+    assert re.findall(r"\d[\d,.]*%?", text.split("no other run is named.")[1]) == []

@@ -2463,6 +2463,79 @@ below compares two totals of session costs.
   9,676 units per pair in the scenario `main` and at 9,238 in the scenario `measured`,
   where the sessions measured 9,819. Nothing was measured at a larger context.
 
+**Further numbers from the same records.** A review of the draft write-up first
+computed numbers of this kind on 25 December 2026, with the results known. `cc review`
+was added on 26 December 2026, and on that day it computed `review/main/` from the main
+run and its predictions, with its first 60 questions against the others and the three
+secondary plans as `--samples`; `review/calibration/` from the calibration run, which
+has no predictions; and `review/exploratory/` from the exploratory run and its
+predictions. These are the commands, run in `bench/`; the order of the sample plans is
+that of the record. They write the same bytes on Python 3.9 and 3.13. To make the
+records again, give another `--out`: a directory that holds one of the two files is
+refused.
+
+```
+PYTHONPATH=.:../src python3 -m excerptbench cc review --export results/cc-study/exports/main.jsonl --plan results/cc-study/plans/main.plan --predictions results/cc-study/predictions/main --first 60 --samples results/cc-study/plans/secondary-sonnet.plan results/cc-study/plans/secondary-opus.plan results/cc-study/plans/secondary-fable.plan --out results/cc-study/review/main
+PYTHONPATH=.:../src python3 -m excerptbench cc review --export results/cc-study/exports/calibration.jsonl --plan results/cc-study/plans/calibration.plan --out results/cc-study/review/calibration
+PYTHONPATH=.:../src python3 -m excerptbench cc review --export results/cc-study/exports/exploratory.jsonl --plan results/cc-study/plans/exploratory.plan --predictions results/cc-study/predictions/exploratory --out results/cc-study/review/exploratory
+```
+
+| Record | SHA-256 of `review.json` | SHA-256 of `review.md` |
+| --- | --- | --- |
+| `review/main/` | `490a2a3071ec08eedab232969b9cb3708b9035f467f63f68f73b50653915dd7a` | `9f3f38ee2cdf068e47f12cea6aff9308e902276db5833b98ad27a7c4d32501be` |
+| `review/calibration/` | `bcbf73a553f1e361dcb479f084cf4cf73d3d0ec0266fbc22d095c413e0247bce` | `146b1e8bc5e3334cb42756c31b3d2ad30f8d9ebc4492cbc233965e26133020e6` |
+| `review/exploratory/` | `ebe9142366a90454cad90cc0472c89e906f912ce7008f1eb7a59e48851d9ba18` | `fe774b7148ac17d370b98c3988e0718c41f23d25d940104aad83b7be5f1ae98b` |
+
+Everything in them was chosen after the sessions ran and their results were known.
+Nothing in them has a bar, and they change no verdict. An interval resamples the
+documents of the pairs it is over. The numbers below are those of the main run where
+no other run is named.
+
+- A question cost 3,345 units less with `nodes` than with `whole` on average, 0.033 US
+  cents at the list price. A session of `nodes` made 2.43 calls and took 4.12 seconds,
+  one of `whole` 2.00 calls and 3.68 seconds. `nodes` cost more in 292 of the 960
+  pairs (30.4%, 95% interval 27.4% to 33.5%), and in the median of these pairs 18.7%
+  more.
+- In 1,918 of the 1,920 sessions the first call read all 3,268 tokens of the shared
+  prefix from the cache; writing them instead costs 3,758 units more. With every
+  session priced as if its first call had written the tokens that it read from the
+  cache, `nodes` cost 19.8% less than `whole` (interval 17.9% to 21.7%), not 25.4%.
+- Where the first read missed the evidence and the session ended without the whole
+  file, `nodes` scored 2.45 points below `whole` over 120 pairs (interval -5.21 to
+  0.13); where it ended with the whole file, 1.22 points above over 125 pairs
+  (interval -1.74 to 4.31). The first of these differences is -5.81 points over 33
+  pairs in the calibration run (interval -11.98 to -0.67) and -5.03 over 24 pairs in
+  the exploratory run (interval -13.24 to 1.79). The answer tables of the three
+  records hold 24 intervals, eight sets of pairs in each, and that of the calibration
+  run, -11.98 to -0.67, is the only one that excludes 0. What the sessions did decides
+  which pairs are in the four sets by the first read, so their differences describe the
+  sessions and test nothing.
+- 83 sessions of `nodes` searched the file a second time, and 29 of them had the whole
+  file by the end. By the tool server's estimate these 29 were sent 61,613 tokens more
+  than the one result with which the other arm's session got the whole file (median
+  1,867), because a second search sends sections again; the 199 sessions with one
+  `read_file` and then one `read_more` were sent a median of 337 more than that one
+  result. What the 29 were sent beyond that median is worth 64,800 units at the price
+  of a cache write, 0.69% of what all sessions of `nodes` cost.
+- No session ran with more context. With more tokens read from the cache by every
+  recorded call, `nodes` costs 14.5% less than `whole` at 20,000 tokens more (interval
+  12.1% to 16.8%) and 6.3% less at 50,000 (3.2% to 9.9%), but 2.9% more at 100,000
+  (0.7% to 5.1%) and 7.2% more at 150,000 (5.1% to 9.4%). Without the price tier both
+  arms cost the same at 77,563 tokens more; in the two runs on train questions, where
+  `nodes` saved more and made fewer extra calls, at 183,729 (calibration) and at
+  144,775 (exploratory).
+- The cost formulas are kinder to `nodes`: at 100,000 tokens more they put it 0.7%
+  (`main`) and 3.0% (`measured`) below `whole`, not above. They charge 0.3198 and
+  0.2875 extra calls per question, the sessions made 0.4313, and every extra call
+  reads the added context once more.
+- In the first tenth of the plan's order 39.6% of the sessions of `nodes` had the
+  whole file by the end, in the other tenths 22.9% to 32.3%. The three secondary plans
+  hold exactly the first 60 questions of the main plan, in the same order. On these,
+  28 of 60 sessions of `nodes` had the whole file by the end (46.7%), on the others
+  248 of 900 (27.6%). The first 60 are 32 offline hits and 28 offline misses. At the
+  shares after an offline hit (22.4%) and after an offline miss (42.3%) over all
+  pairs, 19.0 of the 60 would have had it.
+
 **The samples of the other models.** The addendum gives Claude Sonnet 5.5, Claude
 Opus 5.5 and Claude Fable 5.2 a smaller sample each, reported with intervals and
 without a verdict: the bars are read on Haiku. On 17 December 2026 one chain of
