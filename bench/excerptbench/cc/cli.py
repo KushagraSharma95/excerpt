@@ -1,7 +1,8 @@
 """Command line of the sessions with the command-line agent: python -m excerptbench cc <command> ...
 
 Commands: check, init-config, smoke, plan-trial, offline-rows, plan-study,
-check-plan, run, status, export, calibrate, params, predict, analyse, picks.
+check-plan, run, status, export, calibrate, params, predict, analyse, picks,
+review.
 A usage error is one line on stderr with exit code 2, and so is a refused
 input. `check` exits 3 when a preflight check fails (for example, the login
 is not a subscription); `smoke` and `run` return the runner's exit code (0
@@ -26,7 +27,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from .. import datasets, tokens
 from ..datasets import Doc, Question, Split
 from ..files import InputError
-from . import analyse, forecast, guard, journal, picks, report, runner, stream, study
+from . import analyse, forecast, guard, journal, picks, report, review, runner, stream, study
 from . import plan as plans
 from .command import CommandError
 from .spec import (ARMS, CACHE_TTLS, DEFAULT_VARIANT, INSTRUCTION_VARIANTS, ISOLATIONS, MODELS, PROTOCOL, Config,
@@ -227,6 +228,27 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--context", type=_context, nargs="+", default=list(picks.CONTEXTS), metavar="N",
                    help="extra tokens of context for the forecast (default: "
                         f"{' '.join(str(x) for x in picks.CONTEXTS)})")
+    s.add_argument("--resamples", type=_positive, default=10000)
+    s.add_argument("--seed", type=int, default=20261215)
+    s.add_argument("--allow-stand-in", action="store_true", help="take sessions of the stand-in agent")
+
+    s = sub.add_parser("review", help="after the sessions, without bars, added after a review of the write-up: the "
+                                      "costs in cents, calls and seconds and from a cold cache, answers by first "
+                                      "read, second searches, more context, the order of the plan")
+    s.add_argument("--export", type=Path, nargs="+", required=True, metavar="FILE")
+    s.add_argument("--plan", type=Path, required=True)
+    s.add_argument("--predictions", type=Path, default=None, metavar="DIR",
+                   help="the plan's predictions (required for a main or secondary plan)")
+    s.add_argument("--out", type=Path, required=True, metavar="DIR")
+    s.add_argument("--context", type=_context, nargs="+", default=list(picks.CONTEXTS), metavar="N",
+                   help="extra tokens of context the recorded calls are priced again with (default: "
+                        f"{' '.join(str(x) for x in picks.CONTEXTS)})")
+    s.add_argument("--first", type=_positive, default=None, metavar="N",
+                   help="compare the pairs among the first N questions of the plan with the others")
+    s.add_argument("--samples", type=Path, nargs="+", default=[], metavar="PLAN",
+                   help="plans whose questions should be the first of this plan; without --first, N is their number")
+    s.add_argument("--parts", type=_positive, default=review.PARTS, metavar="N",
+                   help=f"cut the pairs in the plan's order into N parts (default: {review.PARTS})")
     s.add_argument("--resamples", type=_positive, default=10000)
     s.add_argument("--seed", type=int, default=20261215)
     s.add_argument("--allow-stand-in", action="store_true", help="take sessions of the stand-in agent")
@@ -535,7 +557,44 @@ def _picks(args: argparse.Namespace) -> int:
     return 0
 
 
+def _sample(path: Path) -> Dict[str, Any]:
+    """A plan of `--samples`; a refusal names its file, since the command takes several plans. That of a file that
+    cannot be read begins by naming it (`plans.load`), so the path is not put in front of it once more."""
+    try:
+        return plans.load(path)
+    except plans.PlanError as e:
+        named = str(e).startswith(f"cannot read the plan {path}: ")
+        raise plans.PlanError(f"--samples: {e}" if named else f"--samples {path}: {e}") from None
+
+
+def _review(args: argparse.Namespace) -> int:
+    if os.path.lexists(args.out) and not os.path.isdir(args.out):  # a file, or a link that points nowhere
+        raise InputError(f"--out must be a directory; {args.out} exists and is not one")
+    review.existing_output(args.out)
+    contexts = picks.contexts(args.context)
+    plan = plans.load(args.plan)
+    samples = [_sample(path) for path in args.samples]
+    records, shas = forecast.read_exports(args.export, args.allow_stand_in)
+    manifest_sha, predictions = None, None
+    if args.predictions is not None:
+        manifest_sha, predictions, _ = forecast.verify_predictions(
+            plan, args.predictions, own_variant=plan["kind"] in plans.MAIN_KINDS)
+    review.check_records(records, plan, manifest_sha)
+    result = review.review(records, plan, predictions, contexts, args.first, samples, args.parts, args.resamples,
+                           args.seed)
+    result.update(export_sha256=shas, manifest_sha256=manifest_sha)
+    json_sha, md_sha = review.write(result, args.out)
+    pairs, cost, score = result["pairs"], result["cost"], result["answers"]["all"]
+    _say(f"{args.out / review.REVIEW_JSON}: sha256 {json_sha}; {args.out / review.REVIEW_MD}: sha256 {md_sha}")
+    _say(f"complete pairs {pairs['complete']} of {pairs['planned']}; mean measured cost per pair: whole "
+         f"{analyse.fmt(cost['mean_whole'], 2)}, nodes {analyse.fmt(cost['mean_nodes'], 2)}; nodes cost more in "
+         f"{cost['dearer']['pairs']}")
+    _say(f"answers, nodes - whole {analyse.fmt(score['difference'], 2)} (interval "
+         f"{analyse.fmt_interval(score['interval'], 2)}) over {score['pairs']} pairs")
+    return 0
+
+
 COMMANDS = {"check": _check, "init-config": _init_config, "smoke": _smoke, "plan-trial": _plan_trial,
             "offline-rows": _offline_rows, "plan-study": _plan_study, "check-plan": _check_plan, "run": _run,
             "status": _status, "export": _export, "calibrate": _calibrate, "params": _params, "predict": _predict,
-            "analyse": _analyse, "picks": _picks}
+            "analyse": _analyse, "picks": _picks, "review": _review}

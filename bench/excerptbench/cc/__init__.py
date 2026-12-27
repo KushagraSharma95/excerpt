@@ -12,6 +12,7 @@ lock), `runner` (runs a plan), `report` (status, export, calibration),
 `study` (the offline table, size strata and study plans), `forecast`
 (parameters, predicted session costs and their manifest), `analyse` (the
 study's measures), `picks` (what the same records say beyond the measures,
-all of it chosen after the sessions ran), `fake_claude` (a stand-in for the
-agent executable) and `cli`.
+all of it chosen after the sessions ran), `review` (further numbers from the
+same records, added after a review of the draft write-up), `fake_claude` (a
+stand-in for the agent executable) and `cli`.
 """

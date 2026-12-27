@@ -675,7 +675,7 @@ def test_the_help_of_the_command(capsys):
         assert words in text, words
     with pytest.raises(SystemExit) as done:
         cli.main(["--help"])
-    assert done.value.code == 0 and "analyse,picks}" in capsys.readouterr().out
+    assert done.value.code == 0 and "analyse,picks,review}" in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------- refusals

@@ -1,0 +1,341 @@
+{
+ "answers": {
+  "all": {
+   "difference": 0.519133,
+   "interval": [
+    -3.264029,
+    4.248643
+   ],
+   "mean_nodes": 37.373733,
+   "mean_whole": 36.8546,
+   "pairs": 150
+  },
+  "by_first_read": {
+   "held": {
+    "difference": 2.500792,
+    "interval": [
+     -2.723655,
+     7.831017
+    ],
+    "mean_nodes": 41.121386,
+    "mean_whole": 38.620594,
+    "pairs": 101
+   },
+   "missed": {
+    "difference": -3.56551,
+    "interval": [
+     -8.006505,
+     0.403677
+    ],
+    "mean_nodes": 29.64898,
+    "mean_whole": 33.21449,
+    "pairs": 49
+   },
+   "missed_not_whole_by_end": {
+    "difference": -5.813636,
+    "interval": [
+     -11.975591,
+     -0.666341
+    ],
+    "mean_nodes": 28.263333,
+    "mean_whole": 34.07697,
+    "pairs": 33
+   },
+   "missed_whole_by_end": {
+    "difference": 1.07125,
+    "interval": [
+     -3.273406,
+     6.475281
+    ],
+    "mean_nodes": 32.506875,
+    "mean_whole": 31.435625,
+    "pairs": 16
+   },
+   "no_judgement": 0
+  },
+  "by_stratum": {
+   "0": {
+    "difference": 1.4806,
+    "interval": [
+     -6.225918,
+     9.57801
+    ],
+    "mean_nodes": 41.8992,
+    "mean_whole": 40.4186,
+    "pairs": 50
+   },
+   "1": {
+    "difference": 0.1266,
+    "interval": [
+     -6.943015,
+     6.694737
+    ],
+    "mean_nodes": 43.3736,
+    "mean_whole": 43.247,
+    "pairs": 50
+   },
+   "2": {
+    "difference": -0.0498,
+    "interval": [
+     -5.004592,
+     4.688518
+    ],
+    "mean_nodes": 26.8484,
+    "mean_whole": 26.8982,
+    "pairs": 50
+   }
+  }
+ },
+ "checks": {
+  "repriced_sessions": 300
+ },
+ "context": {
+  "repriced": [
+   {
+    "context": 0,
+    "nodes_over_whole": {
+     "interval": [
+      -0.422356,
+      -0.308788
+     ],
+     "ratio": -0.366954
+    },
+    "sessions": 300,
+    "tier_sessions": 0,
+    "without_tier": -0.366954
+   },
+   {
+    "context": 20000,
+    "nodes_over_whole": {
+     "interval": [
+      -0.312373,
+      -0.202601
+     ],
+     "ratio": -0.258239
+    },
+    "sessions": 300,
+    "tier_sessions": 0,
+    "without_tier": -0.258239
+   },
+   {
+    "context": 50000,
+    "nodes_over_whole": {
+     "interval": [
+      -0.211459,
+      -0.107728
+     ],
+     "ratio": -0.160343
+    },
+    "sessions": 300,
+    "tier_sessions": 0,
+    "without_tier": -0.160343
+   },
+   {
+    "context": 100000,
+    "nodes_over_whole": {
+     "interval": [
+      -0.119137,
+      -0.022484
+     ],
+     "ratio": -0.071726
+    },
+    "sessions": 300,
+    "tier_sessions": 300,
+    "without_tier": -0.071726
+   },
+   {
+    "context": 150000,
+    "nodes_over_whole": {
+     "interval": [
+      -0.067503,
+      0.024829
+     ],
+     "ratio": -0.022476
+    },
+    "sessions": 300,
+    "tier_sessions": 300,
+    "without_tier": -0.022476
+   }
+  ],
+  "tie_without_tier": 183729.166667
+ },
+ "contexts": [
+  0,
+  20000,
+  50000,
+  100000,
+  150000
+ ],
+ "cost": {
+  "calls": {
+   "difference": 0.3,
+   "nodes": 2.3,
+   "whole": 2.0
+  },
+  "cold_start": {
+   "extra": 3758.2,
+   "nodes_over_whole": {
+    "interval": [
+     -0.342645,
+     -0.244976
+    ],
+    "ratio": -0.294272
+   },
+   "prefix": 3268,
+   "sessions": 298
+  },
+  "dearer": {
+   "interval": [
+    0.151316,
+    0.278146
+   ],
+   "left_out": 0,
+   "median_ratio": 1.17069,
+   "pairs": 32,
+   "share": 0.213333,
+   "ties": 0
+  },
+  "difference": {
+   "cents": 0.055119,
+   "units": 5511.875
+  },
+  "mean_nodes": 9508.755333,
+  "mean_whole": 15020.630333,
+  "nodes_over_whole": {
+   "interval": [
+    -0.422356,
+    -0.308788
+   ],
+   "ratio": -0.366954
+  },
+  "seconds": {
+   "difference": 0.275,
+   "nodes": 4.345407,
+   "whole": 4.070407
+  }
+ },
+ "dataset": "qasper",
+ "export_sha256": [
+  "6dab6827a675cb428e93ab76202d6fe228800058a63b0d555ef447ff75a1ffe7"
+ ],
+ "first": null,
+ "instructions": "neutral",
+ "kind": "calibration",
+ "manifest_sha256": null,
+ "model": "claude-haiku-5-5",
+ "order": {
+  "calls_priced": {
+   "main": null,
+   "measured": 0.193333,
+   "recorded": 0.3
+  },
+  "first": null,
+  "parts": [
+   {
+    "pairs": 15,
+    "share": 0.133333,
+    "whole_by_end": 2
+   },
+   {
+    "pairs": 15,
+    "share": 0.333333,
+    "whole_by_end": 5
+   },
+   {
+    "pairs": 15,
+    "share": 0.133333,
+    "whole_by_end": 2
+   },
+   {
+    "pairs": 15,
+    "share": 0.266667,
+    "whole_by_end": 4
+   },
+   {
+    "pairs": 15,
+    "share": 0.2,
+    "whole_by_end": 3
+   },
+   {
+    "pairs": 15,
+    "share": 0.2,
+    "whole_by_end": 3
+   },
+   {
+    "pairs": 15,
+    "share": 0.333333,
+    "whole_by_end": 5
+   },
+   {
+    "pairs": 15,
+    "share": 0.133333,
+    "whole_by_end": 2
+   },
+   {
+    "pairs": 15,
+    "share": 0.133333,
+    "whole_by_end": 2
+   },
+   {
+    "pairs": 15,
+    "share": 0.066667,
+    "whole_by_end": 1
+   }
+  ],
+  "samples": null
+ },
+ "pairs": {
+  "complete": 150,
+  "documents": 139,
+  "planned": 150
+ },
+ "parts": 10,
+ "plan_sha256": "e6d9ebc0dae29bc2bc082904d8fcf4491d1d3ab06b78d941fc029a3ecd2222a2",
+ "prices": {
+  "input": 1,
+  "output": 5,
+  "read": 0.1,
+  "tier": {
+   "factor": 5,
+   "threshold": 100000
+  },
+  "usd_per_million_units": 0.1,
+  "write_1h": 2,
+  "write_5m": 1.25
+ },
+ "profile": "haiku-5.5",
+ "repeats": {
+  "comparison": {
+   "left_out": 0,
+   "maximum": 711,
+   "median": 293.5,
+   "minimum": 190,
+   "sessions": 22,
+   "total": 8201
+  },
+  "priced": {
+   "share": 0.004119,
+   "units": 5874.375
+  },
+  "priced_all": {
+   "share": 0.00489,
+   "units": 6975.0
+  },
+  "second_search": {
+   "not_whole_by_end": 8,
+   "sessions": 11,
+   "whole_by_end": 3
+  },
+  "surplus": {
+   "left_out": 0,
+   "maximum": 2034,
+   "median": 1945.0,
+   "minimum": 1601,
+   "sessions": 3,
+   "total": 5580
+  }
+ },
+ "resamples": 10000,
+ "seed": 20261215,
+ "split": "train"
+}
