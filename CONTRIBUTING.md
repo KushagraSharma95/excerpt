@@ -37,7 +37,7 @@ The hooks are common open-source tools. `.pre-commit-config.yaml` lists them.
 | `detect-private-key`, `gitleaks` | Private keys, passwords and tokens. Before a push, `gitleaks` reads every commit of the branch. |
 | `ruff-check` | Likely bugs, unused code, import order, long lines and missing docstrings. |
 | `codespell` | Common spelling mistakes. |
-| `actionlint`, `zizmor` | Errors and security problems in the workflows. `actionlint` checks the shell code of `run:` steps only when `shellcheck` is installed. CI has it. `zizmor` skips `publish.yml` until 0.2.0 is released. |
+| `actionlint`, `zizmor` | Errors and security problems in the workflows. `actionlint` checks the shell code of `run:` steps only when `shellcheck` is installed. CI has it. |
 | `pytest` | Failing tests. It runs before a push only. |
 
 If `gitleaks` reports something that is not a secret, add the fingerprint that it
@@ -112,12 +112,15 @@ repository's settings, under Rules.
 1. In a pull request, set the version in `src/excerpt/__init__.py`,
    `.claude-plugin/plugin.json` and `docs/api.md`, and write the date in
    `CHANGELOG.md`: `## [X.Y.Z] - YYYY-MM-DD`. The tests fail if the versions differ.
-2. After the merge, tag that commit on `main` with `vX.Y.Z` and push the tag.
+2. After the merge, tag that commit on `main` with `vX.Y.Z`, by a pushed tag or on
+   GitHub's release page.
 
-The tag starts `publish.yml`. It runs the tests on Python 3.9 and 3.15, compares the tag
-with the version and the changelog, and builds the package. Then it publishes to PyPI by
-trusted publishing, which needs no stored token. PyPI knows the workflow by the file name
-`publish.yml` and the environment `pypi`, so do not rename them.
+The tag starts `publish.yml`. It runs `test.yml` again, checks that the tagged commit is on
+`main`, compares the tag with the version and the changelog, and builds the package. Then
+it publishes to PyPI by trusted publishing, which needs no stored token, and adds the built
+files to the GitHub Release. If the tag has no release yet, it creates one with this
+version's section of the changelog. PyPI knows the workflow by the file name `publish.yml`
+and the environment `pypi`, so do not rename them.
 
 If a run fails after the upload to PyPI, use "Re-run failed jobs", never "Re-run all jobs".
 The second one builds the files again. They differ, and PyPI refuses them.
