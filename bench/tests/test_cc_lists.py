@@ -9,13 +9,15 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 import pytest
 
 from test_cc_support import MODEL, assistant_obj, gone, init_obj, quiet, tree
-from test_cc_support_2 import ALL, FILE_ARMS, P, QUICK, SMOKE, block, config_2, given, lists_data, lists_file
+from test_cc_support_2 import (ALL, FILE_ARMS, P, QUICK, SMOKE, block, config_2, given, lists_data, lists_file,
+                               names_hash, run_2, shown_names)
 
 from excerptbench.cc import arms, cli, installed, lists, runner, spec, stream
 from excerptbench.cc.guard import GuardError
@@ -103,7 +105,8 @@ def init_record(name, **change):
     shown = block(name)
     init = {"tools": list(reversed(shown["tools"])), "plugins": shown["plugins"], "skills": shown["skills"],
             "mcp_servers": [{"name": s, "status": "connected"} for s in shown["servers"]], "mcp_server_errors": [],
-            "slash_commands": shown["slash_commands"], "agents": shown["agents"], "version": "2.1.326"}
+            "slash_commands": shown["slash_commands"], "agents": shown["agents"], "version": "2.1.326",
+            "names_sha256": shown["names_sha256"]}
     init.update(change)
     return init
 
@@ -133,7 +136,8 @@ def test_the_hash_of_the_names():
     whole = block("whole")
     assert lists.names_sha256(whole) == hashlib.sha256(json.dumps(
         {k: whole[k] for k in ("plugins", "servers", "tools")}, separators=(",", ":")).encode()).hexdigest()
-    assert lists.names_sha256(dict(whole, skills=9)) == lists.names_sha256(whole) != lists.names_sha256(block("plugin"))
+    changed = dict(whole, skills=9, names_sha256="0" * 64)
+    assert lists.names_sha256(changed) == lists.names_sha256(whole) != lists.names_sha256(block("plugin"))
 
 
 # ---------------------------------------------------------------- the file
@@ -160,7 +164,8 @@ def bad_files():
     yield dict(good, arms={"other": block("whole")}), "arms may hold only"
     whole = block("whole")
     for change in ({"tools": "x"}, {"tools": ["b", "a"]}, {"tools": ["a", "a"]}, {"servers": [1]}, {"plugins": None},
-                   {"skills": -1}, {"agents": True}, {"slash_commands": "3"}, {"more": 1}):
+                   {"skills": -1}, {"agents": True}, {"slash_commands": "3"}, {"more": 1}, {"names_sha256": None},
+                   {"names_sha256": "0" * 63}, {"names_sha256": "A" * 64}):
         yield dict(good, arms={"whole": dict(whole, **change)}), "the arm whole must have the keys"
     yield dict(good, arms={"whole": {k: v for k, v in whole.items() if k != "skills"}}), "the arm whole must have the"
     yield dict(good, arms={"whole": []}), "the arm whole must have the keys"
@@ -227,20 +232,26 @@ def test_an_init_line_meets_its_own_names():
 # ---------------------------------------------------------------- made from the agent
 
 def make(tmp_path, scenario=None, names=ALL, timing=QUICK, log=quiet, **config):
-    return installed.make_lists(config_2(tmp_path, scenario, **config), names, log, timing)
+    return installed.make_lists(config_2(tmp_path, scenario, **config), names, log, _timing=timing)
 
 
-def test_the_lists_of_the_stand_in(tmp_path):
-    before = set(os.listdir("/tmp"))
+STARTED = ("one session per arm is started and ended at its first line; a first model request may already be out, and "
+           "nothing of it is read or counted")
+
+
+def test_the_lists_of_the_stand_in(tmp_path, monkeypatch):
+    own = tmp_path / "temporary"  # a directory of this test alone, since another run may use the common one
+    own.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(own))
     said = []
     assert make(tmp_path, log=said.append) == lists_data()
-    assert said == ["whole: tools 2, plugins 5, servers 1, problems 0",
+    assert said == [STARTED, "whole: tools 2, plugins 5, servers 1, problems 0",
                     "nodes: tools 2, plugins 5, servers 1, problems 0",
                     "builtin: tools 22, plugins 6, servers 0, problems 0",
                     "plugin: tools 26, plugins 7, servers 1, problems 0",
                     "plugin-only: tools 4, plugins 7, servers 1, problems 0"]
     assert tree(tmp_path / "files") == tree(tmp_path / "cwd") == set()
-    assert not {p for p in set(os.listdir("/tmp")) - before if p.startswith("cc-lists-")}
+    assert os.listdir(own) == []
     for name in FILE_ARMS:  # started as in a run: the arm's command line and environment, beside the document
         seen, cfg = given(tmp_path, name, SMOKE), config_2(tmp_path)
         prompt = seen["argv"][4]
@@ -349,6 +360,39 @@ def test_a_session_that_changes_the_folder_before_its_init_line(tmp_path, monkey
         make(tmp_path, names=["builtin"])
 
 
+def test_the_names_are_shown_on_request_only(tmp_path):
+    said = []
+    data = installed.make_lists(config_2(tmp_path), ["builtin", "plugin", "plugin-only"], said.append, True, QUICK)
+    assert data == lists_data(["builtin", "plugin", "plugin-only"])
+    for name in FILE_ARMS:
+        for kind, names in shown_names(name).items():
+            line = f"{name}: {kind}: "
+            assert line + (", ".join(sorted(names)) or "none listed") in said
+    assert not any("excerpt:excerpt" in line for line in said if line.startswith("builtin"))
+    assert "general-purpose" not in lists.dumps(data)
+    said = []
+    lines = [init_obj(tools=["Read", "Bash"], agents=None,
+                      skills=["planted.person@corp-example.com", "x\n\x1b[2J", "fine"],
+                      slash_commands=[{"name": "b"}, 7])]
+    data = installed.make_lists(config_2(tmp_path, {"sessions": {"builtin": {"lines": lines}}}), ["builtin"],
+                                said.append, True, QUICK)
+    assert [line for line in said if line.startswith("builtin: ")][1:] == [
+        "builtin: skills: fine, [withheld], [withheld]", "builtin: agents: none listed",
+        "builtin: slash_commands: 7, b"]
+    assert data["arms"]["builtin"]["agents"] is None
+
+
+def test_other_names_than_the_lists_have_are_a_flag_and_no_stop(tmp_path):
+    changed = lists_data()
+    changed["arms"]["plugin"]["names_sha256"] = names_hash("builtin")
+    code, run_dir = run_2(tmp_path, {"steps": []}, lists=lists_file(tmp_path, changed))
+    assert code == 0
+    for r in (json.loads(line) for line in (run_dir / "journal.jsonl").read_text().splitlines()):
+        if r["type"] == "session":
+            assert ("names_changed" in r["flags"]) is (r["key"]["arm"] == "plugin")
+            assert r["init"]["names_sha256"] == names_hash(r["key"]["arm"])
+
+
 # ---------------------------------------------------------------- the command
 
 @pytest.fixture
@@ -366,7 +410,8 @@ def call(capsys, *argv):
 def test_the_command(files, capsys):
     out = files / "new" / "lists.json"
     argv = ["lists", "--config", files / "config.json", "--arms", "plugin", "builtin", "--arms", "whole", "--out", out]
-    code, printed, err = call(capsys, *argv)
+    code, printed, err = call(capsys, *argv, "--show-names")
+    assert "\nplugin: skills: " in printed and "excerpt:excerpt" in printed
     assert (code, err) == (0, "") and lists.load(out)[0] == lists_data(["whole", "builtin", "plugin"])
     assert printed.splitlines()[-1] == (f"{out}: 3 arms, agent stand-in 2.1.326, model {MODEL}, problems 0; sha256 "
                                         f"{hashlib.sha256(out.read_bytes()).hexdigest()}")
@@ -392,7 +437,8 @@ def test_the_command_writes_nothing_after_a_stop(tmp_path, capsys):
     (tmp_path / "config.json").write_text(config.to_json(), encoding="utf-8")
     code, printed, err = call(capsys, "lists", "--config", tmp_path / "config.json", "--arms", "builtin", "--out",
                               tmp_path / "lists.json")
-    assert (code, printed) == (3, "") and err.startswith("excerptbench cc lists: builtin: api_key: apiKeySource is")
+    assert (code, printed) == (3, STARTED + "\n")
+    assert err.startswith("excerptbench cc lists: builtin: api_key: apiKeySource is")
     assert not (tmp_path / "lists.json").exists()
 
 
@@ -424,6 +470,6 @@ def test_a_signal_ends_the_session_and_nothing_is_written(tmp_path, signum, code
     pid = json.loads(record.read_text(encoding="utf-8"))["pid"]
     proc.send_signal(signum)
     out, err = proc.communicate(timeout=30)
-    assert (proc.returncode, out) == (code, "")
+    assert (proc.returncode, out) == (code, STARTED + "\n")
     assert err == f"excerptbench cc lists: stopped: {reason}; nothing was written\n"
     assert gone(pid) and tree(tmp_path / "files") == set() and not (tmp_path / "lists.json").exists()

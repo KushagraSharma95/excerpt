@@ -67,16 +67,16 @@ def test_what_is_expected_of_each_arm():
     assert arms.expected("whole", LISTS["whole"]) == arms.expected("nodes", LISTS["nodes"]) == study
     assert arms.expected("builtin", LISTS["builtin"]) == Expected(
         tools=tuple(BUILT_IN), own_tools=("Read", "Bash"), servers=(), own_server=None, plugins=("cc-plugin-flag",),
-        from_lists=True, flag_other_calls=False, stop_unlisted=False)
+        from_lists=True, flag_other_calls=False, stop_unlisted=False, cycles=True)
     plugin = arms.expected("plugin", LISTS["plugin"])
     assert dataclasses.replace(plugin, own_tools=tuple(sorted(plugin.own_tools))) == Expected(
         tools=tuple(BUILT_IN + PLUGIN), own_tools=tuple(["Bash", "Read"] + PLUGIN), servers=(SERVER,),
         own_server=SERVER, plugins=("cc-plugin-flag", "excerpt"), from_lists=True, flag_other_calls=False,
-        stop_unlisted=False)
+        stop_unlisted=False, cycles=True)
     alone = arms.expected("plugin-only", LISTS["plugin-only"])
     assert dataclasses.replace(alone, own_tools=tuple(sorted(alone.own_tools))) == Expected(
         tools=tuple(["EndConversation"] + PLUGIN), own_tools=tuple(PLUGIN), servers=(SERVER,), own_server=SERVER,
-        plugins=("excerpt",), from_lists=True, flag_other_calls=True, stop_unlisted=False)
+        plugins=("excerpt",), from_lists=True, flag_other_calls=True, stop_unlisted=False, cycles=True)
 
 
 @pytest.mark.parametrize("arm", ALL)
@@ -231,12 +231,21 @@ def answer(tid="t9", is_error=DROP, parent=None, kind="tool_result"):
 @pytest.mark.parametrize("arm", FILES)
 def test_a_call_of_a_tool_that_does_not_exist_is_a_flag(arm, where):
     for name in ("Grep", "ListMcpResourcesTool", "", "mcp_docstore", "MCP__docstore__read_file", "task", "agent"):
-        for kind in ("tool_use", "server_tool_use"):
-            p, stop = call(arm, name, where, kind)
-            assert stop is None
-            for is_error in (DROP, False, True):  # whatever comes back
-                assert p.feed(answer(is_error=is_error)) is None
-            assert p.finish().flags == ["unlisted_tool_call"] and p.finish().stop is None
+        p, stop = call(arm, name, where)
+        assert stop is None
+        for is_error in (DROP, False, True):  # whatever comes back
+            assert p.feed(answer(is_error=is_error)) is None
+        assert p.finish().flags == ["unlisted_tool_call"] and p.finish().stop is None
+
+
+@pytest.mark.parametrize("where", sorted(TOOL_LINES))
+@pytest.mark.parametrize("arm", ALL)
+def test_a_tool_that_runs_at_the_vendors_side_stops_in_every_arm(arm, where):
+    for kind in ("server_tool_use", "mcp_tool_use"):
+        for name, shown in (("WebSearch", "WebSearch"), ("Read", "Read"), ("web_search", "[unlisted]")):
+            _, stop = call(arm, name, where, kind)
+            assert stop.reason == "foreign_tool_call"
+            assert arm in ("whole", "nodes") or stop.detail.endswith(f"a block of the type {kind}: {shown}")
 
 
 @pytest.mark.parametrize("name", [None, 7, DROP, ["Read"], {"name": "Read"}])
@@ -249,7 +258,7 @@ def test_a_call_whose_name_cannot_be_read_stops(arm, name):
 
 
 FOREIGN = "mcp__github__search"
-WORKED = ("foreign_tool_call", "a tool that the init line does not list has worked: mcp__github__search")
+WORKED = ("foreign_tool_call", "a tool that the init line does not list has worked: [unlisted]")
 
 
 @pytest.mark.parametrize("where", sorted(TOOL_LINES))
@@ -299,9 +308,9 @@ def test_a_listed_tool_of_a_server_may_work():
     assert stop is None and p.feed(answer()) is None and p.finish().flags == []
 
 
-def test_a_foreign_name_is_shown_only_when_it_is_a_plain_one():
+def test_a_foreign_name_is_never_shown():
     p, _ = call("plugin", "mcp__planted.person@corp-example.com__send")
-    assert p.feed(answer()).detail == "a tool that the init line does not list has worked: [withheld]"
+    assert p.feed(answer()).detail == "a tool that the init line does not list has worked: [unlisted]"
 
 
 @pytest.mark.parametrize("arm", ["builtin", "plugin"])
@@ -375,7 +384,7 @@ def test_the_names_of_the_agents_own_parts_are_recorded_in_full():
     p.feed(assistant("m1", [tool_use("t1", LONG), tool_use("t2", "AnotherLongMadeUpToolName")], usage()))
     parsed = p.finish()
     assert parsed.init["tools"] == tools == parsed.shape["init"]["tools"] and parsed.init["plugins"] == plugins
-    assert parsed.calls[0]["tools"] == [LONG, "[withheld]"]  # the second name is the model's own
+    assert parsed.calls[0]["tools"] == [LONG, "[unlisted]"]  # the second name is the model's own
     assert parser("builtin").feed(init_of("builtin", tools=tools)).detail.endswith(": " + LONG)
     assert parser("builtin").feed(init_of("builtin", plugins=plugins)).detail == "plugins: cc-plugin-user-account"
     old = Parser(MODEL)  # cc-1 shows them as it did

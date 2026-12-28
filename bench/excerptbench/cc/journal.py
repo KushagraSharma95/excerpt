@@ -174,7 +174,8 @@ def pending_stop(records: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
             pending = {"reason": str(r.get("reason")), "ts": r.get("ts")}
         elif kind in SESSION_TYPES:
             stop = r.get("stop") if isinstance(r.get("stop"), dict) else {}
-            reason = f"stop:{stop.get('reason')}" if r.get("status") == "guard" else \
+            reason = f"stop:{stop.get('reason')}" \
+                if r.get("status") == "guard" and stop.get("reason") != "cwd_changed" else \
                 "cwd_changed" if "cwd_changed" in (r.get("flags") or []) else \
                 "record_error" if r.get("status") == "record_error" else None
             if reason is not None:

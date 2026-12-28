@@ -10,9 +10,9 @@ cut in the middle is not received.
 
 Pure functions: no file, no clock, no process. What goes in (`Call`) holds
 text of the session and stays in memory. What comes out of `measure` holds
-numbers, booleans, names of tools that the session lists, other names that
-pass `stream.safe_name`, and words of a closed vocabulary, never text of the
-file, of an input or of a result.
+numbers, booleans, names of tools that the session lists, and words of a
+closed vocabulary (among them the names of `spec.KNOWN_CALLS`), never text of
+the file, of an input or of a result.
 """
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from .. import datasets, tokens
 from . import stream
 from .spec import PLUGIN_NAME, PLUGIN_SKILL, PLUGIN_TOOL_PREFIX, SUBAGENT_TOOLS, TOOL_NAMES
 
+UNLISTED_KIND = "unlisted"  # the kind of a call of a tool that the session does not list; it has no detail
 READ_WORDS = 8  # a result is a read when it holds a line of at least this many words
 WHOLE_SHARE = 0.99  # the share of the file from which on it counts as received whole
 # Marks of a result that only points to a saved file, because the text itself was too long.
@@ -49,7 +50,7 @@ class Call:
     input: Any  # the call's arguments
     text: Optional[str]  # the result's text; None when no result came back
     error: bool = False  # the result's `is_error`
-    listed: bool = False  # whether the session's init line lists the tool
+    listed: bool = True  # whether the session's init line lists the tool
 
 
 @dataclass(frozen=True)
@@ -117,11 +118,12 @@ def kind(name: Optional[str]) -> str:
     return "plugin" if isinstance(name, str) and name.startswith(PLUGIN_TOOL_PREFIX) else "builtin"
 
 
-def short_name(name: Optional[str], listed: bool = False) -> str:
+def short_name(name: Optional[str], listed: bool = True) -> str:
     """A tool's name as records show it: a plugin tool without PLUGIN_TOOL_PREFIX, any other in full. The name of a
-    tool that the session does not list is the model's own and goes through `stream.safe_name`."""
-    short = name[len(PLUGIN_TOOL_PREFIX):] if name and kind(name) == "plugin" else name
-    return stream.tool_name(short, TOOL_NAMES) if listed else stream.safe_name(short)
+    tool that the session does not list is the model's own and goes through `stream.called_name`."""
+    shown = name if listed else stream.called_name(name)
+    short = shown[len(PLUGIN_TOOL_PREFIX):] if shown and kind(shown) == "plugin" else shown
+    return stream.tool_name(short, TOOL_NAMES) if listed else short
 
 
 def command_word(command: object) -> Optional[str]:
@@ -208,7 +210,8 @@ def measure(markdown: str, item: Optional[datasets.Item], calls: Sequence[Call],
     seen: Set[int] = set()
     first: Optional[Dict[str, Any]] = None
     for i, call in enumerate(calls):
-        what = [short_name(call.name, call.listed), kind(call.name), detail(call.name, call.input)]
+        what = [short_name(call.name, call.listed), kind(call.name), detail(call.name, call.input)] if call.listed \
+            else [short_name(call.name, False), UNLISTED_KIND, None]
         if call.text is None:
             rows.append(what + [None, False, False, None, None, False, None])
             continue
@@ -232,8 +235,9 @@ def measure(markdown: str, item: Optional[datasets.Item], calls: Sequence[Call],
                 "judgement": judgement(item, "\n".join(texts)), "reads": sum(1 for c in named if c["read"])},
         "plugin_calls": sum(1 for c in named if c["kind"] == "plugin"),
         "plugin_reads": sum(1 for c in named if c["kind"] == "plugin" and c["read"]),
-        "tool_search": sum(1 for call in calls if call.name == "ToolSearch"),
-        "skill_plugin": sum(1 for call, c in zip(calls, named) if call.name == "Skill" and c["detail"] == "plugin"),
+        "tool_search": sum(1 for call in calls if call.listed and call.name == "ToolSearch"),
+        "skill_plugin": sum(1 for call, c in zip(calls, named) if call.listed and call.name == "Skill"
+                            and c["detail"] == "plugin"),
         "denied": sum(1 for c in named if c["denied"]),
         "pointers": sum(1 for c in named if c["pointer"]),
         "subagent_calls": sum(1 for call in calls if call.listed and call.name in SUBAGENT_TOOLS),

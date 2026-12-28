@@ -24,10 +24,10 @@ from .. import datasets
 from ..datasets import Doc
 from ..live import prompts as live_prompts
 from ..readers import Prepared
-from . import arms, folder, guard, journal, lists, received, runner, stream
+from . import arms, cost, folder, guard, journal, lists, received, runner, stream
 from . import plan as plans
 from .smoke import SMOKE_DOC_ID, smoke_split
-from .spec import ARMS_2, PROTOCOL_2, Config, canonical, validate
+from .spec import ARMS_2, PROTOCOL_2, Config, canonical, profile, validate
 
 SMOKE_PATH = live_prompts.doc_path("smoke", SMOKE_DOC_ID)  # the built-in document's, for the warm-ups and the lists
 WARMUP_TRIES = 2  # how often a warm-up that ends as error or timeout is started before the run stops
@@ -73,13 +73,14 @@ def _launch(config: Config, name: str, doc: Doc, path: str, prompt: str, sdir: P
 
 # ---------------------------------------------------------------- before a run
 
-def check_run(config: Config, plan: Dict[str, Any], lists_path: Optional[Path],
-              plan_sha256: Optional[str]) -> Setup:
+def check_run(config: Config, plan: Dict[str, Any], lists_path: Optional[Path], plan_sha256: Optional[str],
+              stop_at: Optional[float], stop_at_usd: Optional[float]) -> Setup:
     """What a run of a cc-2 plan needs, checked before anything is written.
 
     The configuration has the fields that the plan's arms need
     (`arms.check_config`). `plan_sha256` is the plan's hash; only a plan of
-    the kind `installed` must be given it. The lists fit the run
+    the kind `installed` must be given it. Both ceilings are given, since
+    every run must stop by itself. The lists fit the run
     (`lists.check`) and were made with the version that the agent reports
     now. The plugin's folder holds the plugin (`arms.check_plugin`), if an
     arm loads it. An InputError, a ConfigError or, when the agent does not
@@ -91,6 +92,9 @@ def check_run(config: Config, plan: Dict[str, Any], lists_path: Optional[Path],
         raise runner.PrepareError(f"a plan of the kind installed runs only with --plan-sha256; this one has {sha}")
     if plan_sha256 not in (None, sha):
         raise runner.PrepareError(f"--plan-sha256 names another plan; this one has {sha}")
+    if stop_at is None or stop_at_usd is None:
+        raise runner.PrepareError(f"a plan of protocol {PROTOCOL_2} runs only with both ceilings, "
+                                  "--stop-at-utilization and --stop-at-usd")
     if lists_path is None:
         raise runner.PrepareError(f"a plan of protocol {PROTOCOL_2} runs only with --lists, the file of cc lists")
     data, lists_sha256 = lists.load(lists_path)
@@ -115,6 +119,21 @@ def resume_problem(records: List[Dict[str, Any]], setup: Setup) -> Optional[str]
 
 
 # ---------------------------------------------------------------- the run
+
+def _priced(price: Dict[str, Any], parsed: stream.Parsed, config: Config,
+            name: str) -> Tuple[Dict[str, Any], Optional[List[List[Any]]]]:
+    """(the runner's price of a session, its totals per model). In the arms whose agent can start a helper, `usd`
+    becomes the whole session's cost by the totals (`cost.cost`), so that the spending ceiling counts what a helper
+    really used; what the runner makes of a helper's calls alone (`side`) rests on placeholder counts."""
+    if parsed.result is None:
+        return price, None
+    rows = cost.totals(parsed.result["model_usage"], config.cache_ttl)
+    if arms.get(name).real_file:
+        whole = cost.cost([[c[k] for k in cost.KINDS] for c in parsed.calls], rows, config.model)
+        if whole.extra and not whole.unpriced:
+            price = dict(price, usd=profile(config.model).usd(whole.units))
+    return price, rows
+
 
 class Run(runner._Run):
     """One invocation of `runner.run` for a plan of protocol cc-2."""
@@ -197,7 +216,7 @@ class Run(runner._Run):
         if code is None and self.folder is not None:
             strays = self.folder.strays()
             if strays:
-                return self.stop("cwd_changed", f"before a session: {strays}", 3)
+                return self.stop(runner.CWD_CHANGED, f"before a session: {strays}", 3)
         return code
 
     def _launch(self, arm: str, doc: Doc, path: str, prompt: str, sdir: Path) -> runner.Launch:
@@ -218,12 +237,12 @@ class Run(runner._Run):
         def record(parsed: stream.Parsed, agent: runner.AgentRun, started: str, wall: float) -> Dict[str, Any]:
             flags = runner.flags_of(parsed, agent)
             runner._text_file(sdir / "stderr.txt", runner.stderr_text(agent.stderr))
-            cost = runner.price(parsed.calls, parsed.side, config.model, flags)
+            priced, rows = _priced(runner.price(parsed.calls, parsed.side, config.model, flags), parsed, config, name)
             return dict(
                 known, status=runner.status_of(parsed, agent), flags=sorted(flags), started=started,
                 ended=journal.now(), wall_s=round(wall, 3), exit_code=agent.exit_code, signal=agent.signum,
-                stop={"reason": parsed.stop.reason, "detail": parsed.stop.detail} if parsed.stop else None,
-                init=parsed.init, calls=parsed.calls, side=parsed.side, result=parsed.result, price=cost,
+                stop=runner.stop_of(parsed, agent),
+                init=parsed.init, calls=parsed.calls, side=parsed.side, result=parsed.result, price=priced, totals=rows,
                 rate_limits=parsed.rate_limits, retries=parsed.retries,
                 tokens_in=sum(c["input"] + c["write"] + c["read"] for c in parsed.calls),
                 tokens_out=sum(c["output"] for c in parsed.calls), cwd_changes=list(agent.changed))
@@ -243,14 +262,17 @@ class Run(runner._Run):
 
     def _record(self, s: Dict[str, Any], attempt: int, failures: int, key: Dict[str, Any], nonce: str, sdir: Path,
                 parsed: stream.Parsed, agent: runner.AgentRun, started: str, wall: float) -> Dict[str, Any]:
-        """The runner's record with three more fields: `received` (`received.measure`), `denials` (the permission
-        denials that the result line counts, null without one) and `cwd_changes` (what the session left changed in
-        `files_cwd`)."""
+        """The runner's record with more fields: `received` (`received.measure`), `denials` (the permission denials
+        that the result lines count, null without one), `cwd_changes` (what the session left changed in `files_cwd`),
+        `cycles` (the number of result lines), `side_same` (the helpers' model calls on the session's model) and
+        `totals` (`cost.totals`, null without a result line). Its price is that of `_priced`."""
         record = super()._record(s, attempt, failures, key, nonce, sdir, parsed, agent, started, wall)
         record["received"] = received.measure(self.inputs.docs[s["doc_id"]].markdown, self.inputs.items[s["qid"]],
                                               received.calls_of(parsed), parsed.side_calls)
         record["denials"] = None if parsed.result is None else parsed.result["permission_denials"]
         record["cwd_changes"] = list(agent.changed)
+        record.update(cycles=parsed.cycles, side_same=parsed.side_same)
+        record["price"], record["totals"] = _priced(record["price"], parsed, self.config, s["arm"])
         return record
 
 
@@ -260,8 +282,11 @@ class _InitLine(stream.Parser):
     """Reads a session's stream up to its init line and ends the session there (LISTED). The line's names are taken
     as they are; what else the guard says about it, and about any line before it, is a stop as in a run."""
 
+    names: Dict[str, Optional[List[str]]] = {}  # `stream.init_names` of the line: for the console only
+
     def _init(self, obj: dict) -> Optional[stream.Stop]:
         self.expected = stream.shown(obj)
+        self.names = stream.init_names(obj)
         return super()._init(obj) or LISTED
 
 
@@ -289,15 +314,18 @@ def _first_line(launch: runner.Launch, name: str, timing: runner.Timing,
 
 
 def make_lists(config: Config, names: Sequence[str], log: Callable[[str], None] = print,
-               _timing: Optional[runner.Timing] = None) -> Dict[str, Any]:
+               show_names: bool = False, _timing: Optional[runner.Timing] = None) -> Dict[str, Any]:
     """The content of a lists file (`lists`) for these arms, from the agent itself.
 
     One session per arm starts exactly as in a run, on the built-in document
     and question. Its init line is read, its process group is ended at once,
-    and nothing after that line is read or kept. The checks before a run come
-    first (configuration, plugin, preflight, `files_cwd`). What an arm must
-    show and does not is in `problems`, and so is an arm without an init
-    line, which has no lists. GuardError when a check fails, when the init
+    and nothing after that line is read or kept. By then the agent may have
+    sent a first model request, which nothing counts (`log` says so). With
+    `show_names` the skills, agents and slash commands of every arm go to
+    `log` too, through `stream.safe_name`; the lists hold their hash. The
+    checks before a run come first (configuration, plugin, preflight,
+    `files_cwd`). What an arm must show and does not is in `problems`, and so
+    is an arm without an init line, which has no lists. GuardError when a check fails, when the init
     line names an API key source other than `none` or another model, and when
     a session changed `files_cwd`; then there are no lists at all.
     """
@@ -316,6 +344,8 @@ def make_lists(config: Config, names: Sequence[str], log: Callable[[str], None] 
     with tempfile.TemporaryDirectory(prefix="cc-lists-") as tmp, runner._signals():
         markdown_file = Path(tmp) / "document.md"
         markdown_file.write_bytes(doc.markdown.encode("utf-8"))
+        log("one session per arm is started and ended at its first line; a first model request may already be out, and "
+            "nothing of it is read or counted")
         for name in names:
             sdir = Path(tmp) / name
             sdir.mkdir()
@@ -337,4 +367,6 @@ def make_lists(config: Config, names: Sequence[str], log: Callable[[str], None] 
             out["problems"] += found
             log(f"{name}: tools {len(block['tools'])}, plugins {len(block['plugins'])}, servers "
                 f"{len(block['servers'])}, problems {len(found)}")
+            for kind, shown in launch.parser.names.items() if show_names else ():
+                log(f"{name}: {kind}: " + ("none listed" if not shown else ", ".join(map(stream.safe_name, shown))))
     return out

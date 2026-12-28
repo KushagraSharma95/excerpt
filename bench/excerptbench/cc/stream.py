@@ -23,7 +23,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from .spec import CALL_ALIASES, PLUGIN_NAME, SERVER, TOLERATED_PLUGINS, TOLERATED_TOOLS, TOOL_NAMES
+from .spec import (CALL_ALIASES, KNOWN_CALLS, PLUGIN_NAME, SERVER, TOLERATED_PLUGINS, TOLERATED_TOOLS, TOOL_NAMES,
+                   UNLISTED, canonical)
 
 REDACTED = "[redacted]"
 WITHHELD = "[withheld]"
@@ -63,6 +64,8 @@ USAGE_NESTED = {"cache_creation": ("ephemeral_5m_input_tokens", "ephemeral_1h_in
                 "server_tool_use": ("web_search_requests", "web_fetch_requests")}
 MODEL_USAGE_FIELDS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens",
                       "webSearchRequests", "webFetchRequests", "costUSD", "contextWindow", "maxOutputTokens")
+MODEL_SPLIT_FIELDS = ("cacheCreationEphemeral5mInputTokens", "cacheCreationEphemeral1hInputTokens")  # kept in cc-2
+NAME_LISTS = ("skills", "agents", "slash_commands")  # lists of names in the init line that cc-2 keeps as one hash
 SPLIT_KEYS = USAGE_NESTED["cache_creation"]
 # Rate-limit fields kept, by normalised name; the same for each window of `unifiedWindows`.
 LIMIT_FIELDS = {"status": "status", "ratelimittype": "rateLimitType", "resetsat": "resetsAt",
@@ -141,6 +144,28 @@ def listed_name(name: object, listed: Sequence[str]) -> Optional[str]:
     if not isinstance(name, str):
         return None
     return next((n for n in (name, CALL_ALIASES.get(name)) if n in listed), None)
+
+
+def called_name(name: object) -> str:
+    """The name of a called tool that the session does not list, as protocol cc-2 writes it: one of KNOWN_CALLS as it
+    is, any other as UNLISTED, since the model can call a tool by any text."""
+    return name if isinstance(name, str) and name in KNOWN_CALLS else UNLISTED
+
+
+def init_names(init: dict) -> Dict[str, Optional[List[str]]]:
+    """The sorted names in the lists NAME_LISTS of an init line, None for a list that is not there. An entry that is
+    neither a name nor an object with a `name` stands as its JSON text."""
+    def name(entry: object) -> str:
+        entry = _plugin_name(entry)
+        return entry if isinstance(entry, str) else json.dumps(entry, sort_keys=True, ensure_ascii=True)
+
+    return {k: sorted(map(name, init[k])) if isinstance(init.get(k), list) else None for k in NAME_LISTS}
+
+
+def names_digest(init: dict) -> str:
+    """The SHA-256 of the canonical JSON of `init_names`: what tells whether two sessions have the same skills, agents
+    and slash commands, without the names."""
+    return digest(canonical(init_names(init)))
 
 
 def home_dir() -> str:
@@ -549,6 +574,12 @@ class Expected:
     recorded in full (`tool_name`, `plugin_name`), a helper model matches by
     the start of its id, as the configured model does, and a subagent's call
     must run on the configured model or on a helper.
+
+    `cycles` is for the arms whose agent can start a helper in the
+    background. When the helper is done, the agent goes on in the same
+    process: with one more init line, perhaps more calls, and one more result
+    line. The parser then sums up over the result lines (`Parser._summed`) and
+    says when nothing is open any more (`Parser.unfinished`).
     """
 
     tools: Tuple[str, ...] = TOOL_NAMES + TOLERATED_TOOLS  # tools the init line may list
@@ -559,6 +590,8 @@ class Expected:
     from_lists: bool = False  # protocol cc-2 (see above)
     flag_other_calls: bool = True  # a call of a tool that is not in `own_tools` sets `tolerated_tool_called`
     stop_unlisted: bool = True  # a call of a tool that is not listed is a stop; False: see `Parser._unlisted`
+    cycles: bool = False  # the stream can hold several cycles (see above)
+    names_sha256: Optional[str] = None  # `names_digest` of the lists' init line; another sets the flag `names_changed`
 
 
 def shown(init: dict) -> Expected:
@@ -611,6 +644,8 @@ class Parsed:
     shape: Dict[str, Any]
     result_texts: List[str] = field(default_factory=list, repr=False)  # the text of each entry of `tool_results`
     listed: Tuple[str, ...] = ()  # the tools of the last init line, as the agent named them
+    cycles: int = 0  # the number of result lines
+    side_same: int = 0  # the side calls that ran on the session's own model
 
 
 @dataclass
@@ -664,6 +699,10 @@ class Parser:
         self.tool_results: List[Dict[str, Any]] = []
         self.result_texts: List[str] = []
         self._listed: Tuple[str, ...] = ()  # the tools of the last init line, as the agent named them
+        self.cycles = 0  # the result lines so far
+        self._results: List[Dict[str, Any]] = []  # their records
+        self._cycle_open = False  # an init line came after the last result line
+        self._tasks_open = False  # the last `background_tasks_changed` line named a task
         self._foreign: Dict[str, str] = {}  # tool use id: shown name, of every call of an MCP tool that is not listed
         self._calls: Dict[Key, _Call] = {}
         self._order: List[Key] = []
@@ -676,6 +715,11 @@ class Parser:
         self._ids_matched: Optional[bool] = None
         self._shape: Dict[str, Any] = {"lines": {}, "init_keys": None, "result_keys": None, "usage_keys": {},
                                        "rate_limit_keys": [], "init": None, "model_usage_models": []}
+
+    def unfinished(self) -> bool:
+        """Whether, after a result line, the agent has more to do: a cycle or a background task is still open. Always
+        False when the stream has a single cycle (`Expected.cycles`)."""
+        return self.expected.cycles and (self._cycle_open or self._tasks_open)
 
     # -- feeding
 
@@ -727,6 +771,8 @@ class Parser:
             found = found or self._result(obj)
         else:
             self.other[name] = self.other.get(name, 0) + 1
+            if kind == "system" and subtype == "background_tasks_changed" and isinstance(obj.get("tasks"), list):
+                self._tasks_open = bool(obj["tasks"])
             if kind == "system" and subtype == "api_retry":
                 status = obj.get("error_status")
                 self.retries.append({"attempt": obj.get("attempt") if _is_count(obj.get("attempt")) else None,
@@ -753,6 +799,7 @@ class Parser:
     def _init(self, obj: dict) -> Optional[Stop]:
         if self.init is not None:
             self.flags.add("init_repeated")
+        self._cycle_open = True
         tools = obj.get("tools")
         tools_ok = isinstance(tools, list) and all(isinstance(t, str) for t in tools)
         servers, servers_ok = _servers(obj.get("mcp_servers"))
@@ -773,6 +820,10 @@ class Parser:
             "skills": _length(obj.get("skills")),
             "agents": _length(obj.get("agents")),
         }
+        if self.expected.from_lists:
+            init["names_sha256"] = names_digest(obj)
+            if self.expected.names_sha256 not in (None, init["names_sha256"]):
+                self.flags.add("names_changed")
         if self.init is None:
             self.init = init
             self._shape["init_keys"] = key_types(obj, False)
@@ -842,19 +893,23 @@ class Parser:
         return name in (self._listed if want.from_lists else want.tools)
 
     def _called(self, name: object) -> str:
-        """The name of a called tool as records show it: a tool that a session of cc-2 lists by its listed name, any
-        other through `safe_name`, since the name is the model's."""
-        if self.expected.from_lists and self._may_call(name):
-            return self._tool(listed_name(name, self._listed))
-        return safe_name(name)
+        """The name of a called tool as records show it: in cc-1 through `safe_name`; in cc-2 a listed tool by its
+        listed name and any other as `called_name` writes it."""
+        if not self.expected.from_lists:
+            return safe_name(name)
+        return self._tool(listed_name(name, self._listed)) if self._may_call(name) else called_name(name)
 
     def _tool_blocks(self, blocks: object) -> Optional[Stop]:
         """The guard on tool calls: every block whose type ends in `tool_use` names a tool the session may call,
-        which is one of its own tools, a tolerated one (cc-1) or one that the init line lists (cc-2)."""
+        which is one of its own tools, a tolerated one (cc-1) or one that the init line lists (cc-2). In cc-2 a block
+        of another type than `tool_use` is a stop whatever it names: such a tool has run at the vendor's side."""
         for b in blocks if isinstance(blocks, list) else []:
             if not isinstance(b, dict) or not isinstance(b.get("type"), str) or not b["type"].endswith("tool_use"):
                 continue
             name = b.get("name")
+            if self.expected.from_lists and b["type"] != "tool_use":
+                return Stop("foreign_tool_call", "the model used a tool that runs at the vendor's side, in a block of "
+                                                 f"the type {safe_name(b['type'])}: {self._called(name)}")
             if name in self.expected.own_tools:
                 continue
             if self._may_call(name):
@@ -862,7 +917,7 @@ class Parser:
                     self.flags.add("tolerated_tool_called")
                 continue
             if self.expected.stop_unlisted or not isinstance(name, str):
-                return self._names_stop("foreign_tool_call", [safe_name(name) if isinstance(name, str) and name
+                return self._names_stop("foreign_tool_call", [self._called(name) if isinstance(name, str) and name
                                                               else "a tool without a name"])
             found = self._unlisted(name, b.get("id"))
             if found is not None:
@@ -883,7 +938,7 @@ class Parser:
             return None
         if not isinstance(tid, str):
             return Stop("shape", "a call of an MCP tool that the init line does not list has no id")
-        self._foreign[tid] = safe_name(name)
+        self._foreign[tid] = called_name(name)
         return None
 
     def _worked(self, blocks: object) -> Optional[Stop]:
@@ -1068,11 +1123,14 @@ class Parser:
     def _result(self, obj: dict) -> Optional[Stop]:
         if self.result is not None:
             self.flags.add("result_repeated")
+        self.cycles += 1
+        self._cycle_open = False
         usage, dropped = _kept(obj.get("usage"), USAGE_FIELDS, USAGE_NESTED)
         models = obj.get("modelUsage") if isinstance(obj.get("modelUsage"), dict) else {}
         model_usage: Dict[str, Any] = {}
+        fields = MODEL_USAGE_FIELDS + (MODEL_SPLIT_FIELDS if self.expected.from_lists else ())
         for name, value in models.items():
-            model_usage[safe_name(name)], n = _kept(value, MODEL_USAGE_FIELDS, {})
+            model_usage[safe_name(name)], n = _kept(value, fields, {})
             dropped += n
         denials, errors = obj.get("permission_denials"), obj.get("errors")
         self.result = {
@@ -1087,7 +1145,12 @@ class Parser:
             "permission_denials": _length(denials) or 0, "errors": _length(errors) or 0,
             "usage_keys_dropped": dropped,
         }
-        self.result_text = obj.get("result") if isinstance(obj.get("result"), str) else None
+        text = obj.get("result") if isinstance(obj.get("result"), str) else None
+        if self.expected.cycles:
+            self._results.append(self.result)
+            self.result = self._summed()
+        if not self.expected.cycles or self.result_text is None or (text is not None and text.strip()):
+            self.result_text = text
         self._shape["result_keys"] = key_types(obj, False)
         self._usage_keys(obj.get("usage"))
         self._shape["model_usage_models"] = sorted(model_usage)
@@ -1099,6 +1162,24 @@ class Parser:
                 return Stop("model_changed", f"the result reports use of model {_shown(name)}, which is neither "
                             f"{self.model} nor a helper model of the configuration")
         return None
+
+    def _summed(self) -> Dict[str, Any]:
+        """One record for all result lines of a session with several cycles.
+
+        Usage, turns and denials are of a cycle each and are added up. The
+        cost and the totals per model count from the start of the process, so
+        those of the last line stand. How the session ended is what the first
+        line that is not a plain success says, else what the last one says.
+        """
+        lines = self._results
+        out = dict(lines[-1])
+        bad = next((r for r in lines if r["subtype"] != "success" or r["is_error"] is True), lines[-1])
+        out.update({k: bad[k] for k in ("subtype", "is_error", "stop_reason", "errors")})
+        turns = [r["num_turns"] for r in lines if r["num_turns"] is not None]
+        out.update(num_turns=sum(turns) if turns else None,
+                   permission_denials=sum(r["permission_denials"] for r in lines),
+                   usage_keys_dropped=sum(r["usage_keys_dropped"] for r in lines), usage=_added(lines))
+        return out
 
     def _usage_keys(self, usage: object) -> None:
         seen = self._shape["usage_keys"]
@@ -1169,7 +1250,22 @@ class Parser:
                       retries=list(self.retries), rate_limits=list(self.rate_limits), other=dict(self.other),
                       events=dict(self.events), unparsed=self.unparsed, side_calls=len(side_calls),
                       flags=sorted(flags), identity=identity, stop=self.stop, shape=shape,
-                      result_texts=list(self.result_texts), listed=self._listed)
+                      result_texts=list(self.result_texts), listed=self._listed, cycles=self.cycles,
+                      side_same=sum(1 for k in side if (self._calls[k].model or "").startswith(self.model)))
+
+
+def _added(lines: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """The kept `usage` of several result lines, number by number added up."""
+    out: Dict[str, Any] = {}
+    for r in lines:
+        for k, v in r["usage"].items():
+            if isinstance(v, dict):
+                nested = out.setdefault(k, {})
+                for name, n in v.items():
+                    nested[name] = nested.get(name, 0) + n
+            else:
+                out[k] = out.get(k, 0) + v
+    return out
 
 
 def _servers(value: object) -> Tuple[List[Tuple[object, Optional[str]]], bool]:

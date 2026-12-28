@@ -36,6 +36,9 @@ def one(arm, *steps, **more):
     return {"sessions": {f"{arm} {doc_path()}": dict(more, steps=[*steps, ANSWER])}}
 
 
+CEILINGS = {"stop_at": 0.99, "stop_at_usd": 1000.0}  # a run of a cc-2 plan needs both
+
+
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -48,6 +51,7 @@ def refused(tmp_path, error, words, plan=None, split=None, config=None, **kw):
     config = config or config_2(tmp_path)
     if "lists" not in kw:
         kw["lists"] = lists_file(tmp_path)
+    kw = dict(CEILINGS, **kw)
     before = tree(tmp_path)
     with pytest.raises(error) as e:
         runner.run(config, plan or plan_2(split), split, tmp_path / "run", log=quiet, _timing=QUICK, **kw)
@@ -80,6 +84,12 @@ def test_a_run_needs_the_lists(tmp_path):
     refused(tmp_path, ListsError, "cannot read the lists", lists=tmp_path / "nowhere.json")
 
 
+@pytest.mark.parametrize("given", [{"stop_at": None}, {"stop_at_usd": None}, {"stop_at": None, "stop_at_usd": None}])
+def test_a_run_needs_both_ceilings(tmp_path, given):
+    refused(tmp_path, runner.PrepareError, "a plan of protocol cc-2 runs only with both ceilings, "
+            "--stop-at-utilization and --stop-at-usd", **given)
+
+
 def test_an_installed_plan_runs_only_under_its_own_hash(tmp_path):
     split = library_split(1, name="test")
     plan = plan_2(split, ["builtin"])
@@ -106,7 +116,7 @@ def test_a_plan_of_cc_1_takes_neither_option(tmp_path):
     plan = library_plan(split, 1)
     for option in ({"lists": lists_file(tmp_path)}, {"lists": None, "plan_sha256": plans.plan_hash(plan)}):
         refused(tmp_path, runner.PrepareError, "--lists and --plan-sha256 are only for plans of protocol cc-2", plan,
-                split, make_config(tmp_path, {}), **option)
+                split, make_config(tmp_path, {}), stop_at=None, stop_at_usd=None, **option)
 
 
 def test_a_plan_of_cc_2_takes_no_predictions(tmp_path):
@@ -263,15 +273,18 @@ def test_a_session_that_changes_its_folder_stops_the_run(tmp_path, step, words, 
     code, run_dir = run_2(tmp_path, names=["builtin"], questions=2, config=config, log=lines.append)
     assert code == 3
     (r,) = sessions(run_dir)
-    assert (r["status"], r["final"], r["flags"], r["cwd_changes"]) == ("ok", True, ["cwd_changed"], words.split("; "))
+    assert (r["status"], r["final"], r["flags"], r["cwd_changes"]) == ("guard", False, ["cwd_changed"],
+                                                                       words.split("; "))
+    assert r["stop"] == {"reason": "cwd_changed", "detail": words}
     stop = stops(run_dir)[-1]
     assert (stop["reason"], stop["detail"], stop["needs_ack"]) == ("cwd_changed", words, True)
-    assert stop["counts"] == {"this_run": 0, "done": 1, "left": 1}
-    assert lines[-1] == f"stopped: cwd_changed ({words}); sessions done 1 of 2, this run 0"
+    assert stop["counts"] == {"this_run": 0, "done": 0, "left": 2}
+    assert lines[-1] == f"stopped: cwd_changed ({words}); sessions done 0 of 2, this run 0"
     assert SECRET not in (run_dir / journal.JOURNAL).read_text(encoding="utf-8")
     assert sorted(os.listdir(tmp_path / "files")) == left  # the document is gone, what the session made is not
     with pytest.raises(runner.StopNotAcknowledged, match="repeat the command with --ack-stop cwd_changed"):
         run_2(tmp_path, names=["builtin"], questions=2, config=config)
+    config = config_2(tmp_path, {})
     if left:  # an answer does not make up for a folder that still holds something
         assert run_2(tmp_path, names=["builtin"], questions=2, config=config, ack="cwd_changed")[0] == 3
         stop = stops(run_dir)[-1]
@@ -279,7 +292,8 @@ def test_a_session_that_changes_its_folder_stops_the_run(tmp_path, step, words, 
         assert re.search(r"files_cwd \S+ is not empty \(1 (file|folder|link)\)", stop["detail"])
         shutil.rmtree(tmp_path / "files")
     code, _ = run_2(tmp_path, names=["builtin"], questions=2, config=config, ack=None if left else "cwd_changed")
-    assert code == 0 and [(x["n"], x["attempt"]) for x in sessions(run_dir)] == [(0, 1), (1, 1)]
+    assert code == 0 and [(x["n"], x["attempt"], x["status"]) for x in sessions(run_dir)] == \
+        [(0, 1, "guard"), (0, 2, "ok"), (1, 1, "ok")]  # it runs again, as after every other stop
 
 
 def test_a_file_of_the_macs_file_browser_is_no_change(tmp_path):
@@ -302,12 +316,12 @@ def test_a_session_that_timed_out_is_checked_too(tmp_path):
     config = config_2(tmp_path, one("builtin", WRITE, hang_after=10))
     code, run_dir = run_2(tmp_path, names=["builtin"], config=config, timing=runner.Timing(5, 0.5))
     (r,) = sessions(run_dir)
-    assert code == 3 and (r["status"], r["final"], r["flags"]) == ("timeout", False, ["cwd_changed"])
+    assert code == 3 and (r["status"], r["final"], r["flags"]) == ("guard", False, ["cwd_changed"])
     assert stops(run_dir)[-1]["reason"] == "cwd_changed"  # it is not tried again before someone has looked
     os.unlink(tmp_path / "files" / "notes.md")
     config = config_2(tmp_path, {})
     assert run_2(tmp_path, names=["builtin"], config=config, ack="cwd_changed")[0] == 0
-    assert [(x["attempt"], x["status"]) for x in sessions(run_dir)] == [(1, "timeout"), (2, "ok")]
+    assert [(x["attempt"], x["status"]) for x in sessions(run_dir)] == [(1, "guard"), (2, "ok")]
 
 
 @pytest.mark.parametrize("changes", [False, True])
@@ -316,7 +330,7 @@ def test_a_session_that_was_interrupted_is_checked_too(tmp_path, changes):
     with signal_at(tmp_path / "run" / "sessions" / "0-builtin-a1" / "stream.jsonl", 10):
         code, run_dir = run_2(tmp_path, scenario, ["builtin"])
     (r,), stop = sessions(run_dir), stops(run_dir)[-1]
-    assert r["status"] == "interrupted" and (r["flags"] == ["cwd_changed"]) == changes
+    assert r["status"] == ("guard" if changes else "interrupted") and (r["flags"] == ["cwd_changed"]) == changes
     assert (code, stop["reason"], stop["needs_ack"]) == ((3, "cwd_changed", True) if changes else
                                                          (143, "signal:TERM", False))
     assert os.listdir(tmp_path / "files") == (["notes.md"] if changes else [])
@@ -494,7 +508,7 @@ def test_a_foreign_tool_that_failed_is_a_flag(tmp_path):
 def test_a_foreign_tool_that_worked_stops_the_run(tmp_path):
     r, code = played(tmp_path, "builtin", {"use": "mcp__other__send", "input": {}, "result": "sent"}, READ)
     assert code == 3 and (r["status"], r["stop"]["reason"]) == ("guard", "foreign_tool_call")
-    assert "mcp__other__send" in r["stop"]["detail"]
+    assert r["stop"]["detail"] == "a tool that the init line does not list has worked: [unlisted]"
 
 
 def test_a_subagent_is_the_listed_tool_task(tmp_path):
@@ -517,7 +531,7 @@ def test_a_call_by_a_second_model_needs_a_helper(tmp_path, helpers, code):
     split = library_split(1)
     plan = dict(plan_2(split, ["builtin"]), model=sonnet)
     got = runner.run(config, plan, split, tmp_path / "run", log=quiet, _timing=QUICK,
-                     lists=lists_file(tmp_path, lists_data(model=sonnet)))
+                     lists=lists_file(tmp_path, lists_data(model=sonnet)), **CEILINGS)
     r = sessions(tmp_path / "run")[-1]
     assert got == code and r["status"] == ("ok" if code == 0 else "guard")
     if code == 0:  # priced at the second model's list price
@@ -538,8 +552,10 @@ def test_the_arms_of_the_study_keep_the_records_of_cc_1(five, tmp_path):
     new = {r["key"]["arm"]: r for r in sessions(five[1])}
     varies = {"n", "ts", "nonce", "started", "ended", "wall_s"}
     for arm in spec.ARMS:
-        assert set(new[arm]) == set(old[arm]) | {"received", "denials", "cwd_changes"}
+        assert set(new[arm]) == set(old[arm]) | {"received", "denials", "cwd_changes", "cycles", "side_same", "totals"}
         for key in set(old[arm]) - varies:
+            if key == "init":  # its names are kept as one hash too
+                new[arm][key].pop("names_sha256")
             assert new[arm][key] == old[arm][key], key
         assert new[arm]["denials"] == 0 and new[arm]["cwd_changes"] == []
 

@@ -33,7 +33,7 @@ import re
 import statistics
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from ..files import InputError
 from ..live import meter
@@ -167,12 +167,15 @@ def _export_problem(rec: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def read_exports(paths: Sequence[Path], allow_stand_in: bool = False) -> Tuple[Dict[Key, Dict[str, Any]], List[str]]:
+def read_exports(paths: Sequence[Path], allow_stand_in: bool = False, protocol: str = PROTOCOL,
+                 check: Callable[[Dict[str, Any]], Optional[str]] = _export_problem
+                 ) -> Tuple[Dict[Key, Dict[str, Any]], List[str]]:
     """The records of export files by (qid, arm), and the SHA-256 of each file in order.
 
     Every line is read with `strictjson` and checked (see `_export_problem`). The same (qid, arm) with the
     same content in two places counts once; with different content it is an ExportError. A record of an agent
-    other than `claude` is refused unless `allow_stand_in`, and one of protocol cc-2 always.
+    other than `claude` is refused unless `allow_stand_in`, and one of protocol cc-2 always: a caller that reads
+    lines of cc-2 names that `protocol` and its own `check` of a line, and then a line of cc-1 is refused.
     """
     records: Dict[Key, Dict[str, Any]] = {}
     where: Dict[Key, str] = {}
@@ -196,10 +199,11 @@ def read_exports(paths: Sequence[Path], allow_stand_in: bool = False) -> Tuple[D
                 raise ExportError(f"{path}: line {n}: not valid JSON ({e})") from None
             if not isinstance(rec, dict):
                 raise ExportError(f"{path}: line {n}: expected a JSON object")
-            if rec.get("protocol") == PROTOCOL_2:
-                raise ExportError(f"{path}: line {n}: a session of protocol {PROTOCOL_2}; this command reads exports "
-                                  f"of protocol {PROTOCOL} only")
-            problem = _export_problem(rec)
+            found = PROTOCOL_2 if rec.get("protocol") == PROTOCOL_2 else PROTOCOL
+            if found != protocol:
+                raise ExportError(f"{path}: line {n}: a session of protocol {found}; this command reads exports "
+                                  f"of protocol {protocol} only")
+            problem = check(rec)
             if problem:
                 raise ExportError(f"{path}: line {n}: {problem}")
             if rec.get("agent") != "claude" and not allow_stand_in:

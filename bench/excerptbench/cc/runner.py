@@ -73,6 +73,7 @@ from .spec import (INSTRUCTION_VARIANTS, PROTOCOL_2, TOOL_NAMES, Config, PriceEr
 
 SERVE = Path(__file__).resolve().parent / "serve.py"
 FINAL = ("ok", "no_final_line", "max_turns", "budget")  # never run again
+CWD_CHANGED = "cwd_changed"  # the flag and the stop of a session that changed `files_cwd` (cc-2)
 RETRIED = ("error", "timeout")  # run again up to `retries` more times, then final as they are
 GRACE_S = 5.0
 EMPTY_WAIT_S = 0.5
@@ -353,7 +354,14 @@ def _follow(proc: subprocess.Popen, pipes: _Pipes, parser: stream.Parser, raw: A
     kept it open for `grace_s` more). `lingered`: a result line was read and
     the agent did not exit within `exit_grace_s`. `timeout`: no result line
     within the time limit.
+
+    A stream that can hold several cycles (`stream.Expected.cycles`) is over
+    later: the wait for the exit starts again at every line, and it does not
+    run while a cycle or a background task is open
+    (`stream.Parser.unfinished`). The time limit then holds after a result
+    line too: it is a `timeout` while something is open, else `lingered`.
     """
+    cycles = parser.expected.cycles
     start = time.monotonic()
     result_at: Optional[float] = None
     exited_at: Optional[float] = None
@@ -366,14 +374,15 @@ def _follow(proc: subprocess.Popen, pipes: _Pipes, parser: stream.Parser, raw: A
             exited_at = now
         if exited_at is not None and (pipes.out not in pipes.open or now - exited_at >= timing.grace_s):
             return "exited", None
-        if result_at is not None and now - result_at >= exit_grace_s:
+        over = result_at is not None and not parser.unfinished()
+        if over and (now - result_at >= exit_grace_s or cycles and now - start >= timing.timeout_s):
             return "lingered", None
-        if result_at is None and now - start >= timing.timeout_s:
+        if not over and now - start >= timing.timeout_s:
             return "timeout", None
         for data in pipes.lines(POLL_S):
             if _line(data, parser, raw):
                 return "stop", None
-            if result_at is None and parser.result is not None:
+            if parser.result is not None and (result_at is None or cycles):
                 result_at = time.monotonic()
 
 
@@ -535,11 +544,19 @@ def _ids(value: object) -> Optional[List[Any]]:
     return [v if isinstance(v, int) and not isinstance(v, bool) else stream.safe_name(v) for v in value]
 
 
-def status_of(parsed: stream.Parsed, agent: AgentRun) -> str:
-    """The session's status, in this order: guard, interrupted, timeout, error without an init line,
-    max_turns, budget, error, no_final_line, ok. After a result line, a lingering agent's exit code
-    does not count."""
+def stop_of(parsed: stream.Parsed, agent: AgentRun) -> Optional[Dict[str, str]]:
+    """The guard decision that a session's record holds: that of its stream, else CWD_CHANGED when the session left
+    `files_cwd` changed (cc-2), else None."""
     if parsed.stop is not None:
+        return {"reason": parsed.stop.reason, "detail": parsed.stop.detail}
+    return {"reason": CWD_CHANGED, "detail": "; ".join(agent.changed)} if agent.changed else None
+
+
+def status_of(parsed: stream.Parsed, agent: AgentRun) -> str:
+    """The session's status, in this order: guard (a folder that the session changed included), interrupted,
+    timeout, error without an init line, max_turns, budget, error, no_final_line, ok. After a result line, a
+    lingering agent's exit code does not count."""
+    if stop_of(parsed, agent) is not None:
         return "guard"
     if agent.interrupted:
         return "interrupted"
@@ -567,7 +584,7 @@ def flags_of(parsed: stream.Parsed, agent: AgentRun) -> set:
         if getattr(agent, flag):
             flags.add(flag)
     if agent.changed:
-        flags.add("cwd_changed")
+        flags.add(CWD_CHANGED)
     if parsed.init is not None and version_number(parsed.init.get("version")) is None:
         flags.add("no_version_in_init")
     return flags
@@ -695,7 +712,7 @@ def run(config: Config, plan: Dict[str, Any], split: Split, run_dir: Path, limit
     `source`, the document sizes are checked before anything is written;
     `break_lock` then removes a stale journal lock. `stop_at` (0 < U <= 1)
     is the weekly utilization ceiling, `stop_at_usd` (a finite number above
-    0) the spending ceiling in USD. `lists` (a lists file) and `plan_sha256`
+    0) the spending ceiling in USD; a plan of protocol cc-2 needs both. `lists` (a lists file) and `plan_sha256`
     are for plans of protocol cc-2 alone; `installed.check_run` says what such
     a plan needs, before anything is written, and `installed.resume_problem`
     what a resumed one does. `_timing` is for tests only: it replaces the
@@ -716,7 +733,7 @@ def run(config: Config, plan: Dict[str, Any], split: Split, run_dir: Path, limit
     manifest = check_predictions(plan, predictions)
     setup = None
     if plan["protocol"] == PROTOCOL_2:
-        setup = installed.check_run(config, plan, lists, plan_sha256)
+        setup = installed.check_run(config, plan, lists, plan_sha256, stop_at, stop_at_usd)
     elif lists is not None or plan_sha256 is not None:
         raise PrepareError(f"--lists and --plan-sha256 are only for plans of protocol {PROTOCOL_2}")
     if "source" in plan or setup is not None:
@@ -894,11 +911,11 @@ class _Run:
         limits = rec.get("rate_limits") or []
         self.reading = stream.weekly_utilization(limits[-1]) if limits else None
         changed = "; ".join(rec.get("cwd_changes") or [])
-        if rec["status"] == "guard":
+        if rec["status"] == "guard" and rec["stop"]["reason"] != CWD_CHANGED:
             detail = rec["stop"]["detail"] + (f"; files_cwd: {changed}" if changed else "")
             return self.stop(f"stop:{rec['stop']['reason']}", detail, 3)
         if changed:
-            return self.stop("cwd_changed", changed, 3)
+            return self.stop(CWD_CHANGED, changed, 3)
         if rec["status"] == "interrupted":
             reason, code = SIGNAL_STOPS.get(rec.get("signal"), SIGNAL_STOPS[signal.SIGINT])
             return self.stop(reason, "", code)
@@ -1013,7 +1030,7 @@ class _Run:
             "final": status in FINAL or (status in RETRIED and failures + 1 > config.retries),
             "flags": sorted(flags), "started": started, "ended": journal.now(), "wall_s": round(wall, 3),
             "exit_code": agent.exit_code, "signal": agent.signum,
-            "stop": {"reason": parsed.stop.reason, "detail": parsed.stop.detail} if parsed.stop else None,
+            "stop": stop_of(parsed, agent),
             "init": parsed.init, "calls": parsed.calls, "side": parsed.side, "identity": parsed.identity, **reads,
             "answer": answer, "result": parsed.result, "price": cost,
             "rate_limits": parsed.rate_limits, "retries": parsed.retries, "other": parsed.other,

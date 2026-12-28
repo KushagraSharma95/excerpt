@@ -9,6 +9,7 @@ hand from what the stand-in shows.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import re
 import signal
@@ -128,6 +129,21 @@ def plan_2(split: Split, names: Sequence[str] = ALL, questions: int = 1, seed: i
     return plan
 
 
+def shown_names(name: str) -> Dict[str, List[str]]:
+    """The skills, agents and slash commands that the stand-in's init line lists in an arm."""
+    if name in ("whole", "nodes", "plugin-only"):
+        return {"skills": [], "agents": [], "slash_commands": []}
+    own = ["excerpt:excerpt"] if name == "plugin" else []
+    return {"skills": list(fake_claude.AGENT_SKILLS) + own, "agents": list(fake_claude.AGENT_AGENTS),
+            "slash_commands": list(fake_claude.AGENT_SKILLS) + own}
+
+
+def names_hash(name: str) -> str:
+    """The `names_sha256` of an arm's lists, worked out here from `shown_names`."""
+    names = {k: sorted(v) for k, v in shown_names(name).items()}
+    return hashlib.sha256(json.dumps(names, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def block(name: str, **change: Any) -> Dict[str, Any]:
     """The lists of one arm, written by hand from what the stand-in shows."""
     study = name in ("whole", "nodes")
@@ -141,7 +157,8 @@ def block(name: str, **change: Any) -> Dict[str, Any]:
         "plugins": list(fake_claude.BUILT_IN_PLUGINS if study else fake_claude.AGENT_PLUGINS)
         + (["excerpt"] if loads else []),
         "servers": ["docstore"] if study else ["plugin:excerpt:excerpt"] if loads else [],
-        "skills": skills, "slash_commands": skills, "agents": 0 if study or name == "plugin-only" else 3}
+        "skills": skills, "slash_commands": skills, "agents": 0 if study or name == "plugin-only" else 3,
+        "names_sha256": names_hash(name)}
     out.update(change)
     return {k: sorted(v) if isinstance(v, list) else v for k, v in out.items()}
 
@@ -168,6 +185,7 @@ def run_2(tmp_path: Path, scenario: Optional[Dict[str, Any]] = None, names: Sequ
     config = config or config_2(tmp_path, scenario)
     if "lists" not in kw:
         kw["lists"] = lists_file(tmp_path)
+    kw = dict({"stop_at": 0.99, "stop_at_usd": 1000.0}, **kw)
     code = runner.run(config, plan_2(split, names, questions), split, tmp_path / "run", log=log, _timing=timing, **kw)
     return code, tmp_path / "run"
 

@@ -18,8 +18,6 @@ from . import journal, lists, stream
 from .spec import ARMS, FILE_ARMS, PROTOCOL_2, TOOL_NAMES
 
 KINDS = ("input", "write_5m", "write_1h", "read", "output")
-# The numbers of an entry of the export field `models`, after the model's name: keys of the agent's own `modelUsage`.
-MODEL_KEYS = ("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens", "costUSD")
 # The export fields that come from the study's tool server, which the arms of FILE_ARMS do not have.
 SERVER_FIELDS = ("tools", "first_read", "fallback", "tool_tokens", "whole_by_end", "reads")
 
@@ -178,22 +176,28 @@ def export_record_2(r: Dict[str, Any], agent: Optional[str], start: Dict[str, An
     The fields of `export_record`, those of SERVER_FIELDS null in the arms
     of FILE_ARMS, and then `protocol`, the record's block `received` with
     shares to six digits, `denials`, `init` (`lists.names_sha256` of what the
-    session showed), `lists_sha256`, `plan_sha256`, `side_usd` ([model, USD]
-    per side call, null for a model without a price) and `models` (what the
-    result line reports per model: its name and the numbers MODEL_KEYS).
+    session showed), `version` (of the agent), `lists_sha256`,
+    `plugin_sha256`, `plan_sha256`, `cycles` (result lines), `side_same`
+    (helpers' calls on the session's model), `side_prompt` (the longest
+    prompt of a helper's call in tokens, null without one), `side_usd`
+    ([model, USD] per side call from its placeholder counts, null for a model
+    without a price), `models` (`cost.totals` of the last result line) and
+    `log_end_hit` (whether all reads together held the evidence by the
+    study server's log).
     """
     out = export_record(r, agent)
     if out["arm"] in FILE_ARMS:
         out.update(dict.fromkeys(SERVER_FIELDS))
-    init, result = r.get("init"), r.get("result")
-    usage = (result or {}).get("model_usage") or {}
+    init, end = r.get("init"), (r.get("all_reads") or {}).get("judgement") or {}
     out.update(
         protocol=PROTOCOL_2, received=_rounded(r.get("received"), 6), denials=r.get("denials"),
         init=lists.names_sha256(lists.block(init)) if init else None,
-        lists_sha256=start.get("lists_sha256"), plan_sha256=start.get("plan_hash"),
+        version=init.get("version") if init else None,
+        lists_sha256=start.get("lists_sha256"), plugin_sha256=start.get("plugin_sha256"),
+        plan_sha256=start.get("plan_hash"), cycles=r.get("cycles"), side_same=r.get("side_same"),
+        side_prompt=max((c["input"] + c["write"] + c["read"] for c in r.get("side") or []), default=None),
         side_usd=[[x.get("model"), x.get("usd")] for x in (r.get("price") or {}).get("side") or []],
-        models=[[name] + [numbers.get(k) for k in MODEL_KEYS] for name, numbers in sorted(usage.items())]
-        if result else None)
+        models=r.get("totals"), log_end_hit=end.get("hit"))
     return out
 
 

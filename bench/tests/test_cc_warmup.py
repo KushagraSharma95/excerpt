@@ -63,7 +63,7 @@ def test_the_record_of_a_warm_up(tmp_path):
     assert code == 0 and set(w) == {
         "type", "ts", "family", "arm", "attempt", "nonce", "status", "flags", "started", "ended", "wall_s",
         "exit_code", "signal", "stop", "init", "calls", "side", "result", "price", "rate_limits", "retries",
-        "tokens_in", "tokens_out", "cwd_changes"}
+        "tokens_in", "tokens_out", "cwd_changes", "totals"}
     assert (w["status"], w["flags"], w["exit_code"], w["stop"], w["cwd_changes"]) == ("ok", [], 0, None, [])
     assert len(w["calls"]) == 2 and w["price"]["usd"] > 0 and len(w["retries"]) == 1 and w["wall_s"] > 0
     assert w["rate_limits"][-1]["unifiedWindows"]["seven_day"]["utilization"] == 0.25

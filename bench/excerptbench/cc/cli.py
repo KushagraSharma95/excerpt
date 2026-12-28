@@ -2,7 +2,7 @@
 
 Commands: check, init-config, smoke, plan-trial, offline-rows, plan-study,
 plan-installed, check-plan, lists, run, status, export, calibrate, params,
-predict, analyse, picks, review.
+predict, analyse, picks, review, compare, earlier, same-search.
 A usage error is one line on stderr with exit code 2, and so is a refused
 input. `check` and `lists` exit 3 when a preflight check fails (for example,
 the login is not a subscription), and `lists` also when an arm does not show
@@ -28,12 +28,15 @@ from typing import Any, Dict, List, Optional, Sequence
 from .. import datasets, tokens
 from ..datasets import Split
 from ..files import InputError
-from . import analyse, forecast, guard, installed, journal, lists, picks, report, review, runner, stream, study
+from . import (analyse, compare, compare_text, earlier, forecast, guard, installed, journal, lists, picks, report,
+               review, runner, same_search, stream, study)
 from . import plan as plans
 from .command import CommandError
 from .smoke import SMOKE_DOC_ID, SMOKE_EVIDENCE, smoke_split  # noqa: F401 (the tests read them all here)
 from .spec import (ARMS, ARMS_2, CACHE_TTLS, DEFAULT_VARIANT, INSTRUCTION_VARIANTS, ISOLATIONS, KINDS_2, MODELS,
-                   PROTOCOL, Config, ConfigError, validate)
+                   PROTOCOL, PROTOCOL_2, Config, ConfigError, validate)
+
+SEED_2 = 20261228  # the seed that prereg/addendum-2.md fixes for the draws of cc compare and cc earlier
 
 
 class _UsageError(Exception):
@@ -173,6 +176,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--config", type=Path, required=True)
     s.add_argument("--arms", nargs="+", action="extend", required=True, choices=ARMS_2, metavar="ARM",
                    help=f"one session is started, and ended at once, in each of these arms ({', '.join(ARMS_2)})")
+    s.add_argument("--show-names", action="store_true",
+                   help="also print the skills, agents and slash commands of every arm; the file holds only their hash")
     s.add_argument("--out", type=Path, required=True)
 
     s = sub.add_parser("run", help="run or resume a plan")
@@ -203,6 +208,33 @@ def _parser() -> argparse.ArgumentParser:
         if name == "export":
             s.add_argument("--out", type=Path, default=None, help="file to write (default: print the lines)")
     s.add_argument("--allow-stand-in", action="store_true", help="summarise a run made with the stand-in agent")
+
+    s = sub.add_parser("compare", help="the arms of a cc-2 run side by side, without bars: costs, calls, seconds, "
+                                       "reads, which tools the agent picked, as compare.json and compare.md")
+    s.add_argument("--export", type=Path, nargs="+", required=True, metavar="FILE")
+    s.add_argument("--plan", type=Path, required=True)
+    s.add_argument("--out", type=Path, required=True, metavar="DIR")
+    s.add_argument("--earlier", type=Path, default=None, metavar="FILE",
+                   help="the earlier.json that cc earlier wrote for the same plan")
+    s.add_argument("--resamples", type=_positive, default=10000)
+    s.add_argument("--seed", type=int, default=SEED_2)
+    s.add_argument("--allow-stand-in", action="store_true", help="take sessions of the stand-in agent")
+
+    s = sub.add_parser("earlier", help="what an earlier cc-1 run gave on the questions of a cc-2 plan, as earlier.json "
+                                       "and earlier.md")
+    s.add_argument("--plan", type=Path, required=True, help="the cc-2 plan")
+    s.add_argument("--export", type=Path, nargs="+", required=True, metavar="FILE", help="exports of the cc-1 run")
+    s.add_argument("--out", type=Path, required=True, metavar="DIR")
+    s.add_argument("--resamples", type=_positive, default=10000)
+    s.add_argument("--seed", type=int, default=SEED_2)
+    s.add_argument("--allow-stand-in", action="store_true", help="take sessions of the stand-in agent")
+
+    s = sub.add_parser("same-search", help="compare the text that the study's search and the plugin's search deliver, "
+                                           "for every question of a plan; no agent, no model")
+    s.add_argument("--plan", type=Path, required=True)
+    s.add_argument("--data", type=Path, required=True)
+    s.add_argument("--config", type=Path, required=True, help="the configuration with plugin_dir and plugin_sha256")
+    s.add_argument("--out", type=Path, required=True)
 
     s = sub.add_parser("params", help="the parameters of the predictions, from sessions on the split train")
     s.add_argument("--export", type=Path, nargs="+", required=True, metavar="FILE")
@@ -464,7 +496,7 @@ def _lists(args: argparse.Namespace) -> int:
     if os.path.lexists(args.out):
         raise InputError(f"{args.out} exists; a file is never overwritten, choose another name")
     try:
-        data = installed.make_lists(_config(args.config), args.arms, log=_say)
+        data = installed.make_lists(_config(args.config), args.arms, log=_say, show_names=args.show_names)
     except runner.Interrupted as e:
         reason, code = runner.SIGNAL_STOPS[e.signum]
         _log(f"excerptbench cc lists: stopped: {reason}; nothing was written")
@@ -624,8 +656,57 @@ def _review(args: argparse.Namespace) -> int:
     return 0
 
 
+def _compare(args: argparse.Namespace) -> int:
+    compare_text.refuse_existing(args.out)
+    plan = plans.load(args.plan, (PROTOCOL_2,))
+    before = None if args.earlier is None else earlier.load(args.earlier, plan)
+    records, shas = compare.read(args.export, args.allow_stand_in)
+    compare.check_records(records, plan)
+    result = compare.compare(records, plan, args.resamples, args.seed, before)
+    result["export_sha256"] = shas
+    json_sha, md_sha = compare_text.write(result, args.out)
+    counts = result["counts"]
+    _say(f"{args.out / compare_text.COMPARE_JSON}: sha256 {json_sha}; {args.out / compare_text.COMPARE_MD}: sha256 "
+         f"{md_sha}")
+    _say(f"sessions {counts['found']} of {counts['planned']}, questions with a usable session in every arm "
+         f"{counts['complete_sets']} of {counts['questions']}")
+    if result["agents"] != ["claude"]:
+        _say("sessions of the stand-in agent: no model was called, and nothing below says anything about the plugin")
+    for name, c in analyse.rounded(result["comparisons"]).items():
+        _say(f"{name}: {compare_text.sentence(c, result)}")
+    return 0
+
+
+def _earlier(args: argparse.Namespace) -> int:
+    earlier.refuse_existing(args.out)
+    plan = plans.load(args.plan, (PROTOCOL_2,))
+    records, shas = forecast.read_exports(args.export, args.allow_stand_in)
+    result = dict(earlier.earlier(records, plan, args.resamples, args.seed), export_sha256=shas)
+    json_sha, md_sha = earlier.write(result, args.out)
+    asked, block = result["questions"], result["all"]
+    _say(f"{args.out / earlier.EARLIER_JSON}: sha256 {json_sha}; {args.out / earlier.EARLIER_MD}: sha256 {md_sha}")
+    _say(f"questions {asked['compared']} of {asked['planned']}; mean cost whole "
+         f"{analyse.fmt(block['mean']['y']['units'], 1)}, nodes {analyse.fmt(block['mean']['x']['units'], 1)} units; "
+         f"nodes against whole {picks._pct(block['relative'], True)} (interval "
+         f"{picks._pct_interval(block['interval'], True)})")
+    return 0
+
+
+def _same_search(args: argparse.Namespace) -> int:
+    if os.path.lexists(args.out):
+        raise InputError(f"{args.out} exists; a file is never overwritten, choose another name")
+    config, plan = _config(args.config), plans.load(args.plan, plans.PROTOCOLS)
+    split = _load_split(plan, args.data)
+    runner.check_data(plan, split, sizes=True)
+    found = same_search.same_search(config, plan, split)
+    sha = study.write_new(args.out, json.dumps(found, indent=1, sort_keys=True, ensure_ascii=True) + "\n")
+    _say(f"{args.out}: {found['same']} of {found['questions']} questions with the same text, {found['different']} "
+         f"different; plugin {found['plugin_sha256']}; sha256 {sha}")
+    return 0
+
+
 COMMANDS = {"check": _check, "init-config": _init_config, "smoke": _smoke, "plan-trial": _plan_trial,
             "offline-rows": _offline_rows, "plan-study": _plan_study, "plan-installed": _plan_installed,
             "check-plan": _check_plan, "lists": _lists, "run": _run, "status": _status, "export": _export,
             "calibrate": _calibrate, "params": _params, "predict": _predict, "analyse": _analyse, "picks": _picks,
-            "review": _review}
+            "review": _review, "compare": _compare, "earlier": _earlier, "same-search": _same_search}

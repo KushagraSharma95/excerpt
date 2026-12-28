@@ -665,8 +665,20 @@ def test_a_link_inside_the_plugin_is_refused(plugin, tmp_path, path):
         assert what_is_left_out(plugin) == f"{path} (a link)"
         (plugin / path).unlink()
     (plugin / "docs").symlink_to(tmp_path)  # a link beside the parts of the plugin
-    (plugin / "src" / "other").symlink_to(tmp_path)
     assert arms.check_plugin(config(plugin_dir=str(plugin), plugin_sha256=PLUGIN_DIGEST)) == PLUGIN_DIGEST
+
+
+@pytest.mark.parametrize("name", ["json.py", "other", ".DS_Store", "excerpt.py", "Excerpt"])
+def test_nothing_may_lie_beside_the_package_in_src(plugin, tmp_path, name):
+    entry = plugin / "src" / name  # the server puts `src` first on its path: a json.py there would run
+    entry.write_text("")
+    assert what_is_left_out(plugin) == f"src/{name} (in src beside src/excerpt)"
+    entry.unlink()
+    entry.mkdir()
+    assert what_is_left_out(plugin) == f"src/{name} (in src beside src/excerpt)"
+    entry.rmdir()
+    entry.symlink_to(tmp_path)
+    assert what_is_left_out(plugin) == f"src/{name} (in src beside src/excerpt)"
 
 
 @pytest.mark.parametrize("path", [".claude-plugin", ".mcp.json", "skills", "src", "src/excerpt"])

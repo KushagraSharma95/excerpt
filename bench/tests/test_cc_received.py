@@ -101,14 +101,16 @@ def test_kind_and_short_name(name, kind, short):
 
 
 @pytest.mark.parametrize("name, shown, listed", [
-    ("ListMcpResourcesTool", "[withheld]", "ListMcpResourcesTool"),  # `safe_name` withholds so long a word
+    ("ListMcpResourcesTool", "[unlisted]", "ListMcpResourcesTool"),  # the model's own word when no list has it
     ("Read", "Read", "Read"), (SEARCH, "excerpt_search", "excerpt_search"), (READ_FILE, READ_FILE, READ_FILE),
-    ("mcp__github__" + "x" * 20, "[withheld]", "[withheld]"),
+    ("mcp__github__" + "x" * 20, "[unlisted]", "[withheld]"), ("Grep", "Grep", "Grep"),
 ])
 def test_the_name_of_a_listed_tool_is_shown_in_full(name, shown, listed):
-    assert (received.short_name(name), received.short_name(name, True)) == (shown, listed)
-    row = measure(FILE, ITEM, [Call(name, {}, "x", listed=True)])["calls"][0]
+    assert (received.short_name(name, False), received.short_name(name)) == (shown, listed)
+    row = measure(FILE, ITEM, [Call(name, {}, "x")])["calls"][0]
     assert row[0] == listed
+    row = measure(FILE, ITEM, [Call(name, {"command": "cat x", "file_path": "x"}, "x", listed=False)])["calls"][0]
+    assert row[:3] == [shown, "unlisted", None]
 
 
 @pytest.mark.parametrize("command, word", [
@@ -343,7 +345,8 @@ def test_the_counts_and_the_first_read_of_a_plugin_session():
 
 def test_calls_of_a_subagent():
     calls = [Call("Task", {"prompt": "read x.md"}, A, listed=True), Call("Agent", {}, "x", listed=True),
-             Call("Agent", {}, "No such tool", True), Call("Task", {}, "No such tool", True),
+             Call("Agent", {}, "No such tool", True, listed=False),
+             Call("Task", {}, "No such tool", True, listed=False),
              Call("TaskStop", {}, "x", listed=True)]
     m = measure(FILE, ITEM, calls, side_calls=3)
     assert (m["subagent_calls"], m["side_calls"]) == (2, 3)  # only a tool that the session lists can start one

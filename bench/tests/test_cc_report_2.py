@@ -21,7 +21,8 @@ from excerptbench.datasets import Doc, Question, Split
 FIELDS_1 = ["n", "agent", "qid", "arm", "stratum", "status", "flags", "calls", "identity", "tools", "first_read",
             "fallback", "tool_tokens", "f1_final", "f1_full", "has_final", "num_turns", "total_cost_usd", "usd",
             "wall_s", "units", "side", "whole_by_end", "reads", "manifest_sha256"]
-FIELDS_2 = ["protocol", "received", "denials", "init", "lists_sha256", "plan_sha256", "side_usd", "models"]
+FIELDS_2 = ["protocol", "received", "denials", "init", "version", "lists_sha256", "plugin_sha256", "plan_sha256",
+            "cycles", "side_same", "side_prompt", "side_usd", "models", "log_end_hit"]
 SIDE = "claude-haiku-5-5-20261001"
 AGENT = {"use": "Agent", "input": {"prompt": "look"}, "result": "nothing", "side": SIDE}
 DENIED = {"use": "Write", "input": {"file_path": "$CWD/notes.md", "content": "x"}}
@@ -71,7 +72,12 @@ def test_the_new_fields_say_what_the_record_says(five):
     for arm, row in rows.items():
         r = recs[arm]
         assert row["denials"] == r["denials"] == (1 if arm == "builtin" else 0)
-        assert row["lists_sha256"] == lists_sha and row["plan_sha256"] == plans.plan_hash(plan_2(library_split(1)))
+        assert row["lists_sha256"] == lists_sha and row["version"] == "2.1.326"
+        assert row["plugin_sha256"] == config_2(tmp_path).plugin_sha256
+        assert (row["cycles"], row["side_same"]) == (1, int(arm == "builtin"))
+        assert (row["side_prompt"] is not None) == (arm == "builtin")
+        assert (row["log_end_hit"] is None) == (arm in FILE_ARMS)
+        assert row["plan_sha256"] == plans.plan_hash(plan_2(library_split(1)))
         assert list(row["received"]) == list(r["received"])
         for k, value in r["received"].items():  # shares to six digits, everything else as it is
             if k == "end":
@@ -107,9 +113,10 @@ def test_side_calls_and_the_models_of_the_result_line(five):
     assert rows["builtin"]["side"] == 1 and rows["builtin"]["usd"] == round(price["usd"], 8)
     usage = recs["builtin"]["result"]["model_usage"]
     assert [m[0] for m in rows["builtin"]["models"]] == [MODEL, SIDE]
-    for name, given, written, read, out, usd in rows["builtin"]["models"]:
-        assert (given, written, read, out, usd) == tuple(usage[name][k] for k in (
-            "inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens", "costUSD"))
+    for name, given, w5, w1, read, out, usd in rows["builtin"]["models"]:
+        assert (given, w5, w1, read, out, usd) == tuple(usage[name].get(k, 0) for k in (
+            "inputTokens", "cacheCreationEphemeral5mInputTokens", "cacheCreationEphemeral1hInputTokens",
+            "cacheReadInputTokens", "outputTokens", "costUSD"))
     for arm in set(ALL) - {"builtin"}:
         assert rows[arm]["side_usd"] == [] and [m[0] for m in rows[arm]["models"]] == [MODEL]
 
@@ -124,7 +131,7 @@ def test_a_session_without_a_result_line(tmp_path):
     config = config_2(tmp_path, {"sessions": {f"plugin {doc_path()}": {"crash_after": 0, "lines": []}}}, retries=0)
     (tmp_path / "again").mkdir()
     code = runner.run(config, plan_2(library_split(1), ["plugin"]), library_split(1), tmp_path / "again" / "run",
-                      log=quiet, lists=lists_file(tmp_path), _timing=QUICK)
+                      log=quiet, lists=lists_file(tmp_path), _timing=QUICK, stop_at=0.9, stop_at_usd=9.0)
     (row,) = map(json.loads, report.export_lines(tmp_path / "again" / "run"))
     assert code == 0 and (row["status"], row["init"]) == ("error", None)  # not even an init line
 
@@ -229,7 +236,7 @@ def test_no_text_of_a_session_reaches_a_record_an_export_or_the_console(tmp_path
     exported = report.export_lines(run_dir)
     inside = {r["key"]["arm"]: r["received"] for r in sessions(run_dir)}
     assert inside["builtin"]["end"]["whole"] and inside["plugin"]["plugin_reads"] == 1  # the texts were there
-    assert [c[0] for c in inside["builtin"]["calls"]][-1] == "[withheld]"
+    assert [c[0] for c in inside["builtin"]["calls"]][-1] == "[unlisted]"
     kept = [json.dumps(r) for r in records(run_dir) if r["type"] != "run_start"]
     for text in kept + exported + lines + [json.dumps(report.status(run_dir))]:
         low = text.lower()
@@ -244,7 +251,7 @@ def test_no_text_of_a_session_reaches_a_record_an_export_or_the_console(tmp_path
 def test_the_words_of_the_records_are_a_closed_vocabulary(five):
     """Every text in the new fields is a listed tool, a word of `received`'s vocabulary, a hash or a model."""
     allowed = {"mcp__docstore__read_file", "excerpt_search", "Read", "Write", "ToolSearch", "Task", "study", "plugin",
-               "builtin", "full", "part", "other", "cc-2", MODEL, SIDE}
+               "builtin", "full", "part", "other", "cc-2", "2.1.326", MODEL, SIDE}
 
     def texts(value):
         if isinstance(value, dict):

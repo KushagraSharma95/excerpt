@@ -1,4 +1,4 @@
-"""The test of the plugin as installed (protocol cc-2) from its plan to its export, through the command line, with the
+"""The test of the plugin as installed (protocol cc-2) from its plan to its analysis, through the command line, with the
 stand-in agent: a guard stop, an acknowledged restart and a resume on the way; and a runner that was killed."""
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from conftest import write_live_data
+from test_cc_compare import old_lines
 from test_cc_support import MODEL, group_alive, records, sessions, stops
 from test_cc_support_2 import ALL, FILE_ARMS, config_2, starts, warmups
 
@@ -24,6 +25,7 @@ from excerptbench.cc import plan as plans
 from excerptbench.live import prompts as live_prompts
 
 BENCH = Path(__file__).resolve().parents[1]
+CEILINGS = ["--stop-at-utilization", 0.99, "--stop-at-usd", 1000]
 
 
 def call(capsys, *argv):
@@ -77,11 +79,13 @@ def test_the_plugin_as_installed_end_to_end(tmp_path, capsys):
 
     run = ["run", "--config", config, "--plan", plan_path, "--data", data, "--run-dir", run_dir]
     for more, words in (([], "runs only with --plan-sha256; this one has " + own),
-                        (["--plan-sha256", own], "runs only with --lists"),
+                        (["--plan-sha256", own], "with both ceilings, --stop-at-utilization and --stop-at-usd"),
+                        (["--plan-sha256", own, "--stop-at-usd", 9], "runs only with both ceilings"),
+                        (["--plan-sha256", own] + CEILINGS, "runs only with --lists"),
                         (["--lists", lists_path, "--plan-sha256", "0" * 64], "names another plan")):
         code, out, err = call(capsys, *run, *more)
         assert (code, out) == (2, "") and words in err and err.count("\n") == 1 and not run_dir.exists()
-    run += ["--lists", lists_path, "--plan-sha256", own]
+    run += ["--lists", lists_path, "--plan-sha256", own] + CEILINGS
 
     code, out, err = call(capsys, *run)
     assert (code, err) == (3, "") and out.splitlines()[-1].startswith("stopped: stop:foreign_server (")
@@ -131,6 +135,32 @@ def test_the_plugin_as_installed_end_to_end(tmp_path, capsys):
                           tmp_path / "review", "--allow-stand-in")
     assert (code, out) == (2, "") and "a session of protocol cc-2" in err and not (tmp_path / "review").exists()
 
+    # the analysis: an earlier run on the same questions, whose sections cost half of the whole files, then this one
+    questions = [s for s in plan["sessions"] if s["arm"] == "whole"]
+    before = tmp_path / "before.jsonl"
+    before.write_text("".join(json.dumps(dict(r, n=2 * i + k, qid=s["qid"], stratum=s["stratum"])) + "\n"
+                              for i, s in enumerate(questions) for k, r in enumerate(old_lines()[:2])),
+                      encoding="utf-8")
+    code, out, err = call(capsys, "earlier", "--plan", plan_path, "--export", before, "--out", tmp_path / "earlier",
+                          "--resamples", 200)
+    assert (code, err) == (0, "") and json.loads((tmp_path / "earlier" / "earlier.json").read_text(
+        encoding="ascii"))["all"]["relative"] == -0.5
+    analyse = ["compare", "--export", export, "--plan", plan_path, "--earlier", tmp_path / "earlier" / "earlier.json",
+               "--resamples", 200]
+    code, out, err = call(capsys, *analyse, "--out", tmp_path / "refused")
+    assert (code, out) == (2, "") and "stand-in" in err and not (tmp_path / "refused").exists()
+    for name in ("one", "two"):
+        code, out, err = call(capsys, *analyse, "--allow-stand-in", "--out", tmp_path / name)
+        assert (code, err) == (0, "")
+    for name in ("compare.json", "compare.md"):
+        assert (tmp_path / "one" / name).read_bytes() == (tmp_path / "two" / name).read_bytes()
+    found = json.loads((tmp_path / "one" / "compare.json").read_text(encoding="ascii"))
+    assert found["counts"]["complete_sets"] == 3 and found["counts"]["usable"] == {a: 3 for a in ALL}
+    assert found["choice"]["first_read_through_plugin"]["count"] == 3 and len(found["comparisons"]) == 5
+    text = (tmp_path / "one" / "compare.md").read_text(encoding="utf-8")
+    assert "The agent's first read went through the plugin in 3 of 3 sessions." in text
+    assert "These are sessions of the stand-in agent." in text and "## The earlier run on the same questions" in text
+
 
 def killed(argv, ready):
     """Start `cc` as a process, kill it with SIGKILL as soon as `ready()` is true, and reap it."""
@@ -157,7 +187,7 @@ def test_a_killed_runner_leaves_the_document_and_the_next_start_takes_it_away(tm
     config = config_file(tmp_path, {"sessions": {f"builtin {path} 1": {"hang_after": 3}}})
     assert call(capsys, "lists", "--config", config, "--arms", "builtin", "--out", lists_path)[0] == 0
     run = ["run", "--config", config, "--plan", plan_path, "--data", data, "--run-dir", run_dir, "--lists", lists_path,
-           "--plan-sha256", plans.plan_hash(plans.load(plan_path, plans.PROTOCOLS))]
+           "--plan-sha256", plans.plan_hash(plans.load(plan_path, plans.PROTOCOLS))] + CEILINGS
     raw = run_dir / "sessions" / "0-builtin-a1" / "stream.jsonl"
     killed([sys.executable, "-B", "-m", "excerptbench", "cc"] + [str(a) for a in run],
            lambda: raw.exists() and raw.read_text(encoding="utf-8").count("\n") >= 3)

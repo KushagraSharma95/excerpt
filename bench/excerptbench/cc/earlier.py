@@ -1,0 +1,211 @@
+"""An earlier run of the study's two arms, on the questions of a plan of protocol cc-2 (`cc earlier`).
+
+The arms `whole` and `nodes` are measured again beside the plugin. What the
+same questions gave in the earlier run is computed from that run's export
+lines before the new sessions start, and written down with the hashes of the
+plan and of the files it came from. `cc compare --earlier` puts it beside the
+new figures.
+
+The measures are those of `compare.comparison`, `nodes` against `whole`, over
+the questions with a usable session in both arms: cost, calls, seconds, the
+answer's score, and whether the session had the whole file by its end, here by
+the tool server's log. Every difference is `nodes` minus `whole`. An export
+line of protocol cc-1 does not name its model, so its prices do: the `units`
+and the `usd` of every line that is used must be those of the plan's model.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from ..files import InputError
+from . import analyse, compare, forecast, picks, strictjson, study
+from . import cost as costs
+from . import plan as plans
+from .compare import Draws, Record, Session
+from .spec import ARMS, profile
+
+EARLIER_JSON = "earlier.json"
+EARLIER_MD = "earlier.md"
+MEASURES = ("calls", "seconds", "f1", "whole_by_end")
+ROUNDED = 1e-8  # an export line's usd is rounded to eight decimals
+KEYS = ("record", "plan_sha256", "model", "profile", "resamples", "seed", "questions", "all", "by_stratum",
+        "per_question", "export_sha256")
+
+
+class EarlierError(InputError):
+    """The earlier run is not one of the plan's model, or a record of it cannot be read."""
+
+
+def session(rec: Record, model: str) -> Session:
+    """A session of protocol cc-1. EarlierError unless its line's prices are those of `model`."""
+    where = f"question {rec['qid']} arm {rec['arm']}"
+    if rec.get("units") is None or rec.get("usd") is None:
+        raise EarlierError(f"{where}: its line has no units or no usd, so its model cannot be told")
+    units = forecast.session_units(rec["calls"], model)
+    if float(units) != rec["units"] or abs(profile(model).usd(units) - rec["usd"]) > ROUNDED:
+        raise EarlierError(f"{where}: its line was not priced as a session of {model}, the plan's model")
+    return Session(rec, rec["qid"], rec["arm"], costs.cost(rec["calls"], None, model), float(units),
+                   len(rec["calls"]), rec.get("wall_s"), analyse.score(rec), analyse.whole_by_end(rec))
+
+
+def earlier(records: Dict[forecast.Key, Record], plan: Dict[str, Any], resamples: int, seed: int) -> Record:
+    """The record of the earlier run. EarlierError when no question of the plan has both sessions."""
+    model, questions = plan["model"], study.plan_questions(plan)
+    found = {q: [records[(q, a)] for a in ARMS if (q, a) in records] for q in questions}
+    pairs = [q for q in questions if len(found[q]) == len(ARMS) and all(map(forecast.usable, found[q]))]
+    if not pairs:
+        raise EarlierError("the export files hold no question of the plan with a usable session in both arms")
+    by_arm = {a: {q: session(records[(q, a)], model) for q in pairs} for a in ARMS}
+    stratum_of = {s["qid"]: s["stratum"] for s in plan["sessions"]}
+    draws = Draws({s["qid"]: s["doc_id"] for s in plan["sessions"]}, resamples, seed)
+
+    def of(group: List[str]) -> Record:
+        return compare.comparison("nodes", "whole", by_arm, group, model, draws, MEASURES)
+    return {
+        "record": "earlier", "plan_sha256": plans.plan_hash(plan), "model": model, "profile": profile(model).name,
+        "resamples": resamples, "seed": seed,
+        "questions": {"planned": len(questions), "compared": len(pairs),
+                      "not_found": sum(1 for q in questions if not found[q]),
+                      "not_complete": sum(1 for q in questions if found[q] and q not in by_arm["whole"])},
+        "all": of(pairs),
+        "by_stratum": {str(k): of([q for q in pairs if stratum_of[q] == k])
+                       for k in sorted({stratum_of[q] for q in questions})},
+        "per_question": [[q] + [by_arm[a][q].units for a in ARMS] for q in pairs]}
+
+
+# ---------------------------------------------------------------- the record read back
+
+def _interval(value: Any) -> bool:
+    return value is None or (isinstance(value, list) and len(value) == 2 and all(map(forecast._number, value)))
+
+
+def _maybe(value: Any) -> bool:
+    return value is None or forecast._number(value)
+
+
+def _is_block(b: Any) -> bool:
+    """Whether a value has the shape of `compare.comparison` with MEASURES, `nodes` against `whole`."""
+    if not isinstance(b, dict) or (b.get("x"), b.get("y")) != ("nodes", "whole") \
+            or not all(forecast._is_count(b.get(k)) for k in ("pairs", "x_cheaper", "ties")):
+        return False
+    means, difference = b.get("mean"), b.get("difference")
+    if not (isinstance(means, dict) and all(isinstance(means.get(k), dict) and _maybe(means[k].get("units"))
+                                            and _maybe(means[k].get("cents")) for k in "xy")):
+        return False
+    if not (isinstance(difference, dict) and all(_maybe(difference.get(k)) for k in ("units", "cents"))
+            and all(_interval(difference.get(k)) for k in ("units_interval", "cents_interval"))):
+        return False
+    return _maybe(b.get("relative")) and _interval(b.get("interval")) and all(
+        isinstance(b.get(m), dict) and forecast._is_count(b[m].get("pairs"))
+        and all(_maybe(b[m].get(k)) for k in ("x", "y", "difference")) and _interval(b[m].get("interval"))
+        for m in MEASURES)
+
+
+def load(path: Path, plan: Dict[str, Any]) -> Record:
+    """The record that `cc earlier` wrote for this plan. EarlierError for another plan or another shape."""
+    try:
+        data = strictjson.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as e:
+        raise EarlierError(f"cannot read {path}: {e.strerror or e}") from None
+    except ValueError as e:  # not UTF-8 or not strict JSON
+        raise EarlierError(f"{path}: not a record of cc earlier ({e})") from None
+    if not isinstance(data, dict) or sorted(data) != sorted(KEYS) or data["record"] != "earlier":
+        raise EarlierError(f"{path}: not a record of cc earlier")
+    sha = plans.plan_hash(plan)
+    if data["plan_sha256"] != sha or data["model"] != plan["model"]:
+        raise EarlierError(f"{path}: made for the plan {forecast.short(data['plan_sha256'])}, not "
+                           f"{forecast.short(sha)}")
+    known, rows, asked = set(study.plan_questions(plan)), data["per_question"], data["questions"]
+    if not (_is_block(data["all"]) and isinstance(asked, dict)
+            and all(forecast._is_count(asked.get(k)) for k in ("planned", "compared", "not_found", "not_complete"))
+            and isinstance(rows, list) and all(isinstance(r, list) and len(r) == 1 + len(ARMS)
+                                               and isinstance(r[0], str) and r[0] in known
+                                               and all(map(forecast._number, r[1:])) for r in rows)
+            and len({r[0] for r in rows}) == len(rows) and isinstance(data["export_sha256"], list)
+            and all(isinstance(s, str) and forecast._SHA256.fullmatch(s) for s in data["export_sha256"])):
+        raise EarlierError(f"{path}: not a record of cc earlier")
+    return data
+
+
+# ---------------------------------------------------------------- output
+
+def rows(block: Record) -> List[Tuple[str, str, str, str, str]]:
+    """The lines of a table of `nodes` against `whole`: a name, the two means, the difference, its interval."""
+    fmt, cell = analyse.fmt, picks._signed
+    units, f1, ended = block["difference"], block["f1"], block["whole_by_end"]
+
+    def plus(value: Optional[float], digits: int) -> str:
+        return "n/a" if value is None else f"{value:+.{digits}f}"
+
+    def span(interval: Optional[List[float]], digits: int) -> str:
+        return "n/a" if interval is None else f"{plus(interval[0], digits)} to {plus(interval[1], digits)}"
+
+    def points(m: Record) -> Tuple[str, str, str, str]:
+        between = "n/a" if m["interval"] is None else f"{cell(m['interval'][0])} to {cell(m['interval'][1])}"
+        return (fmt(None if m["x"] is None else 100 * m["x"], 1), fmt(None if m["y"] is None else 100 * m["y"], 1),
+                "n/a" if m["difference"] is None else cell(m["difference"]), between)
+    out = [("Cost, relative", "", "", picks._pct(block["relative"], True),
+            picks._pct_interval(block["interval"], True)),
+           ("Cost, units", fmt(block["mean"]["x"]["units"], 1), fmt(block["mean"]["y"]["units"], 1),
+            plus(units["units"], 1), span(units["units_interval"], 1)),
+           ("Cost, cents", fmt(block["mean"]["x"]["cents"], 4), fmt(block["mean"]["y"]["cents"], 4),
+            plus(units["cents"], 4), span(units["cents_interval"], 4))]
+    for name, key in (("Model calls", "calls"), ("Seconds", "seconds")):
+        m = block[key]
+        out.append((name, fmt(m["x"], 2), fmt(m["y"], 2), plus(m["difference"], 2), span(m["interval"], 2)))
+    out.append(("Whole file by the end, %", *points(ended)))
+    out.append(("Answer score (F1 x 100)", *points(f1)))
+    return out
+
+
+def table(block: Record) -> List[str]:
+    return ["| Measure | Sections | Whole file | Difference | Interval |", "| --- | --- | --- | --- | --- |"] + \
+        ["| " + " | ".join(row) + " |" for row in rows(block)]
+
+
+def markdown(d: Record) -> str:
+    """The record as tables, from its rounded data alone."""
+    asked = d["questions"]
+    lines = ["# The earlier run on the questions of this plan", "",
+             f"Plan {d['plan_sha256']}, model {d['model']}. These sessions ran before the test of the plugin was "
+             "designed. They are the study's two arms: its own tool giving the whole file, and its own tool giving "
+             "the sections that fit the question. No session of the plugin is in this file, and nothing in it is a "
+             "verdict.", "",
+             f"Of the plan's {asked['planned']} questions, {asked['compared']} have a usable session in both arms; "
+             f"{asked['not_found']} were not found and {asked['not_complete']} are not complete. A difference is "
+             "sections minus whole file: below zero, the sections cost less. A unit is the price of one uncached input "
+             f"token. Intervals are 95%, from {d['resamples']} draws of the documents with the seed {d['seed']}.", "",
+             "## All questions", ""] + table(d["all"]) + [""]
+    for k, block in d["by_stratum"].items():
+        lines += [f"## Size group {k}: {block['pairs']} questions", ""] + table(block) + [""]
+    lines += ["Export files, by SHA-256:", ""] + [f"- {sha}" for sha in d["export_sha256"]] + [""]
+    return "\n".join(lines)
+
+
+def refuse_existing(out_dir: Path, names: Tuple[str, ...] = (EARLIER_JSON, EARLIER_MD),
+                    error: type = EarlierError) -> None:
+    """`error` when `out_dir` is there and no directory, or holds one of these names, be it a link to nowhere."""
+    if os.path.lexists(out_dir) and not os.path.isdir(out_dir):
+        raise error(f"--out must be a directory; {out_dir} exists and is not one")
+    for name in names:
+        if os.path.lexists(Path(out_dir) / name):
+            raise error(f"{Path(out_dir) / name} exists; a file is never overwritten, choose another directory")
+
+
+def write_record(data: Record, text: str, out_dir: Path, names: Tuple[str, str], error: type) -> Tuple[str, str]:
+    """Write a rounded record as JSON (sorted keys) and its text; returns the SHA-256 of both files."""
+    refuse_existing(out_dir, names, error)
+    try:
+        dumped = json.dumps(data, indent=1, sort_keys=True, ensure_ascii=True, allow_nan=False) + "\n"
+    except ValueError:
+        raise error("a value is not a finite number; nothing was written") from None
+    return study.write_new(Path(out_dir) / names[0], dumped), study.write_new(Path(out_dir) / names[1], text)
+
+
+def write(record: Record, out_dir: Path) -> Tuple[str, str]:
+    """Write `earlier.json` and `earlier.md`; neither may exist."""
+    data = analyse.rounded(record)
+    return write_record(data, markdown(data), out_dir, (EARLIER_JSON, EARLIER_MD), EarlierError)

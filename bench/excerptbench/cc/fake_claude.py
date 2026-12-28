@@ -112,6 +112,32 @@ that fits counts. Two more keys, and one more kind of step:
                                   the first 2,000 characters
                        no_result  true: no result line comes back
                        side       a model: the call makes a subagent's model call
+                       helper     an object: the call starts a helper in the
+                                  background, as version 2.1.358 does
+
+A helper's lines have the shape that the agent's own streams show. The call is
+answered at once with "Async agent launched successfully"; `system` lines name
+the open tasks (`background_tasks_changed`) and carry the prompt
+(`task_started`) and the report (`task_notification`); the helper's two model
+calls come as assistant lines without stream events, with an output count of
+1. When the helper is done, the agent goes on in a further cycle: an init
+line, one more model call, a result line with an `origin`. Every result line
+counts its own cycle in `usage`, `num_turns` and `permission_denials`, and
+holds the totals of the whole session up to when it is written, the helper
+included, in `total_cost_usd` and `modelUsage`. The keys of `helper`:
+
+  shape              "early" (default): the helper is done before the main loop
+                     is; the first result line comes when the main loop ends,
+                     then a cycle that does nothing (no turn, no text), then
+                     the further cycle. "bunch": the main loop ends first, the
+                     helper works for `pause` seconds, and the result lines of
+                     both cycles come together at the end. "open": the first
+                     result line comes at once, while the task is open, and
+                     the helper's work and the further cycle after `pause`
+                     seconds
+  model              the model of its calls (default: the session's)
+  answer             what the further cycle says (default: the last step's)
+  pause              seconds (default 0); a helper that never ends has a long one
 
 Without the option the default scenario is used. Every session also prints
 one rate-limit line with status "allowed" before call 1 (unless `overage` or
@@ -166,7 +192,12 @@ SCENARIO_KEYS = {"auth", "version", "init_version", "steps", "warm", "prefix_tok
                  "break_identity", "garbage_line", "side_call", "helper_usage", "server_failed", "server_error",
                  "retry_events", "weekly",
                  "lines", "child", "stderr", "linger", "exit_code", "sessions", "observed", "missing_tools"}
-STEP_KEYS = {"use", "input", "result", "error", "denied", "allowed", "pointer", "no_result", "side"}
+STEP_KEYS = {"use", "input", "result", "error", "denied", "allowed", "pointer", "no_result", "side", "helper"}
+HELPER_REPORT = "The helper's report: the file was read from its first line to its last."
+HELPER_KEYS = {"shape", "model", "answer", "pause"}
+HELPER_SHAPES = ("early", "bunch", "open")
+# The two model calls of a helper: [cache writes, cache reads, real output tokens].
+HELPER_CALLS = ([5000, 0, 40], [300, 5000, 25])
 # A child that ignores the signals named in its argument, says so on stdout, and sleeps.
 CHILD = ("import signal, sys, time\n"
          "for name in sys.argv[1].split(','):\n"
@@ -234,6 +265,14 @@ def bench_count():
     return count
 
 
+def is_helper(value: object) -> bool:
+    """Whether the key `helper` of a step is well formed."""
+    return isinstance(value, dict) and set(value) <= HELPER_KEYS and value.get("shape", "early") in HELPER_SHAPES \
+        and isinstance(value.get("model", ""), str) and isinstance(value.get("answer", ""), str) \
+        and not isinstance(value.get("pause", 0), bool) and isinstance(value.get("pause", 0), (int, float)) \
+        and 0 <= value.get("pause", 0) <= 3600
+
+
 def check_scenario(sc: object, nested: bool = False) -> dict:
     """The scenario if its keys and steps are well formed; BadScenario otherwise."""
     if not isinstance(sc, dict):
@@ -281,7 +320,7 @@ def check_scenario(sc: object, nested: bool = False) -> dict:
             pass
         elif isinstance(step, dict) and isinstance(step.get("use"), str) and set(step) <= STEP_KEYS \
                 and isinstance(step.get("input", {}), dict) and isinstance(step.get("result", ""), str) \
-                and isinstance(step.get("side", ""), str):
+                and isinstance(step.get("side", ""), str) and is_helper(step.get("helper", {})):
             pass
         elif not (isinstance(step, dict) and step.get("call") in ("read_file", "read_more")
                   and set(step) <= {"call", "args"} and isinstance(step.get("args", {}), dict)):
@@ -485,7 +524,7 @@ class Session:
         self.altered = False
         self.side_done = False
         self.denials = []  # the entries of the result's permission_denials
-        self.subagents = {}  # model: [input, writes, output tokens, cost] of the calls made by subagents
+        self.subagents = {}  # model: [input, writes, output tokens, cost, reads] of the calls made by subagents
         fields = {}
         for line in prompt.splitlines():
             key, _, value = line.partition(": ")
@@ -694,6 +733,12 @@ class Session:
         return self.result("success", text=answer)
 
     def result(self, subtype: str, text: str = "", errors: object = None) -> int:
+        """The result line; returns the exit code that goes with it."""
+        self.emit(self.result_line(subtype, text, errors, dict(self.totals), self.calls, self.denials))
+        return 0 if subtype == "success" else 1
+
+    def result_line(self, subtype: str, text: str, errors: object, usage: dict, turns: int, denials: list) -> dict:
+        """A result line with what one cycle counts (`usage`, `turns`, `denials`) and the totals of the session."""
         model_usage = {self.model: {"inputTokens": self.totals["input_tokens"],
                                     "outputTokens": self.totals["output_tokens"],
                                     "cacheReadInputTokens": self.totals["cache_read_input_tokens"],
@@ -708,26 +753,26 @@ class Session:
             helper["outputTokens"] += 20
             helper["costUSD"] = round(helper["costUSD"] + 0.0004, 9)
             cost += 0.0004
-        for name, (given, write, output, spent) in self.subagents.items():
+        for name, (given, write, output, spent, read) in self.subagents.items():
             entry = model_usage.setdefault(name, {"inputTokens": 0, "outputTokens": 0, "cacheReadInputTokens": 0,
                                                   "cacheCreationInputTokens": 0, "costUSD": 0.0,
                                                   "contextWindow": 200000})
             entry["inputTokens"] += given
             entry["outputTokens"] += output
             entry["cacheCreationInputTokens"] += write
+            entry["cacheReadInputTokens"] += read
             entry["costUSD"] = round(entry["costUSD"] + spent, 9)
             cost += spent
         line = {"type": "result", "subtype": subtype, "is_error": subtype != "success",
-                "duration_ms": 100 * self.calls, "duration_api_ms": 80 * self.calls, "num_turns": self.calls,
+                "duration_ms": 100 * self.calls, "duration_api_ms": 80 * self.calls, "num_turns": turns,
                 "stop_reason": "end_turn" if subtype == "success" else None, "session_id": SESSION_ID,
-                "total_cost_usd": round(cost, 9), "usage": dict(self.totals), "modelUsage": model_usage,
-                "permission_denials": self.denials, "uuid": self.uuid()}
+                "total_cost_usd": round(cost, 9), "usage": usage, "modelUsage": model_usage,
+                "permission_denials": denials, "uuid": self.uuid()}
         if subtype == "success":
             line["result"] = text
         else:
             line["errors"] = errors or []
-        self.emit(line)
-        return 0 if subtype == "success" else 1
+        return line
 
 
 class FileSession(Session):
@@ -737,6 +782,9 @@ class FileSession(Session):
     def __init__(self, arm: str, plugin: dict, sc: dict, *given: object):
         super().__init__(dict({"steps": FILE_STEPS[arm], "prefix_tokens": FILE_PREFIX[arm]}, **sc), *given)
         self.plugin = plugin
+        self.helper = None  # the last helper that was started
+        self.held = None  # what the main loop's result line says while a helper of the shape `bunch` works
+        self.before = ()  # the usage, calls and denials when the current cycle began
         self.default = arm != "plugin-only"
         # The full name of each tool of the plugin: (its server, its name there).
         self.own = {f"mcp__{s.name.replace(':', '_')}__{t}": (s, t) for s in self.servers.values()
@@ -778,6 +826,9 @@ class FileSession(Session):
                         json.dumps({"name": name, "input": args}, ensure_ascii=False), "tool_use")
         if "side" in step:
             self.subagent(tool_id, step["side"])
+        if "helper" in step:
+            self.launch(tool_id, args, step["helper"])
+            return
         if step.get("no_result"):
             return
         content, is_error = self.answer(name, args, step, tool_id)
@@ -856,9 +907,115 @@ class FileSession(Session):
         self.event({"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
                     "usage": {"output_tokens": output}}, parent)
         self.event({"type": "message_stop"}, parent)
-        spent = self.subagents.setdefault(model, [0, 0, 0, 0.0])
-        for i, value in enumerate((3, write, output, self.price(write, 0, output))):
+        self.spend(model, write, 0, output)
+
+    def spend(self, model: str, write: int, read: int, output: int) -> None:
+        """Count one call of a subagent or helper under its model."""
+        spent = self.subagents.setdefault(model, [0, 0, 0, 0.0, 0])
+        for i, value in enumerate((3, write, output, self.price(write, read, output), read)):
             spent[i] += value
+
+    # -- helpers in the background
+
+    def play(self) -> int:
+        """The main loop, then what is left of the helpers it started."""
+        code = super().play()
+        if self.helper is not None and self.held is None:  # its cycle's result line is out
+            if self.helper["shape"] == "early":
+                self.next_cycle()
+                self.emit(self.further("", None))
+            else:
+                time.sleep(self.helper["pause"])
+                self.work()
+            self.next_cycle()
+            self.emit(self.further(*self.say()))
+        elif self.helper is not None:
+            time.sleep(self.helper["pause"])
+            self.work()
+            first, self.held = self.held, None
+            self.mark()
+            self.init_line()
+            text, reason = self.say()
+            self.emit(self.result_line(*first))
+            self.emit(self.further(text, reason))
+        return code
+
+    def result(self, subtype: str, text: str = "", errors: object = None) -> int:
+        """The result line of the main loop, held back while a helper of the shape `bunch` works."""
+        if self.helper is None or self.helper["shape"] != "bunch":
+            return super().result(subtype, text, errors)
+        self.held = (subtype, text, errors, dict(self.totals), self.calls, self.denials)
+        return 0 if subtype == "success" else 1
+
+    def result_line(self, *given: object) -> dict:
+        line = super().result_line(*given)
+        for entry in line["modelUsage"].values():  # this agent splits the writes by lifetime
+            entry["cacheCreationEphemeral5mInputTokens"] = 0 if self.hour else entry["cacheCreationInputTokens"]
+            entry["cacheCreationEphemeral1hInputTokens"] = entry["cacheCreationInputTokens"] if self.hour else 0
+        return line
+
+    def mark(self) -> None:
+        """A cycle ends here: the next result line counts from this point."""
+        self.before = (dict(self.totals), self.calls, len(self.denials))
+
+    def next_cycle(self) -> None:
+        self.mark()
+        self.init_line()
+
+    def further(self, text: str, reason: object) -> dict:
+        """The result line of a cycle that a helper's end started."""
+        totals, calls, denials = self.before
+        line = self.result_line("success", text, None, {k: v - totals[k] for k, v in self.totals.items()},
+                                self.calls - calls, self.denials[denials:])
+        return dict(line, stop_reason=reason, origin={"kind": "task-notification", "producer": "session-task"})
+
+    def say(self) -> tuple:
+        """The one model call of a further cycle, which has read the helper's report: (its text, its stop reason)."""
+        text = self.helper.get("answer")
+        if text is None:
+            text = next((s["answer"] for s in self.sc["steps"] if "answer" in s), "")
+        self.pending += self.count(HELPER_REPORT)
+        self.model_call({"type": "text", "text": text}, text, "end_turn")
+        return text, "end_turn"
+
+    def system(self, subtype: str, **more: object) -> None:
+        self.emit({"type": "system", "subtype": subtype, **more, "session_id": SESSION_ID, "uuid": self.uuid()})
+
+    def launch(self, tool_id: str, args: dict, helper: dict) -> None:
+        """Start a helper: the lines that say so, and its whole work when its shape is `early`."""
+        self.helper = dict({"shape": "early", "pause": 0, "model": self.model}, **helper, parent=tool_id)
+        task = {"task_id": f"task-{tool_id}", "task_type": "local_agent", "subagent_type": "Explore",
+                "description": "Read the file"}
+        self.system("background_tasks_changed", tasks=[task])
+        self.system("task_started", tool_use_id=tool_id, prompt=str(args.get("prompt")), is_backgrounded=True, **task)
+        content = [{"type": "text", "text": "Async agent launched successfully.\nThe agent works in the background."}]
+        self.pending += self.count(content[0]["text"])
+        self.user_line([{"tool_use_id": tool_id, "type": "tool_result", "content": content}])
+        if self.helper["shape"] == "early":
+            self.work()
+
+    def work(self) -> None:
+        """What a helper does: a call that reads the file, a call that reports, and the lines that say it is done."""
+        parent, model, call_id = self.helper["parent"], self.helper["model"], f"{self.helper['parent']}_read"
+        task = {"task_id": f"task-{parent}", "tool_use_id": parent}
+        blocks = ({"type": "tool_use", "id": call_id, "name": "Read", "input": {"file_path": self.path}},
+                  {"type": "text", "text": HELPER_REPORT})
+        for i, (block, (write, read, output)) in enumerate(zip(blocks, HELPER_CALLS)):
+            message = {"id": f"msg_{parent}_{i}", "type": "message", "role": "assistant", "model": model,
+                       "content": [block], "stop_reason": None, "stop_sequence": None,
+                       "usage": self.usage(write, read, 1)}
+            self.emit({"type": "assistant", "parent_tool_use_id": parent, "subagent_type": "Explore",
+                       "task_description": "Read the file", "message": message, "session_id": SESSION_ID,
+                       "uuid": self.uuid()})
+            self.spend(model, write, read, output)
+            if i == 0:
+                self.system("task_progress", description=f"Reading {self.path}", last_tool_name="Read", **task)
+                read = {"tool_use_id": call_id, "type": "tool_result", "content": numbered(self.path, 1, 2000)}
+                self.emit({"type": "user", "parent_tool_use_id": parent, "session_id": SESSION_ID,
+                           "uuid": self.uuid(), "message": {"role": "user", "content": [read]}})
+        self.system("task_updated", patch={"status": "completed"}, **task)
+        self.system("task_notification", status="completed", summary=HELPER_REPORT, summary_is_report=True, **task)
+        self.system("background_tasks_changed", tasks=[])
 
 
 def numbered(path: str, offset: object, limit: object) -> str:

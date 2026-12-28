@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -28,6 +29,8 @@ AGENTS = ("claude", "stand-in")
 KEYS = ("protocol", "agent", "version", "model", "arms", "problems")
 NAMES = ("tools", "plugins", "servers")  # sorted lists of names
 COUNTS = ("skills", "slash_commands", "agents")  # how many the init line lists, or null when it lists none
+DIGEST = "names_sha256"  # `stream.names_digest`: the names of COUNTS as one hash; a session that differs gets a flag
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 class ListsError(InputError):
@@ -39,7 +42,8 @@ class ListsError(InputError):
 def block(init: Dict[str, Any]) -> Dict[str, Any]:
     """The lists of one arm, from the parser's record of an init line (made with `stream.shown`)."""
     names = {"tools": init["tools"], "plugins": init["plugins"], "servers": [s["name"] for s in init["mcp_servers"]]}
-    return {**{k: sorted(set(v)) for k, v in names.items()}, **{k: init[k] for k in COUNTS}}
+    return {**{k: sorted(set(v)) for k, v in names.items()}, **{k: init[k] for k in COUNTS},
+            DIGEST: init[DIGEST]}
 
 
 def names_sha256(listed: Dict[str, Any]) -> str:
@@ -113,10 +117,11 @@ def _shape_problem(data: object) -> str:
     for name, listed in data["arms"].items():
         if name not in ARMS_2:
             return f"arms may hold only {list(ARMS_2)}"
-        if not isinstance(listed, dict) or sorted(listed) != sorted(NAMES + COUNTS) \
-                or not all(_names(listed[k]) for k in NAMES) or not all(_count(listed[k]) for k in COUNTS):
-            return (f"the arm {name} must have the keys {list(NAMES + COUNTS)}: sorted lists of names, and numbers or "
-                    "null")
+        if not isinstance(listed, dict) or sorted(listed) != sorted(NAMES + COUNTS + (DIGEST,)) \
+                or not all(_names(listed[k]) for k in NAMES) or not all(_count(listed[k]) for k in COUNTS) \
+                or not (isinstance(listed[DIGEST], str) and _SHA256.fullmatch(listed[DIGEST])):
+            return (f"the arm {name} must have the keys {list(NAMES + COUNTS + (DIGEST,))}: sorted lists of names, "
+                    "numbers or null, and a SHA-256")
     return ""
 
 

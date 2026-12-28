@@ -71,6 +71,12 @@ PLUGIN_SKILL = "excerpt:excerpt"
 # Names under which the model calls a tool that the agent's init line lists under another name.
 CALL_ALIASES: Dict[str, str] = {"Agent": "Task"}
 SUBAGENT_TOOLS = ("Task", "Agent")  # the tool that starts a subagent, under either name
+# The names that a record of cc-2 writes in full when the model calls a tool that its session does not list; any
+# other such name is the model's own text and becomes UNLISTED.
+UNLISTED = "[unlisted]"
+KNOWN_CALLS = ("Grep", "Glob", "LS", "MultiEdit", "NotebookRead", "NotebookEdit", "TodoWrite", "TodoRead", "WebFetch",
+               "WebSearch", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "KillShell", "BashOutput", "Task",
+               "Agent", "Read", "Write", "Edit", "Bash", "Skill", "ToolSearch") + TOOL_NAMES + PLUGIN_TOOL_NAMES
 # The digest of release 0.2.0 by the rule of `arms.plugin_digest`.
 PLUGIN_SHA256 = "5b50560f239e212d730c612713f8c8ab8831382a26a5249d9e1f6a4845500886"
 # The fields of `Config` that came with protocol cc-2. `Config.to_dict` leaves each out while it holds its default,

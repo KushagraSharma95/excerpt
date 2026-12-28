@@ -241,6 +241,7 @@ def expected(name: str, listed: Dict[str, Any]) -> stream.Expected:
     arm = get(name)
     return stream.Expected(tools=tuple(listed["tools"]), own_tools=arm.tools, servers=tuple(listed["servers"]),
                            own_server=arm.server, plugins=tuple(listed["plugins"]), from_lists=True,
+                           cycles=arm.real_file, names_sha256=listed.get("names_sha256"),
                            flag_other_calls=arm.family != DEFAULT_FAMILY, stop_unlisted=not arm.real_file)
 
 
@@ -286,7 +287,9 @@ def uncovered(folder: Union[str, Path]) -> List[str]:
 
     That is an entry of OTHER_PARTS at the top (in any case, which the Mac's
     disk ignores), and a link at, under or on the way to `.claude-plugin`,
-    `.mcp.json`, `skills` or `src/excerpt`: the digest covers no link.
+    `.mcp.json`, `skills` or `src/excerpt`: the digest covers no link. It is
+    also anything in `src` beside `excerpt`, since the plugin's server puts
+    `src` before the standard library on its path.
     """
     covered = (MANIFEST.split("/")[0], MCP_JSON, SKILLS, SOURCES)
     out = []
@@ -295,6 +298,8 @@ def uncovered(folder: Union[str, Path]) -> List[str]:
             out.append(f"{path} (no part of the digest)")
         elif stat.S_ISLNK(mode) and any(f"{path}/".startswith(c + "/") or c.startswith(path + "/") for c in covered):
             out.append(f"{path} (a link)")
+        elif path.startswith("src/") and path.count("/") == 1 and not (path == SOURCES and stat.S_ISDIR(mode)):
+            out.append(f"{path} (in src beside {SOURCES})")
     return sorted(out)
 
 
