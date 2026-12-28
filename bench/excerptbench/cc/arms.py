@@ -13,7 +13,8 @@ The builder writes the same line out a second time on purpose, so that a
 change to one of the two alone is refused.
 
 The plugin's folder is known by a digest over the files that make up the
-plugin (`plugin_digest`). Only `plugin_files`, `plugin_digest` and
+plugin (`plugin_digest`), and it may hold nothing else that the agent would
+load (`uncovered`). Only `plugin_files`, `plugin_digest`, `uncovered` and
 `check_plugin` read files; nothing here starts a process.
 """
 from __future__ import annotations
@@ -23,7 +24,7 @@ import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 from ..files import InputError
 from . import command, strictjson, stream
@@ -35,6 +36,14 @@ DEFAULT_FAMILY = "default"  # the arms that run the agent as it comes: built-in 
 # Study settings that the arms of DEFAULT_FAMILY go without, so that the agent's own defaults apply.
 STUDY_ONLY_ENV = ("ENABLE_TOOL_SEARCH", "MAX_MCP_OUTPUT_TOKENS")
 MANIFEST = ".claude-plugin/plugin.json"
+MCP_JSON = ".mcp.json"
+SKILLS = "skills"
+SOURCES = "src/excerpt"
+# Entries at the top of a plugin's folder that the agent would load too and that the digest does not cover.
+OTHER_PARTS = ("commands", "agents", "hooks", "output-styles", "workflows", "themes", "monitors", "bin", ".lsp.json",
+               "settings.json")
+# The keys a manifest may have: any other could name a part of the plugin somewhere else.
+MANIFEST_KEYS = ("name", "version", "description", "license", "keywords", "author", "repository", "homepage")
 _START = ("--model", "--output-format", "--verbose", "--include-partial-messages")
 _END = ("--permission-mode", "--append-system-prompt", "--max-turns", "--max-budget-usd", "--no-session-persistence")
 # The flags of each arm of FILE_ARMS after `-p <prompt>`, in order. `--tools` and `--allowedTools` take several values
@@ -209,6 +218,13 @@ def argv(config: Config, name: str, prompt: str, mcp_config_path: Optional[str] 
     return out
 
 
+def argv_template(config: Config, name: str) -> List[str]:
+    """The command line of an arm's sessions with the prompt shown as `<prompt>`, the path of the MCP configuration
+    as `/<session dir>/mcp.json` and the instructions as `<instructions>`."""
+    out = argv(config, name, "<prompt>", None if get(name).real_file else "/<session dir>/mcp.json")
+    return ["<instructions>" if a == INSTRUCTIONS else a for a in out]
+
+
 # ---------------------------------------------------------------- what the parser expects
 
 def expected(name: str, listed: Dict[str, Any]) -> stream.Expected:
@@ -218,12 +234,14 @@ def expected(name: str, listed: Dict[str, Any]) -> stream.Expected:
     The lists take the place of cc-1's tolerated names. A call of a listed
     tool that is not the arm's own sets the flag `tolerated_tool_called`, but
     not in the arms of DEFAULT_FAMILY, whose agent has the built-in tools to
-    use them.
+    use them. A call of a tool that the session does not list stops the run
+    in `whole` and `nodes`, as in cc-1; in the arms of FILE_ARMS it is a flag
+    (`stream.Parser._unlisted`).
     """
     arm = get(name)
     return stream.Expected(tools=tuple(listed["tools"]), own_tools=arm.tools, servers=tuple(listed["servers"]),
                            own_server=arm.server, plugins=tuple(listed["plugins"]), from_lists=True,
-                           flag_other_calls=arm.family != DEFAULT_FAMILY)
+                           flag_other_calls=arm.family != DEFAULT_FAMILY, stop_unlisted=not arm.real_file)
 
 
 # ---------------------------------------------------------------- the plugin's folder
@@ -232,12 +250,24 @@ def _of_plugin(path: str) -> bool:
     """Whether the digest covers a file, given its path below the plugin's folder with `/` between the parts."""
     if "__pycache__" in path.split("/"):
         return False
-    return path in (MANIFEST, ".mcp.json") or path.startswith("skills/") or \
-        (path.startswith("src/excerpt/") and path.endswith(".py"))
+    return path in (MANIFEST, MCP_JSON) or path.startswith(SKILLS + "/") or \
+        (path.startswith(SOURCES + "/") and path.endswith(".py"))
 
 
 def _raise(e: OSError) -> None:
     raise e
+
+
+def _walk(folder: Union[str, Path]) -> Iterator[Tuple[str, int]]:
+    """(path, mode) of everything in a folder, at any depth: paths below the folder with `/` between the parts, links
+    neither resolved nor followed. PluginError when the folder, or a folder in it, cannot be read."""
+    try:
+        for where, folders, files in os.walk(str(folder), onerror=_raise):
+            for name in folders + files:
+                path = os.path.join(where, name)
+                yield os.path.relpath(path, str(folder)).replace(os.sep, "/"), os.lstat(path).st_mode
+    except OSError as e:
+        raise PluginError(f"cannot read the plugin's folder {folder}: {e.strerror or e}") from None
 
 
 def plugin_files(folder: Union[str, Path]) -> List[str]:
@@ -248,16 +278,23 @@ def plugin_files(folder: Union[str, Path]) -> List[str]:
     paths with a part named `__pycache__`. Links are neither listed nor
     followed. PluginError when the folder, or a folder in it, cannot be read.
     """
+    return sorted(path for path, mode in _walk(folder) if _of_plugin(path) and stat.S_ISREG(mode))
+
+
+def uncovered(folder: Union[str, Path]) -> List[str]:
+    """What the agent could load from a plugin's folder without its digest showing it, named one by one and sorted.
+
+    That is an entry of OTHER_PARTS at the top (in any case, which the Mac's
+    disk ignores), and a link at, under or on the way to `.claude-plugin`,
+    `.mcp.json`, `skills` or `src/excerpt`: the digest covers no link.
+    """
+    covered = (MANIFEST.split("/")[0], MCP_JSON, SKILLS, SOURCES)
     out = []
-    try:
-        for where, _, names in os.walk(str(folder), onerror=_raise):
-            for file in names:
-                path = os.path.join(where, file)
-                relative = os.path.relpath(path, str(folder)).replace(os.sep, "/")
-                if _of_plugin(relative) and stat.S_ISREG(os.lstat(path).st_mode):
-                    out.append(relative)
-    except OSError as e:
-        raise PluginError(f"cannot read the plugin's folder {folder}: {e.strerror or e}") from None
+    for path, mode in _walk(folder):
+        if path.lower() in OTHER_PARTS:
+            out.append(f"{path} (no part of the digest)")
+        elif stat.S_ISLNK(mode) and any(f"{path}/".startswith(c + "/") or c.startswith(path + "/") for c in covered):
+            out.append(f"{path} (a link)")
     return sorted(out)
 
 
@@ -279,9 +316,11 @@ def check_plugin(config: Config) -> str:
     """The digest of the configured plugin folder, once it is the one the configuration names.
 
     PluginError unless the manifest names the plugin PLUGIN_NAME (the names
-    of its server, tools and skill depend on it) and the digest is
-    `plugin_sha256`. Without `plugin_sha256` the digest must be PLUGIN_SHA256
-    and the manifest must give the version PLUGIN_VERSION.
+    of its server, tools and skill depend on it) and has no key outside
+    MANIFEST_KEYS, the folder holds nothing that the digest leaves out
+    (`uncovered`), and the digest is `plugin_sha256`. Without `plugin_sha256`
+    the digest must be PLUGIN_SHA256 and the manifest must give the version
+    PLUGIN_VERSION.
     """
     if config.plugin_dir is None:
         raise ConfigError("plugin_dir is not set in the configuration")
@@ -297,6 +336,13 @@ def check_plugin(config: Config) -> str:
         raise PluginError(f"{manifest} names the plugin {stream.safe_name(name)}, not {PLUGIN_NAME}")
     if config.plugin_sha256 is None and version != PLUGIN_VERSION:
         raise PluginError(f"{manifest} gives the version {stream.safe_name(version)}, not {PLUGIN_VERSION}")
+    others = sorted(stream.safe_name(k, key=True) for k in data if k not in MANIFEST_KEYS)
+    if others:
+        raise PluginError(f"{manifest} has keys that could name more parts of the plugin: {', '.join(others)}")
+    extra = uncovered(config.plugin_dir)
+    if extra:
+        raise PluginError(f"the plugin's folder {config.plugin_dir} holds what its digest does not show: "
+                          + ", ".join(extra))
     found, wanted = plugin_digest(config.plugin_dir), config.plugin_sha256 or PLUGIN_SHA256
     if found != wanted:
         raise PluginError(f"the plugin in {config.plugin_dir} has the digest {found}, not {wanted}")

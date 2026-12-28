@@ -45,6 +45,11 @@ def init_of(arm, **kw) -> str:
     return init(**dict(shown, **kw))
 
 
+def user_line(blocks, parent=None) -> str:
+    return line({"type": "user", "message": {"role": "user", "content": blocks}, "parent_tool_use_id": parent,
+                 "session_id": "s"})
+
+
 def call(arm, name, where="assistant", kind="tool_use", **kw):
     """The parser of an arm after its init line, and what it says to a call of the tool `name`."""
     p = parser(arm)
@@ -57,19 +62,21 @@ def call(arm, name, where="assistant", kind="tool_use", **kw):
 
 def test_what_is_expected_of_each_arm():
     study = Expected(tools=("EndConversation",) + tuple(STUDY), own_tools=tuple(STUDY), servers=("docstore",),
-                     own_server="docstore", plugins=("cc-plugin-flag",), from_lists=True, flag_other_calls=True)
+                     own_server="docstore", plugins=("cc-plugin-flag",), from_lists=True, flag_other_calls=True,
+                     stop_unlisted=True)
     assert arms.expected("whole", LISTS["whole"]) == arms.expected("nodes", LISTS["nodes"]) == study
     assert arms.expected("builtin", LISTS["builtin"]) == Expected(
         tools=tuple(BUILT_IN), own_tools=("Read", "Bash"), servers=(), own_server=None, plugins=("cc-plugin-flag",),
-        from_lists=True, flag_other_calls=False)
+        from_lists=True, flag_other_calls=False, stop_unlisted=False)
     plugin = arms.expected("plugin", LISTS["plugin"])
     assert dataclasses.replace(plugin, own_tools=tuple(sorted(plugin.own_tools))) == Expected(
         tools=tuple(BUILT_IN + PLUGIN), own_tools=tuple(["Bash", "Read"] + PLUGIN), servers=(SERVER,),
-        own_server=SERVER, plugins=("cc-plugin-flag", "excerpt"), from_lists=True, flag_other_calls=False)
+        own_server=SERVER, plugins=("cc-plugin-flag", "excerpt"), from_lists=True, flag_other_calls=False,
+        stop_unlisted=False)
     alone = arms.expected("plugin-only", LISTS["plugin-only"])
     assert dataclasses.replace(alone, own_tools=tuple(sorted(alone.own_tools))) == Expected(
         tools=tuple(["EndConversation"] + PLUGIN), own_tools=tuple(PLUGIN), servers=(SERVER,), own_server=SERVER,
-        plugins=("excerpt",), from_lists=True, flag_other_calls=True)
+        plugins=("excerpt",), from_lists=True, flag_other_calls=True, stop_unlisted=False)
 
 
 @pytest.mark.parametrize("arm", ALL)
@@ -188,29 +195,236 @@ def test_a_call_of_a_listed_tool(arm, tool):
 
 
 @pytest.mark.parametrize("where", sorted(TOOL_LINES))
-@pytest.mark.parametrize("arm", ALL)
-def test_a_call_of_any_other_tool_stops(arm, where):
+@pytest.mark.parametrize("arm", ["whole", "nodes"])
+def test_a_call_of_any_other_tool_stops_in_the_arms_of_the_study(arm, where):
     _, stop = call(arm, "Grep", where)
     assert (stop.reason, stop.detail) == ("foreign_tool_call",
                                           "the model called a tool that the init line does not list: Grep")
-    for name in ("ListMcpResourcesTool", "", None, 7, DROP):  # the first: tolerated in cc-1, but not listed here
+    # The first is tolerated in cc-1, but not listed here; no name stands for another in these arms.
+    for name in ("ListMcpResourcesTool", "Agent", "Task", "", None, 7, DROP):
         assert call(arm, name, where)[1].reason == "foreign_tool_call"
+    assert call(arm, "Agent", where, tools=LISTS[arm]["tools"])[1].reason == "foreign_tool_call"
     assert call(arm, "Grep", where, "server_tool_use")[1].reason == "foreign_tool_call"
 
 
-def test_a_tool_that_the_lists_name_but_this_session_does_not_is_foreign_to_it():
+def test_no_name_stands_for_another_in_the_arms_of_the_study():
+    p = parser("whole", tools=STUDY + ["Task"])
+    assert p.feed(init_of("whole", tools=STUDY + ["Task"])) is None
+    assert p.feed(TOOL_LINES["assistant"](block("tool_use", "Task"))) is None
+    assert p.feed(TOOL_LINES["later_block"](block("tool_use", "Agent"))).reason == "foreign_tool_call"
+
+
+# ---------------------------------------------------------------- calls in the arms whose document is a real file
+
+FILES = ["builtin", "plugin", "plugin-only"]
+
+
+def answer(tid="t9", is_error=DROP, parent=None, kind="tool_result"):
+    """The user line with the result of one call (of `block` when its id is left out); `is_error` as given or not
+    there."""
+    b = {"type": kind, "tool_use_id": tid, "content": "some text"}
+    b.update({} if is_error is DROP else {"is_error": is_error})
+    return user_line([{k: v for k, v in b.items() if v is not DROP}], parent)
+
+
+@pytest.mark.parametrize("where", sorted(TOOL_LINES))
+@pytest.mark.parametrize("arm", FILES)
+def test_a_call_of_a_tool_that_does_not_exist_is_a_flag(arm, where):
+    for name in ("Grep", "ListMcpResourcesTool", "", "mcp_docstore", "MCP__docstore__read_file", "task", "agent"):
+        for kind in ("tool_use", "server_tool_use"):
+            p, stop = call(arm, name, where, kind)
+            assert stop is None
+            for is_error in (DROP, False, True):  # whatever comes back
+                assert p.feed(answer(is_error=is_error)) is None
+            assert p.finish().flags == ["unlisted_tool_call"] and p.finish().stop is None
+
+
+@pytest.mark.parametrize("name", [None, 7, DROP, ["Read"], {"name": "Read"}])
+@pytest.mark.parametrize("arm", FILES)
+def test_a_call_whose_name_cannot_be_read_stops(arm, name):
+    for where in TOOL_LINES:
+        _, stop = call(arm, name, where)
+        assert (stop.reason, stop.detail) == (
+            "foreign_tool_call", "the model called a tool that the init line does not list: a tool without a name")
+
+
+FOREIGN = "mcp__github__search"
+WORKED = ("foreign_tool_call", "a tool that the init line does not list has worked: mcp__github__search")
+
+
+@pytest.mark.parametrize("where", sorted(TOOL_LINES))
+@pytest.mark.parametrize("arm", FILES)
+def test_a_tool_of_a_server_that_the_session_did_not_show_stops_once_it_has_worked(arm, where):
+    parent = "p1" if where.startswith("side") else None
+    p, stop = call(arm, FOREIGN, where)
+    assert stop is None and p.finish().flags == ["unlisted_tool_call"]
+    assert p.feed(answer("other", False, parent)) is None  # a result of another call
+    assert p.feed(answer("t9", True, parent)) is None  # refused, or no such tool
+    for is_error in (DROP, False, None, "true", 1):  # no error, or nothing that can be read as one
+        p, _ = call(arm, FOREIGN, where)
+        found = p.feed(answer("t9", is_error, parent))
+        assert (found.reason, found.detail) == WORKED and p.finish().stop == found
+
+
+@pytest.mark.parametrize("arm", FILES)
+def test_no_result_no_stop(arm):
+    p, stop = call(arm, FOREIGN)
+    assert stop is None and p.feed(result()) is None
+    assert p.finish().flags == ["unlisted_tool_call"]
+
+
+def test_every_place_where_a_result_can_come():
+    b = {"type": "mcp_tool_result", "tool_use_id": "t9", "content": "x"}
+    for later in (answer(parent="p9"), answer(kind="web_search_tool_result"), assistant("m1", [b], usage()),
+                  event({"type": "content_block_start", "index": 3, "content_block": b})):
+        p, _ = call("plugin", FOREIGN)
+        assert p.feed(later).reason == "foreign_tool_call"
+
+
+def test_a_call_that_cannot_be_followed_is_a_stop():
+    for tid in (None, 5, DROP):
+        b = {k: v for k, v in dict(block("tool_use", FOREIGN), id=tid).items() if v is not DROP}
+        p = parser("builtin")
+        p.feed(init_of("builtin"))
+        assert p.feed(assistant("m1", [b], usage())).reason == "shape"
+    p, _ = call("builtin", FOREIGN)
+    assert p.feed(answer(DROP, True)) is None  # an error, whichever call it answers
+    assert p.feed(answer(DROP)).reason == "shape"
+    p, _ = call("builtin", "Grep")
+    assert p.feed(answer(DROP)) is None  # nothing to follow: no matter
+
+
+def test_a_listed_tool_of_a_server_may_work():
+    p, stop = call("plugin", PLUGIN[0])
+    assert stop is None and p.feed(answer()) is None and p.finish().flags == []
+
+
+def test_a_foreign_name_is_shown_only_when_it_is_a_plain_one():
+    p, _ = call("plugin", "mcp__planted.person@corp-example.com__send")
+    assert p.feed(answer()).detail == "a tool that the init line does not list has worked: [withheld]"
+
+
+@pytest.mark.parametrize("arm", ["builtin", "plugin"])
+@pytest.mark.parametrize("where", sorted(TOOL_LINES))
+def test_agent_is_the_name_by_which_the_model_calls_the_listed_task(arm, where):
+    p, stop = call(arm, "Agent", where)
+    parsed = p.finish()
+    assert stop is None and parsed.flags == []
+    named = [c["tools"] for c in parsed.calls + parsed.side if c["tools"]]
+    assert named == ([] if where == "side_event" else [["Task"]])  # that event belongs to no call that was opened
+
+
+def test_an_alias_of_a_tool_that_is_not_listed_is_no_alias():
+    p, stop = call("plugin-only", "Agent")
+    assert stop is None and p.finish().flags == ["unlisted_tool_call"]
+    assert p.finish().calls[0]["tools"] == ["Agent"]
+    both = BUILT_IN + ["Agent"]  # a version that lists both names: each is itself
+    p = parser("builtin", tools=both)
+    p.feed(init_of("builtin", tools=both))
+    p.feed(assistant("m1", [tool_use("t1", "Agent"), tool_use("t2", "Task")], usage()))
+    assert p.finish().calls[0]["tools"] == ["Agent", "Task"] and p.finish().flags == []
+
+
+def test_a_tool_that_the_lists_name_but_this_session_does_not_is_unlisted():
     fewer = [t for t in LISTS["plugin"]["tools"] if t != "WebFetch"]
-    _, stop = call("plugin", "WebFetch", tools=fewer)
-    assert stop.reason == "foreign_tool_call"
-    assert call("plugin", "WebFetch")[1] is None
+    p, stop = call("plugin", "WebFetch", tools=fewer)
+    assert stop is None and p.finish().flags == ["unlisted_tool_call"]
+    p, stop = call("plugin", "WebFetch")
+    assert stop is None and p.finish().flags == []
 
 
-def test_the_last_init_line_says_what_may_be_called():
+def test_the_last_init_line_says_what_is_listed():
     p = parser("builtin")
     assert p.feed(init_of("builtin")) is None
     assert p.feed(init_of("builtin", tools=["Bash", "Read"])) is None
-    assert p.feed(TOOL_LINES["assistant"](block("tool_use", "WebFetch"))).reason == "foreign_tool_call"
+    assert p.feed(TOOL_LINES["assistant"](block("tool_use", "WebFetch"))) is None
+    assert p.finish().flags == ["init_repeated", "unlisted_tool_call"] and p.finish().listed == ("Bash", "Read")
 
+
+# ---------------------------------------------------------------- names as cc-2 writes them
+
+LONG = "ListMcpResourcesAndTasksTool"  # `safe_name` withholds it: a run of more than 20 letters
+
+
+@pytest.mark.parametrize("name, own, shown", [
+    ("Read", (), "Read"), (LONG, (), LONG), ("DeferredToolPlaceholder", (), "DeferredToolPlaceholder"),
+    ("AccountTool", (), "AccountTool"), ("a" * 64, (), "a" * 64), ("a" * 65, (), "[withheld]"),
+    ("mcp_x", (), "mcp_x"), ("mcp__x__y", (), "mcp__x__y"), ("mcp__" + "x" * 20, (), "[withheld]"),
+    ("mcp__" + "x" * 20, ("mcp__" + "x" * 20,), "mcp__" + "x" * 20), ("mcp__user__y", (), "[withheld]"),
+    ("7up", (), "7up"), ("7" + "u" * 20, (), "[withheld]"), ("Read\n", (), "[withheld]"), ("", (), "[withheld]"),
+    ("planted.person@corp-example.com", (), "[withheld]"), (None, (), "[withheld]"), (7, (7,), "[withheld]"),
+])
+def test_the_name_of_a_listed_tool(name, own, shown):
+    assert stream.tool_name(name, own) == shown
+
+
+@pytest.mark.parametrize("name, shown", [
+    ("excerpt", "excerpt"), ("cc-plugin-flag", "cc-plugin-flag"), ("cc-plugin-user-account", "cc-plugin-user-account"),
+    ("cc-plugin-" + "x" * 48, "cc-plugin-" + "x" * 48), ("cc-plugin-" + "x" * 49, "[withheld]"),
+    ("cc-plugin-", "cc-plugin-"), ("cc-plugin-User-tools", "[withheld]"), ("helper", "helper"),
+    ("planted.person@corp-example.com", "[withheld]"), (None, "[withheld]"),
+])
+def test_the_name_of_a_listed_plugin(name, shown):
+    assert stream.plugin_name(name) == shown
+
+
+def test_the_names_of_the_agents_own_parts_are_recorded_in_full():
+    tools, plugins = BUILT_IN + [LONG], ["cc-plugin-user-account"]
+    p = parser("builtin", tools=tools, plugins=plugins)
+    assert p.feed(init_of("builtin", tools=tools, plugins=[{"name": n} for n in plugins])) is None
+    p.feed(assistant("m1", [tool_use("t1", LONG), tool_use("t2", "AnotherLongMadeUpToolName")], usage()))
+    parsed = p.finish()
+    assert parsed.init["tools"] == tools == parsed.shape["init"]["tools"] and parsed.init["plugins"] == plugins
+    assert parsed.calls[0]["tools"] == [LONG, "[withheld]"]  # the second name is the model's own
+    assert parser("builtin").feed(init_of("builtin", tools=tools)).detail.endswith(": " + LONG)
+    assert parser("builtin").feed(init_of("builtin", plugins=plugins)).detail == "plugins: cc-plugin-user-account"
+    old = Parser(MODEL)  # cc-1 shows them as it did
+    assert old.feed(init(tools=STUDY + [LONG])).detail == "tools outside the workspace: [withheld]"
+    assert old.finish().init["tools"][-1] == "[withheld]"
+
+
+# ---------------------------------------------------------------- other models
+
+DATED, OTHER = "claude-sonnet-5-5-20261101", "claude-opus-5-5"
+
+
+def side(model):
+    """One line of a subagent: an assistant line with a parent."""
+    return assistant("s1", [{"type": "text", "text": "x"}], usage(), model=model, parent="p1")
+
+
+@pytest.mark.parametrize("arm", ALL)
+def test_a_helper_model_matches_by_the_start_of_its_id(arm):
+    p = Parser(MODEL, helper_models=("claude-sonnet-5-5",), expected=arms.expected(arm, LISTS[arm]))
+    assert p.feed(init_of(arm)) is None and p.feed(side(DATED)) is None
+    assert p.feed(result(modelUsage={MODEL: {}, DATED: {}})) is None
+    assert p.feed(result(modelUsage={MODEL: {}, OTHER: {}})).reason == "model_changed"
+
+
+@pytest.mark.parametrize("arm", ALL)
+def test_a_subagents_call_on_another_model_stops_at_once(arm):
+    for model in (OTHER, "x", None, 7):
+        p = Parser(MODEL, helper_models=("claude-sonnet-5-5",), expected=arms.expected(arm, LISTS[arm]))
+        p.feed(init_of(arm))
+        assert p.feed(side(model)).reason == "model_changed"
+        p = Parser(MODEL, expected=arms.expected(arm, LISTS[arm]))
+        p.feed(init_of(arm))
+        assert p.feed(start("s1", usage(), model=model, parent="p1")).reason == "model_changed"
+    p = Parser(MODEL, expected=arms.expected(arm, LISTS[arm]))
+    p.feed(init_of(arm))
+    assert p.feed(side(MODEL)) is None and p.feed(side(stream.SYNTHETIC)) is None
+    assert p.feed(side(DATED)).detail == ("a subagent's call ran on model 'claude-sonnet-5-5-20261101', which is "
+                                          "neither claude-haiku-5-5 nor a helper model of the configuration")
+
+
+def test_helper_models_in_cc_1_are_as_they_were():
+    p = Parser(MODEL, helper_models=("claude-sonnet-5-5",))
+    p.feed(init())
+    assert p.feed(side(OTHER)) is None and p.feed(side(None)) is None
+    assert p.feed(result(modelUsage={MODEL: {}, DATED: {}})).reason == "model_changed"
+
+
+# ---------------------------------------------------------------- servers and withheld names
 
 def test_the_lists_say_which_servers_pass():
     p = parser("builtin", servers=["github"])
@@ -237,7 +451,7 @@ def test_a_name_that_the_lists_can_only_withhold_never_passes():
 def test_the_default_is_what_cc_1_expects():
     assert Expected() == Expected(tools=TOOL_NAMES + TOLERATED_TOOLS, own_tools=TOOL_NAMES, servers=("docstore",),
                                   own_server="docstore", plugins=TOLERATED_PLUGINS, from_lists=False,
-                                  flag_other_calls=True)
+                                  flag_other_calls=True, stop_unlisted=True)
     assert Parser(MODEL).expected == Expected()
     given = Parser(MODEL, ("A", "B"), (), ("p",)).expected
     assert given == dataclasses.replace(Expected(), tools=TOOL_NAMES + ("A", "B"), plugins=("p",))
@@ -278,11 +492,6 @@ def test_expectations_take_the_place_of_the_tolerated_names():
 
 
 # ---------------------------------------------------------------- the texts of the tool results
-
-def user_line(blocks, parent=None) -> str:
-    return line({"type": "user", "message": {"role": "user", "content": blocks}, "parent_tool_use_id": parent,
-                 "session_id": "s"})
-
 
 def test_the_text_of_each_result_is_kept_beside_its_record():
     parts = [{"type": "text", "text": "one"}, {"type": "image", "source": {}}, {"type": "text", "text": "two"}]

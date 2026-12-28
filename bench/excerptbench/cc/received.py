@@ -10,8 +10,9 @@ cut in the middle is not received.
 
 Pure functions: no file, no clock, no process. What goes in (`Call`) holds
 text of the session and stays in memory. What comes out of `measure` holds
-numbers, booleans, tool names that pass `stream.safe_name` and words of a
-closed vocabulary, never text of the file, of an input or of a result.
+numbers, booleans, names of tools that the session lists, other names that
+pass `stream.safe_name`, and words of a closed vocabulary, never text of the
+file, of an input or of a result.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set
 
 from .. import datasets, tokens
 from . import stream
-from .spec import PLUGIN_NAME, PLUGIN_SKILL, PLUGIN_TOOL_PREFIX, TOOL_NAMES
+from .spec import PLUGIN_NAME, PLUGIN_SKILL, PLUGIN_TOOL_PREFIX, SUBAGENT_TOOLS, TOOL_NAMES
 
 READ_WORDS = 8  # a result is a read when it holds a line of at least this many words
 WHOLE_SHARE = 0.99  # the share of the file from which on it counts as received whole
@@ -44,10 +45,11 @@ _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 class Call:
     """One tool call of the main loop with its result."""
 
-    name: Optional[str]  # the tool's name as the model gave it
+    name: Optional[str]  # the listed tool's name; the name that the model gave when the session lists no such tool
     input: Any  # the call's arguments
     text: Optional[str]  # the result's text; None when no result came back
     error: bool = False  # the result's `is_error`
+    listed: bool = False  # whether the session's init line lists the tool
 
 
 @dataclass(frozen=True)
@@ -61,7 +63,7 @@ class Line:
 
 def calls_of(parsed: stream.Parsed) -> List[Call]:
     """The main loop's tool calls in order, each with the first result that carries its id. A result whose call the
-    stream did not show is left out."""
+    stream did not show is left out. A name that is an alias of a listed tool becomes the listed name."""
     results: Dict[str, Any] = {}
     for result, text in zip(parsed.tool_results, parsed.result_texts):
         if result["tool_use_id"] is not None:
@@ -69,7 +71,8 @@ def calls_of(parsed: stream.Parsed) -> List[Call]:
     out = []
     for use in parsed.tool_uses:
         text, error = results.get(use["id"], (None, False)) if isinstance(use["id"], str) else (None, False)
-        out.append(Call(use["name"], use["input"], text, error))
+        listed = stream.listed_name(use["name"], parsed.listed)
+        out.append(Call(use["name"] if listed is None else listed, use["input"], text, error, listed is not None))
     return out
 
 
@@ -114,9 +117,11 @@ def kind(name: Optional[str]) -> str:
     return "plugin" if isinstance(name, str) and name.startswith(PLUGIN_TOOL_PREFIX) else "builtin"
 
 
-def short_name(name: Optional[str]) -> str:
-    """A tool's name as records show it: a plugin tool without PLUGIN_TOOL_PREFIX, any other in full."""
-    return stream.safe_name(name[len(PLUGIN_TOOL_PREFIX):] if name and kind(name) == "plugin" else name)
+def short_name(name: Optional[str], listed: bool = False) -> str:
+    """A tool's name as records show it: a plugin tool without PLUGIN_TOOL_PREFIX, any other in full. The name of a
+    tool that the session does not list is the model's own and goes through `stream.safe_name`."""
+    short = name[len(PLUGIN_TOOL_PREFIX):] if name and kind(name) == "plugin" else name
+    return stream.tool_name(short, TOOL_NAMES) if listed else stream.safe_name(short)
 
 
 def command_word(command: object) -> Optional[str]:
@@ -172,7 +177,8 @@ def pointer(call: Call) -> bool:
 
 # ---------------------------------------------------------------- a session
 
-def measure(markdown: str, item: Optional[datasets.Item], calls: Sequence[Call]) -> Dict[str, Any]:
+def measure(markdown: str, item: Optional[datasets.Item], calls: Sequence[Call],
+            side_calls: int = 0) -> Dict[str, Any]:
     """What a session's tool calls delivered of a document: the block `received` of its record.
 
     - `calls`: per call the list CALL_FIELDS. `chars` and `tokens` are of the
@@ -189,6 +195,9 @@ def measure(markdown: str, item: Optional[datasets.Item], calls: Sequence[Call])
     - Counts of calls: `plugin_calls` and `plugin_reads` (of the plugin's
       tools), `tool_search`, `skill_plugin` (uses of the plugin's skill),
       `denied` and `pointers`.
+    - `subagent_calls`: calls of the listed tool that starts a subagent. What
+      a subagent reads is not in `calls`; `side_calls` is the number of model
+      calls made inside tool calls, as given.
 
     A share is None when the document has no lines, and a judgement is None
     when `item` is.
@@ -199,7 +208,7 @@ def measure(markdown: str, item: Optional[datasets.Item], calls: Sequence[Call])
     seen: Set[int] = set()
     first: Optional[Dict[str, Any]] = None
     for i, call in enumerate(calls):
-        what = [short_name(call.name), kind(call.name), detail(call.name, call.input)]
+        what = [short_name(call.name, call.listed), kind(call.name), detail(call.name, call.input)]
         if call.text is None:
             rows.append(what + [None, False, False, None, None, False, None])
             continue
@@ -227,4 +236,6 @@ def measure(markdown: str, item: Optional[datasets.Item], calls: Sequence[Call])
         "skill_plugin": sum(1 for call, c in zip(calls, named) if call.name == "Skill" and c["detail"] == "plugin"),
         "denied": sum(1 for c in named if c["denied"]),
         "pointers": sum(1 for c in named if c["pointer"]),
+        "subagent_calls": sum(1 for call in calls if call.listed and call.name in SUBAGENT_TOOLS),
+        "side_calls": side_calls,
     }

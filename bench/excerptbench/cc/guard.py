@@ -146,6 +146,12 @@ def ensure_session_cwd(path: str) -> None:
         raise GuardError(f"cannot create session_cwd {path}: {e.strerror or e}") from None
 
 
+def git_holder(path: str) -> Optional[Path]:
+    """The first of a directory and its parents (links resolved) that holds a `.git` entry; None when none does."""
+    real = Path(path).resolve()
+    return next((d for d in [real] + list(real.parents) if os.path.lexists(d / ".git")), None)
+
+
 def check_session_cwd(path: str) -> List[str]:
     """Raise GuardError unless the session directory is absolute, exists, is empty and is outside git.
 
@@ -161,10 +167,9 @@ def check_session_cwd(path: str) -> List[str]:
     entries = os.listdir(path)
     if any(e not in IGNORED_IN_SESSION_CWD for e in entries):
         raise GuardError(f"session_cwd {path} is not empty")
-    real = Path(path).resolve()
-    for d in [real] + list(real.parents):
-        if os.path.lexists(d / ".git"):
-            raise GuardError(f"{d} holds a .git entry; the session directory must be outside every git checkout")
+    holder = git_holder(path)
+    if holder is not None:
+        raise GuardError(f"{holder} holds a .git entry; the session directory must be outside every git checkout")
     return sorted(entries)
 
 

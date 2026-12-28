@@ -23,7 +23,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from .spec import SERVER, TOLERATED_PLUGINS, TOLERATED_TOOLS, TOOL_NAMES
+from .spec import CALL_ALIASES, PLUGIN_NAME, SERVER, TOLERATED_PLUGINS, TOLERATED_TOOLS, TOOL_NAMES
 
 REDACTED = "[redacted]"
 WITHHELD = "[withheld]"
@@ -51,6 +51,10 @@ _UUID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}
 _LONG_RUN = re.compile(r"[A-Za-z0-9]{20,}")
 _DIGIT = re.compile(r"[0-9]")
 _SLUG = re.compile(r"[a-z_]{1,40}")
+MCP_PREFIX = "mcp__"  # the start of the agent's name for a tool of an MCP server
+# Names that protocol cc-2 writes in full: they are part of the agent's own code, not of the user's configuration.
+_BUILT_IN_TOOL = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
+_BUILT_IN_PLUGIN = re.compile(r"cc-plugin-[a-z0-9-]{1,48}")
 _SCRUB = re.compile(_EMAIL.pattern + r"|\bsk-[A-Za-z0-9_-]{5,}|\beyJ[A-Za-z0-9_.+/=-]{5,}|(?i:\bbearer\s+\S+)")
 
 # Usage fields kept from the stream (numbers only); anything else is dropped and counted.
@@ -106,6 +110,37 @@ def safe_name(text: object, key: bool = False) -> str:
     if key or not sensitive(text):
         return text
     return WITHHELD
+
+
+def built_in_tool(name: object) -> bool:
+    """Whether a tool name of the agent's init line can only be that of a built-in tool: a plain word of at most 64
+    letters, digits and `_` that does not start with MCP_PREFIX."""
+    return isinstance(name, str) and _BUILT_IN_TOOL.fullmatch(name) is not None and not name.startswith(MCP_PREFIX)
+
+
+def built_in_plugin(name: object) -> bool:
+    """Whether a plugin name of the agent's init line is that of a built-in plugin (`cc-plugin-...`)."""
+    return isinstance(name, str) and _BUILT_IN_PLUGIN.fullmatch(name) is not None
+
+
+def tool_name(name: object, own: Sequence[str] = ()) -> str:
+    """A tool's name from the agent's init line as protocol cc-2 writes it: one of `own` and a built-in tool in full,
+    any other through `safe_name`."""
+    return name if isinstance(name, str) and (name in own or built_in_tool(name)) else safe_name(name)
+
+
+def plugin_name(name: object) -> str:
+    """A plugin's name from the agent's init line as protocol cc-2 writes it: the plugin under test and a built-in
+    plugin in full, any other through `safe_name`."""
+    return name if isinstance(name, str) and (name == PLUGIN_NAME or built_in_plugin(name)) else safe_name(name)
+
+
+def listed_name(name: object, listed: Sequence[str]) -> Optional[str]:
+    """The listed tool that a call means: the one of that name, else the one that the name is an alias of
+    (CALL_ALIASES). None when neither is listed."""
+    if not isinstance(name, str):
+        return None
+    return next((n for n in (name, CALL_ALIASES.get(name)) if n in listed), None)
 
 
 def home_dir() -> str:
@@ -508,6 +543,12 @@ class Expected:
     protocol cc-2 the names come from the lists file (`arms.expected`).
     Names are compared as the agent gave them, not as `safe_name` shows them:
     a name that a lists file can hold only as "[withheld]" matches nothing.
+
+    `from_lists` marks protocol cc-2 as a whole. With it the model may call
+    what the init line lists, the names of built-in tools and plugins are
+    recorded in full (`tool_name`, `plugin_name`), a helper model matches by
+    the start of its id, as the configured model does, and a subagent's call
+    must run on the configured model or on a helper.
     """
 
     tools: Tuple[str, ...] = TOOL_NAMES + TOLERATED_TOOLS  # tools the init line may list
@@ -515,8 +556,20 @@ class Expected:
     servers: Tuple[str, ...] = (SERVER,)  # MCP servers it may list
     own_server: Optional[str] = SERVER  # the server that must be connected; None: the session has none of its own
     plugins: Tuple[str, ...] = TOLERATED_PLUGINS  # plugins it may list
-    from_lists: bool = False  # cc-2: the model may call only what the init line lists; stops speak of the lists
+    from_lists: bool = False  # protocol cc-2 (see above)
     flag_other_calls: bool = True  # a call of a tool that is not in `own_tools` sets `tolerated_tool_called`
+    stop_unlisted: bool = True  # a call of a tool that is not listed is a stop; False: see `Parser._unlisted`
+
+
+def shown(init: dict) -> Expected:
+    """Expectations that an init line's own names meet, so that a parser with them checks everything else about the
+    line but no name (`cc lists`)."""
+    tools, plugins = init.get("tools"), init.get("plugins")
+    servers, _ = _servers(init.get("mcp_servers"))
+    return Expected(tools=tuple(tools) if isinstance(tools, list) else (), own_tools=(),
+                    servers=tuple(n for n, _ in servers if isinstance(n, str)), own_server=None,
+                    plugins=tuple(_plugin_name(p) for p in plugins) if isinstance(plugins, list) else (),
+                    from_lists=True)
 
 
 # What a stop says before the names it found: under cc-1, and when the names come from a lists file.
@@ -557,6 +610,7 @@ class Parsed:
     stop: Optional[Stop]
     shape: Dict[str, Any]
     result_texts: List[str] = field(default_factory=list, repr=False)  # the text of each entry of `tool_results`
+    listed: Tuple[str, ...] = ()  # the tools of the last init line, as the agent named them
 
 
 @dataclass
@@ -610,6 +664,7 @@ class Parser:
         self.tool_results: List[Dict[str, Any]] = []
         self.result_texts: List[str] = []
         self._listed: Tuple[str, ...] = ()  # the tools of the last init line, as the agent named them
+        self._foreign: Dict[str, str] = {}  # tool use id: shown name, of every call of an MCP tool that is not listed
         self._calls: Dict[Key, _Call] = {}
         self._order: List[Key] = []
         self._open: Dict[Optional[str], Key] = {}  # parent -> the call whose stream events are open
@@ -666,7 +721,8 @@ class Parser:
         elif kind == "stream_event":
             found = found or self._event(obj)
         elif kind == "user":
-            self._user(obj)
+            worked = self._user(obj)
+            found = found or worked
         elif kind == "result":
             found = found or self._result(obj)
         else:
@@ -704,9 +760,9 @@ class Parser:
         errors = obj.get("mcp_server_errors")
         init = {
             "model": safe_name(obj.get("model")),
-            "tools": [safe_name(t) for t in tools] if isinstance(tools, list) else [],
+            "tools": [self._tool(t) for t in tools] if isinstance(tools, list) else [],
             "mcp_servers": [{"name": safe_name(n), "status": None if s is None else safe_name(s)} for n, s in servers],
-            "plugins": [_plugin(p) for p in plugins] if isinstance(plugins, list) else [],
+            "plugins": [self._plugin(p) for p in plugins] if isinstance(plugins, list) else [],
             "plugin_errors": _length(obj.get("plugin_errors")) or 0,
             "mcp_server_errors": [{"name": safe_name(e.get("name")), "type": safe_name(e.get("type"))}
                                   for e in (errors if isinstance(errors, list) else []) if isinstance(e, dict)],
@@ -741,7 +797,7 @@ class Parser:
         if not tools_ok:
             return Stop("shape", "the init line's tools are not a list of names")
         self._listed = tuple(tools)
-        foreign = sorted({safe_name(t) for t in tools if t not in want.tools})
+        foreign = sorted({self._tool(t) for t in tools if t not in want.tools})
         if foreign:
             return self._names_stop("foreign_tool", foreign)
         missing = sorted(t for t in want.own_tools if t not in tools)
@@ -754,7 +810,7 @@ class Parser:
             return Stop("shape", "the init line's MCP servers are in a shape the runner does not understand")
         if not isinstance(plugins, list):
             return Stop("shape", "the init line's plugins are not a list")
-        others = sorted({_plugin(p) for p in plugins if _plugin_name(p) not in want.plugins})
+        others = sorted({self._plugin(p) for p in plugins if _plugin_name(p) not in want.plugins})
         if others:
             return Stop("plugins_loaded", "plugins: " + ", ".join(others))
         model = obj.get("model")
@@ -762,34 +818,108 @@ class Parser:
             return Stop("wrong_model", f"the session runs model {_shown(model)}, not {self.model}")
         return None
 
+    def _tool(self, name: object) -> str:
+        """The name of a listed tool as records and stops show it."""
+        return tool_name(name, self.expected.own_tools) if self.expected.from_lists else safe_name(name)
+
+    def _plugin(self, entry: object) -> str:
+        """The name of a listed plugin as records and stops show it."""
+        name = _plugin_name(entry)
+        return plugin_name(name) if self.expected.from_lists else safe_name(name)
+
     # -- calls
 
     def _names_stop(self, reason: str, names: Sequence[str]) -> Stop:
         """A stop whose detail lists names (see `_SAYS`)."""
         return Stop(reason, _SAYS[reason][1 if self.expected.from_lists else 0] + ": " + ", ".join(names))
 
+    def _may_call(self, name: object) -> bool:
+        """Whether the session lets the model call a tool: in cc-1 one of its own and the tolerated tools, in cc-2
+        one that the init line lists, where the arms of FILE_ARMS take an alias for the listed name."""
+        want = self.expected
+        if want.from_lists and not want.stop_unlisted:
+            return listed_name(name, self._listed) is not None
+        return name in (self._listed if want.from_lists else want.tools)
+
+    def _called(self, name: object) -> str:
+        """The name of a called tool as records show it: a tool that a session of cc-2 lists by its listed name, any
+        other through `safe_name`, since the name is the model's."""
+        if self.expected.from_lists and self._may_call(name):
+            return self._tool(listed_name(name, self._listed))
+        return safe_name(name)
+
     def _tool_blocks(self, blocks: object) -> Optional[Stop]:
         """The guard on tool calls: every block whose type ends in `tool_use` names a tool the session may call,
         which is one of its own tools, a tolerated one (cc-1) or one that the init line lists (cc-2)."""
-        may_call = self._listed if self.expected.from_lists else self.expected.tools
         for b in blocks if isinstance(blocks, list) else []:
             if not isinstance(b, dict) or not isinstance(b.get("type"), str) or not b["type"].endswith("tool_use"):
                 continue
             name = b.get("name")
             if name in self.expected.own_tools:
                 continue
-            if name in may_call:
+            if self._may_call(name):
                 if self.expected.flag_other_calls:
                     self.flags.add("tolerated_tool_called")
                 continue
-            return self._names_stop("foreign_tool_call", [safe_name(name) if isinstance(name, str) and name
-                                                          else "a tool without a name"])
+            if self.expected.stop_unlisted or not isinstance(name, str):
+                return self._names_stop("foreign_tool_call", [safe_name(name) if isinstance(name, str) and name
+                                                              else "a tool without a name"])
+            found = self._unlisted(name, b.get("id"))
+            if found is not None:
+                return found
+        return None
+
+    def _unlisted(self, name: str, tid: object) -> Optional[Stop]:
+        """A call of a tool that the session does not list, in the arms where that alone is no stop.
+
+        The model can call any name; a name that does not exist gets an error
+        for an answer, which is worth the flag `unlisted_tool_call`. A tool of
+        an MCP server that the session did not show is another matter: its call
+        is kept by its id, and `_worked` stops the run when it is answered. An
+        id that cannot be read leaves nothing to follow, so it is a stop.
+        """
+        self.flags.add("unlisted_tool_call")
+        if not name.startswith(MCP_PREFIX):
+            return None
+        if not isinstance(tid, str):
+            return Stop("shape", "a call of an MCP tool that the init line does not list has no id")
+        self._foreign[tid] = safe_name(name)
+        return None
+
+    def _worked(self, blocks: object) -> Optional[Stop]:
+        """The guard on tool results: a block whose type ends in `tool_result` and that is no error answers no call
+        that `_unlisted` keeps. While one is kept, a result must say which call it answers."""
+        for b in blocks if self._foreign and isinstance(blocks, list) else []:
+            if not isinstance(b, dict) or not isinstance(b.get("type"), str) or not b["type"].endswith("tool_result") \
+                    or b.get("is_error") is True:
+                continue
+            tid = b.get("tool_use_id")
+            if not isinstance(tid, str):
+                return Stop("shape", "a tool result that does not say which call it answers came after a call of an "
+                                     "MCP tool that the init line does not list")
+            if tid in self._foreign:
+                return Stop("foreign_tool_call", "a tool that the init line does not list has worked: "
+                                                 + self._foreign[tid])
         return None
 
     def _model_stop(self, model: object) -> Optional[Stop]:
         if isinstance(model, str) and model.startswith(self.model):
             return None
         return Stop("model_changed", f"a call of the main loop ran on model {_shown(model)}, not {self.model}")
+
+    def _helper(self, model: object) -> bool:
+        """Whether a model is a helper of the configuration: its id is named there or, in cc-2, starts with one that
+        is (the agent reports ids with a date at the end)."""
+        return model in self.helper_models or \
+            (self.expected.from_lists and isinstance(model, str) and model.startswith(self.helper_models))
+
+    def _side_stop(self, model: object) -> Optional[Stop]:
+        """In cc-2, the guard on a subagent's call. In cc-1 only the result line tells of another model there."""
+        if not self.expected.from_lists or self._helper(model) or \
+                (isinstance(model, str) and model.startswith(self.model)):
+            return None
+        return Stop("model_changed", f"a subagent's call ran on model {_shown(model)}, which is neither {self.model} "
+                                     "nor a helper model of the configuration")
 
     def _key(self, parent: Optional[str], mid: object, assistant: bool) -> Key:
         """The key of a call, opening it in order on first sight.
@@ -826,15 +956,14 @@ class Parser:
         parent = obj.get("parent_tool_use_id")
         parent = None if parent is None else str(parent)
         block = event.get("content_block") if etype == "content_block_start" else None
-        found = self._tool_blocks([block])
+        found = self._tool_blocks([block]) or self._worked([block])
         if etype == "message_start":
             message = event.get("message") if isinstance(event.get("message"), dict) else {}
             model = message.get("model")
             if model == SYNTHETIC:
                 self.flags.add("synthetic_message")
                 return found
-            if parent is None:
-                found = found or self._model_stop(model)
+            found = found or (self._model_stop(model) if parent is None else self._side_stop(model))
             key = self._key(parent, message.get("id"), False)
             if isinstance(message.get("id"), str):
                 self._started.add((parent, message["id"]))
@@ -858,7 +987,7 @@ class Parser:
                 c.stop_reason = delta["stop_reason"]
         elif etype == "content_block_start" and isinstance(block, dict):
             if isinstance(block.get("type"), str) and block["type"].endswith("tool_use"):
-                c.stream_tools.append(safe_name(block.get("name")))
+                c.stream_tools.append(self._called(block.get("name")))
             elif block.get("type") in ("thinking", "redacted_thinking"):
                 c.stream_thinking += 1
             elif block.get("type") == "text":
@@ -874,7 +1003,7 @@ class Parser:
     def _assistant(self, obj: dict) -> Optional[Stop]:
         message = obj.get("message") if isinstance(obj.get("message"), dict) else {}
         content = message.get("content")
-        found = self._tool_blocks(content)
+        found = self._tool_blocks(content) or self._worked(content)
         uuid = obj.get("uuid")
         if isinstance(uuid, str):
             if uuid in self._uuids:
@@ -886,8 +1015,7 @@ class Parser:
             return found
         parent = obj.get("parent_tool_use_id")
         parent = None if parent is None else str(parent)
-        if parent is None:
-            found = found or self._model_stop(model)
+        found = found or (self._model_stop(model) if parent is None else self._side_stop(model))
         key = self._key(parent, message.get("id"), True)
         self._ids_matched = self._ids_matched is not False and (parent, message.get("id")) in self._started
         c = self._calls[key]
@@ -912,7 +1040,7 @@ class Parser:
                         continue  # the same block sent again
                     self._uses.add(tid)
                 name = block.get("name")
-                c.tools.append(safe_name(name))
+                c.tools.append(self._called(name))
                 if parent is None:
                     self.tool_uses.append({"id": tid, "name": name if isinstance(name, str) else None,
                                            "input": block.get("input")})
@@ -920,11 +1048,13 @@ class Parser:
                 c.thinking += 1
         return found
 
-    def _user(self, obj: dict) -> None:
-        if obj.get("parent_tool_use_id") is not None:
-            return
+    def _user(self, obj: dict) -> Optional[Stop]:
+        """Keep the main loop's tool results; the guard on results reads those of a subagent too."""
         message = obj.get("message") if isinstance(obj.get("message"), dict) else {}
         content = message.get("content")
+        found = self._worked(content)
+        if obj.get("parent_tool_use_id") is not None:
+            return found
         for block in content if isinstance(content, list) else []:
             if isinstance(block, dict) and block.get("type") == "tool_result":
                 text = _text_of(block.get("content"))
@@ -933,6 +1063,7 @@ class Parser:
                                           "is_error": block.get("is_error") is True, "chars": len(text),
                                           "sha256": digest(text)})
                 self.result_texts.append(text)
+        return found
 
     def _result(self, obj: dict) -> Optional[Stop]:
         if self.result is not None:
@@ -964,7 +1095,7 @@ class Parser:
             return Stop("shape", "the result's modelUsage is not an object")
         for name in models:
             if not (isinstance(name, str) and (name.startswith(self.model) or name == SYNTHETIC
-                                               or name in self.helper_models)):
+                                               or self._helper(name))):
                 return Stop("model_changed", f"the result reports use of model {_shown(name)}, which is neither "
                             f"{self.model} nor a helper model of the configuration")
         return None
@@ -1038,7 +1169,7 @@ class Parser:
                       retries=list(self.retries), rate_limits=list(self.rate_limits), other=dict(self.other),
                       events=dict(self.events), unparsed=self.unparsed, side_calls=len(side_calls),
                       flags=sorted(flags), identity=identity, stop=self.stop, shape=shape,
-                      result_texts=list(self.result_texts))
+                      result_texts=list(self.result_texts), listed=self._listed)
 
 
 def _servers(value: object) -> Tuple[List[Tuple[object, Optional[str]]], bool]:
@@ -1075,10 +1206,6 @@ def _servers(value: object) -> Tuple[List[Tuple[object, Optional[str]]], bool]:
 def _plugin_name(entry: object) -> object:
     """A plugin entry's name as the agent gave it (an object's `name`, or the entry itself)."""
     return entry.get("name") if isinstance(entry, dict) else entry
-
-
-def _plugin(entry: object) -> str:
-    return safe_name(_plugin_name(entry))
 
 
 def _length(value: object) -> Optional[int]:

@@ -10,13 +10,12 @@ import re
 import pytest
 
 from conftest import write_live_data
-from test_cc_support import MODEL, library_split, make_config, quiet
+from test_cc_support import MODEL
 
 from excerptbench import datasets
 from excerptbench.cc import cli, runner
 from excerptbench.cc import plan as plans
 from excerptbench.cc.plan import PlanError
-from excerptbench.files import InputError
 
 ALL = ["whole", "nodes", "builtin", "plugin", "plugin-only"]
 SEED = 20261228
@@ -291,18 +290,6 @@ def test_a_reader_must_ask_for_the_protocol(tmp_path):
         plans.load(old, ("cc-2",))
 
 
-def test_the_runner_takes_no_plan_of_cc_2_yet(tmp_path):
-    split = library_split(1, name="test")
-    qid = split.questions[0].qid
-    plan = {"protocol": "cc-2", "kind": "installed", "seed": 0, "dataset": "synthetic", "split": "test",
-            "model": MODEL, "thresholds": [], "arms": ["whole"],
-            "sessions": [{"n": 0, "qid": qid, "doc_id": "lib-0", "arm": "whole", "stratum": 0, "file_tokens": 1}]}
-    plans.validate(plan)
-    with pytest.raises(InputError, match="the runner takes plans of protocol cc-1 only, not cc-2"):
-        runner.run(make_config(tmp_path, {}), plan, split, tmp_path / "run", log=quiet)
-    assert not (tmp_path / "run").exists()
-
-
 # ---------------------------------------------------------------- the commands
 
 def call(capsys, *argv):
@@ -430,13 +417,24 @@ def test_check_plan_refuses_what_does_not_fit_the_data(data_plans, capsys):
     assert code == 2 and out == "" and "--predictions is only for plans of the kinds" in err
 
 
+def commands_of_cc_1(folder):
+    """The command lines that read a plan and know protocol cc-1 only, each complete but for the content of its other
+    files: the plan is read first."""
+    plan, out = ["--plan", folder / "new.plan"], ["--out", folder / "out"]
+    other = folder / "other.json"
+    yield ["params", "--export", other, *plan, "--offline", other, *out]
+    yield ["predict", *plan, "--offline", other, "--params", other, *out]
+    yield ["analyse", "--export", other, *plan, "--predictions", folder, *out]
+    yield ["picks", "--export", other, *plan, "--predictions", folder, "--params", other, "--calibration", other, *out]
+    yield ["review", "--export", other, *plan, *out]
+
+
 def test_the_commands_of_cc_1_take_no_plan_of_cc_2(data_plans, capsys):
     folder, data, plan = data_plans
-    (folder / "config.json").write_text(make_config(folder, {}).to_json(), encoding="utf-8")
+    (folder / "other.json").write_text("{}\n", encoding="utf-8")
     before = sorted(str(p) for p in folder.rglob("*"))
-    run = ["run", "--config", folder / "config.json", "--plan", folder / "new.plan", "--data", data, "--run-dir",
-           folder / "run"]
-    code, out, err = call(capsys, *run)
-    assert code == 2 and out == "" and err.count("\n") == 1
-    assert "plan: protocol must be cc-1 here, not cc-2" in err
+    for argv in commands_of_cc_1(folder):
+        code, out, err = call(capsys, *argv)
+        assert code == 2 and out == "" and err.count("\n") == 1
+        assert err == f"excerptbench cc {argv[0]}: error: plan: protocol must be cc-1 here, not cc-2\n"
     assert sorted(str(p) for p in folder.rglob("*")) == before

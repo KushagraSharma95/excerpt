@@ -68,6 +68,9 @@ PLUGIN_TOOLS = ("excerpt_search", "excerpt_index", "excerpt_resolve", "excerpt_r
 PLUGIN_TOOL_NAMES = tuple(PLUGIN_TOOL_PREFIX + t for t in PLUGIN_TOOLS)
 PLUGIN_READ_TOOLS = ("excerpt_search", "excerpt_read", "excerpt_resolve")  # they return text of the file
 PLUGIN_SKILL = "excerpt:excerpt"
+# Names under which the model calls a tool that the agent's init line lists under another name.
+CALL_ALIASES: Dict[str, str] = {"Agent": "Task"}
+SUBAGENT_TOOLS = ("Task", "Agent")  # the tool that starts a subagent, under either name
 # The digest of release 0.2.0 by the rule of `arms.plugin_digest`.
 PLUGIN_SHA256 = "5b50560f239e212d730c612713f8c8ab8831382a26a5249d9e1f6a4845500886"
 # The fields of `Config` that came with protocol cc-2. `Config.to_dict` leaves each out while it holds its default,

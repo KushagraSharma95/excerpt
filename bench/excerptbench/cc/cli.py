@@ -1,11 +1,12 @@
 """Command line of the sessions with the command-line agent: python -m excerptbench cc <command> ...
 
 Commands: check, init-config, smoke, plan-trial, offline-rows, plan-study,
-plan-installed, check-plan, run, status, export, calibrate, params, predict,
-analyse, picks, review.
+plan-installed, check-plan, lists, run, status, export, calibrate, params,
+predict, analyse, picks, review.
 A usage error is one line on stderr with exit code 2, and so is a refused
-input. `check` exits 3 when a preflight check fails (for example, the login
-is not a subscription); `smoke` and `run` return the runner's exit code (0
+input. `check` and `lists` exit 3 when a preflight check fails (for example,
+the login is not a subscription), and `lists` also when an arm does not show
+what it must; `smoke` and `run` return the runner's exit code (0
 done, limit reached, or the weekly or the spending ceiling met, 3 guard
 stop, 4 repeated errors, 5 version change, 6 a session record that could
 not be written, 130 Ctrl-C, 143 SIGTERM, 129 SIGHUP). Everything printed is
@@ -25,36 +26,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from .. import datasets, tokens
-from ..datasets import Doc, Question, Split
+from ..datasets import Split
 from ..files import InputError
-from . import analyse, forecast, guard, journal, picks, report, review, runner, stream, study
+from . import analyse, forecast, guard, installed, journal, lists, picks, report, review, runner, stream, study
 from . import plan as plans
 from .command import CommandError
+from .smoke import SMOKE_DOC_ID, SMOKE_EVIDENCE, smoke_split  # noqa: F401 (the tests read them all here)
 from .spec import (ARMS, ARMS_2, CACHE_TTLS, DEFAULT_VARIANT, INSTRUCTION_VARIANTS, ISOLATIONS, KINDS_2, MODELS,
                    PROTOCOL, Config, ConfigError, validate)
-
-# The built-in document of `smoke`: plain prose in six sections; the answer is in "History".
-SMOKE_DOC_ID = "harbour-library"
-SMOKE_TITLE = "The Harbour Library"
-SMOKE_SECTIONS = (
-    ("Overview", "The Harbour Library is a small public library on the waterfront of a fishing town. It lends books, "
-                 "keeps the town records and runs a reading room that is open every day of the week."),
-    ("History", "The library began as a shelf of donated books in the back room of the harbour office. "
-                "In 1931 the library moved into the old customs house on Quay Street, where it still stands. "
-                "The move doubled the space for books and gave the town its first reading room."),
-    ("Building", "The customs house is a two storey stone building with tall windows that face the sea. "
-                 "The ground floor holds the lending shelves; the upper floor holds the reading room and the archive."),
-    ("Collections", "The collections cover local history, fishing and boat building, tide tables, novels and a "
-                    "children's corner. The archive keeps letters, photographs and harbour logs donated by families."),
-    ("Opening hours", "The lending desk opens at nine in the morning and closes at six in the evening. On Sundays "
-                      "only the reading room is open, from ten until four."),
-    ("Membership", "Anyone who lives or works in the town can join for free. Visitors may read in the reading room "
-                   "without joining, but only members can borrow books or use the archive."),
-)
-SMOKE_QUESTION = "In which year did the library move into the old customs house?"
-SMOKE_EVIDENCE = "In 1931 the library moved into the old customs house on Quay Street, where it still stands."
-SMOKE_ANSWERS = [{"answer": {"unanswerable": False, "extractive_spans": ["1931"], "free_form_answer": "",
-                             "yes_no": None, "evidence": [SMOKE_EVIDENCE]}}]
 
 
 class _UsageError(Exception):
@@ -125,6 +104,14 @@ def _parser() -> argparse.ArgumentParser:
                    help="the agent's budget per session (default 0.25)")
     s.add_argument("--helper-model", nargs="+", action="extend", default=[], choices=sorted(MODELS),
                    metavar="NAME", help="models besides --model that a result may name (haiku, sonnet, ...)")
+    s.add_argument("--files-cwd", default=None, metavar="DIR",
+                   help="for plans of protocol cc-2: the empty directory of the arms whose document is a real file; "
+                        "not --session-cwd, inside it or around it")
+    s.add_argument("--plugin-dir", default=None, metavar="DIR", help="for plans of protocol cc-2: the plugin's folder")
+    s.add_argument("--plugin-sha256", default=None, metavar="HEX",
+                   help="the digest that the plugin's folder must have (default: that of the release under test)")
+    s.add_argument("--max-turns-files", type=_positive, default=None, metavar="N",
+                   help="turn limit of the arms whose document is a real file (default 16)")
     s.add_argument("--out", type=Path, default=None, help="file to write (default: print it)")
 
     s = sub.add_parser("smoke", help="one session on a built-in document, then a JSON summary")
@@ -181,6 +168,13 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--data", type=Path, required=True)
     s.add_argument("--predictions", type=Path, default=None, metavar="DIR")
 
+    s = sub.add_parser("lists", help="write the lists file of protocol cc-2: the tools, plugins and servers that the "
+                                     "agent shows at the start of a session in each arm")
+    s.add_argument("--config", type=Path, required=True)
+    s.add_argument("--arms", nargs="+", action="extend", required=True, choices=ARMS_2, metavar="ARM",
+                   help=f"one session is started, and ended at once, in each of these arms ({', '.join(ARMS_2)})")
+    s.add_argument("--out", type=Path, required=True)
+
     s = sub.add_parser("run", help="run or resume a plan")
     s.add_argument("--config", type=Path, required=True)
     s.add_argument("--plan", type=Path, required=True)
@@ -196,6 +190,10 @@ def _parser() -> argparse.ArgumentParser:
                    help="stop once a session's last weekly utilization reading is at least U (0 < U <= 1)")
     s.add_argument("--stop-at-usd", type=_usd, default=None, metavar="X",
                    help="stop once the run's spend at list prices, every attempt counted, is at least X USD")
+    s.add_argument("--lists", type=Path, default=None, metavar="FILE",
+                   help="the lists file of cc lists (required for a plan of protocol cc-2, refused for another)")
+    s.add_argument("--plan-sha256", default=None, metavar="HEX",
+                   help="the plan's SHA-256 as cc check-plan prints it (required for a plan of the kind installed)")
 
     for name, text in (("status", "progress, tokens and price of a run"),
                        ("export", "one compact JSON line per final session"),
@@ -279,7 +277,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     try:
         return COMMANDS[args.command](args)
-    except guard.GuardError as e:  # only `check` lets these through; the runner journals its own
+    except guard.GuardError as e:  # from `check`, `lists` and the checks before a cc-2 run; a run journals its own
         _log(f"excerptbench cc {args.command}: {e}")
         return 3
     except (InputError, ConfigError, plans.PlanError, CommandError, journal.JournalError, report.ReportError) as e:
@@ -330,6 +328,10 @@ def _init_config(args: argparse.Namespace) -> int:
         config = dataclasses.replace(config, max_budget_usd=args.max_budget_usd)
     if args.tolerate:
         config = dataclasses.replace(config, tolerated_tools=config.tolerated_tools + tuple(args.tolerate))
+    second = {"files_cwd": args.files_cwd and os.path.abspath(args.files_cwd),
+              "plugin_dir": args.plugin_dir and os.path.abspath(args.plugin_dir),
+              "plugin_sha256": args.plugin_sha256, "max_turns_files": args.max_turns_files}
+    config = dataclasses.replace(config, **{k: v for k, v in second.items() if v is not None})
     validate(config)
     if args.out is None:
         print(stream.scrub(config.to_json()))
@@ -340,26 +342,6 @@ def _init_config(args: argparse.Namespace) -> int:
     args.out.write_text(config.to_json() + "\n", encoding="utf-8")
     print(stream.scrub(f"{args.out}: model {config.model}, cache {config.cache_ttl}, isolation {config.isolation}"))
     return 0
-
-
-def smoke_split(big: Optional[int] = None) -> Split:
-    """The built-in document and its one question; `big` pads it with filler sections to about that many tokens."""
-    parts = [f"# {SMOKE_TITLE}", ""]
-    for heading, text in SMOKE_SECTIONS:
-        parts += [f"## {heading}", "", text, ""]
-    markdown = "\n".join(parts)
-    size = tokens.count(markdown)  # the estimate adds up over lines, so sections can be counted one by one
-    k = 0
-    while big is not None and size < big:
-        k += 1
-        notes = " ".join(f"Note {k}-{j}: the volunteers counted {k * 7 + j} crates of old newspapers, sorted "
-                         f"them by decade and stored them on shelf {k}." for j in range(1, 9))
-        section = f"\n## Storage room {k}\n\n{notes}\n"
-        markdown += section
-        size += tokens.count(section)
-    doc = Doc(SMOKE_DOC_ID, SMOKE_TITLE, markdown)
-    question = Question("smoke-1", SMOKE_DOC_ID, SMOKE_QUESTION, [[SMOKE_EVIDENCE]], SMOKE_ANSWERS)
-    return Split("smoke", "synthetic", {SMOKE_DOC_ID: doc}, [question])
 
 
 def smoke_plan(split: Split, model: str, arm: str) -> Dict[str, Any]:
@@ -478,13 +460,30 @@ def _check_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _lists(args: argparse.Namespace) -> int:
+    if os.path.lexists(args.out):
+        raise InputError(f"{args.out} exists; a file is never overwritten, choose another name")
+    try:
+        data = installed.make_lists(_config(args.config), args.arms, log=_say)
+    except runner.Interrupted as e:
+        reason, code = runner.SIGNAL_STOPS[e.signum]
+        _log(f"excerptbench cc lists: stopped: {reason}; nothing was written")
+        return code
+    sha = study.write_new(args.out, lists.dumps(data))
+    _say(f"{args.out}: {len(data['arms'])} arms, agent {data['agent']} {data['version']}, model {data['model']}, "
+         f"problems {len(data['problems'])}; sha256 {sha}")
+    for problem in data["problems"]:
+        _log(f"problem: {problem}")
+    return 3 if data["problems"] else 0
+
+
 def _run(args: argparse.Namespace) -> int:
     config = _config(args.config)
-    plan = plans.load(args.plan)
+    plan = plans.load(args.plan, plans.PROTOCOLS)
     split = _load_split(plan, args.data)
     return runner.run(config, plan, split, args.run_dir, limit=args.limit, log=_say, ack=args.ack_stop,
                       predictions=args.predictions, stop_at=args.stop_at_utilization, stop_at_usd=args.stop_at_usd,
-                      break_lock=args.break_lock)
+                      break_lock=args.break_lock, lists=args.lists, plan_sha256=args.plan_sha256)
 
 
 def _status(args: argparse.Namespace) -> int:
@@ -627,5 +626,6 @@ def _review(args: argparse.Namespace) -> int:
 
 COMMANDS = {"check": _check, "init-config": _init_config, "smoke": _smoke, "plan-trial": _plan_trial,
             "offline-rows": _offline_rows, "plan-study": _plan_study, "plan-installed": _plan_installed,
-            "check-plan": _check_plan, "run": _run, "status": _status, "export": _export, "calibrate": _calibrate,
-            "params": _params, "predict": _predict, "analyse": _analyse, "picks": _picks, "review": _review}
+            "check-plan": _check_plan, "lists": _lists, "run": _run, "status": _status, "export": _export,
+            "calibrate": _calibrate, "params": _params, "predict": _predict, "analyse": _analyse, "picks": _picks,
+            "review": _review}

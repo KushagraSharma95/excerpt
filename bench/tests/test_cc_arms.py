@@ -6,6 +6,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 import sys
 
 import pytest
@@ -613,3 +614,73 @@ def test_check_plugin_without_a_folder_or_a_manifest(plugin):
     os.unlink(plugin / ".claude-plugin" / "plugin.json")
     with pytest.raises(PluginError, match="cannot read the plugin's manifest"):
         arms.check_plugin(config(plugin_dir=str(plugin)))
+
+
+@pytest.mark.parametrize("key", ["hooks", "mcpServers", "commands", "agents", "skills", "outputStyles", "lspServers",
+                                 "Name", "", "made up"])
+def test_a_manifest_that_could_name_more_parts(plugin, key):
+    manifest = plugin / ".claude-plugin" / "plugin.json"
+    known = dict.fromkeys(("description", "license", "keywords", "author", "repository", "homepage"), "x")
+    manifest.write_text(json.dumps(dict(known, name="excerpt", version="0.2.0")))
+    digest = arms.plugin_digest(plugin)
+    assert arms.check_plugin(config(plugin_dir=str(plugin), plugin_sha256=digest)) == digest
+    manifest.write_text(json.dumps({"name": "excerpt", "version": "0.2.0", key: "./more", "zz": 1}))
+    shown = key if key.isalpha() else "[withheld]"
+    with pytest.raises(PluginError) as e:
+        arms.check_plugin(config(plugin_dir=str(plugin), plugin_sha256=arms.plugin_digest(plugin)))
+    assert str(e.value).endswith("has keys that could name more parts of the plugin: "
+                                 + ", ".join(sorted([shown, "zz"])))
+
+
+def what_is_left_out(plugin):
+    """What `check_plugin` says about a folder whose digest is the right one."""
+    with pytest.raises(PluginError) as e:
+        arms.check_plugin(config(plugin_dir=str(plugin), plugin_sha256=PLUGIN_DIGEST))
+    return str(e.value).split("holds what its digest does not show: ")[1]
+
+
+@pytest.mark.parametrize("name", ["commands", "agents", "hooks", "output-styles", "workflows", "themes", "monitors",
+                                  "bin", ".lsp.json", "settings.json", "Hooks", "SETTINGS.json"])
+def test_other_parts_of_a_plugin_are_refused(plugin, tmp_path, name):
+    cfg = config(plugin_dir=str(plugin), plugin_sha256=PLUGIN_DIGEST)
+    (plugin / "docs" / name).mkdir(parents=True)  # further down it is no part of the plugin
+    assert arms.check_plugin(cfg) == PLUGIN_DIGEST and arms.uncovered(plugin) == []
+    (plugin / name).write_text("{}")  # whatever it is: a file, a folder or a link
+    assert what_is_left_out(plugin) == f"{name} (no part of the digest)"
+    (plugin / name).unlink()
+    (plugin / name).mkdir()
+    assert what_is_left_out(plugin) == f"{name} (no part of the digest)"
+    (plugin / name).rmdir()
+    (plugin / name).symlink_to(tmp_path / "nowhere")
+    assert what_is_left_out(plugin) == f"{name} (no part of the digest)"
+
+
+@pytest.mark.parametrize("path", [".claude-plugin/x", ".claude-plugin/marketplace.json", "skills/x",
+                                  "skills/excerpt/x.md", "skills/__pycache__/x", "src/excerpt/x.py",
+                                  "src/excerpt/notes.txt", "src/excerpt/sub/__pycache__"])
+def test_a_link_inside_the_plugin_is_refused(plugin, tmp_path, path):
+    for target in (tmp_path / "nowhere", plugin / ".mcp.json", tmp_path):
+        (plugin / path).parent.mkdir(exist_ok=True)
+        (plugin / path).symlink_to(target)
+        assert what_is_left_out(plugin) == f"{path} (a link)"
+        (plugin / path).unlink()
+    (plugin / "docs").symlink_to(tmp_path)  # a link beside the parts of the plugin
+    (plugin / "src" / "other").symlink_to(tmp_path)
+    assert arms.check_plugin(config(plugin_dir=str(plugin), plugin_sha256=PLUGIN_DIGEST)) == PLUGIN_DIGEST
+
+
+@pytest.mark.parametrize("path", [".claude-plugin", ".mcp.json", "skills", "src", "src/excerpt"])
+def test_a_part_that_is_itself_a_link_is_refused(plugin, tmp_path, path):
+    moved = tmp_path / "moved"
+    (plugin / path).rename(moved)
+    (plugin / path).symlink_to(moved)
+    assert arms.uncovered(plugin) == [f"{path} (a link)"]
+    with pytest.raises(PluginError, match=re.escape(f"{path} (a link)")):
+        arms.check_plugin(config(plugin_dir=str(plugin), plugin_sha256=arms.plugin_digest(plugin)))
+
+
+def test_everything_that_is_found_is_named(plugin, tmp_path):
+    (plugin / "hooks").mkdir()
+    (plugin / "bin").mkdir()
+    (plugin / "skills" / "a").symlink_to(tmp_path)
+    assert what_is_left_out(plugin) == "bin (no part of the digest), hooks (no part of the digest), skills/a (a link)"

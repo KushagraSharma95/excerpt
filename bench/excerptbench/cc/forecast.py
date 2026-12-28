@@ -41,7 +41,7 @@ from ..live import tools as live_tools
 from . import plan as plans
 from . import stream, strictjson, study
 from .runner import FINAL
-from .spec import ARMS, INSTRUCTION_VARIANTS, PROTOCOL, profile
+from .spec import ARMS, INSTRUCTION_VARIANTS, PROTOCOL, PROTOCOL_2, profile
 
 PARAM_KINDS = ("calibration", "trial", "exploratory")  # plans on the split train that parameters come from
 COUNT_PARAMS = ("input", "prefix_read", "call1_write", "out_call", "out_answer")
@@ -172,7 +172,7 @@ def read_exports(paths: Sequence[Path], allow_stand_in: bool = False) -> Tuple[D
 
     Every line is read with `strictjson` and checked (see `_export_problem`). The same (qid, arm) with the
     same content in two places counts once; with different content it is an ExportError. A record of an agent
-    other than `claude` is refused unless `allow_stand_in`.
+    other than `claude` is refused unless `allow_stand_in`, and one of protocol cc-2 always.
     """
     records: Dict[Key, Dict[str, Any]] = {}
     where: Dict[Key, str] = {}
@@ -196,6 +196,9 @@ def read_exports(paths: Sequence[Path], allow_stand_in: bool = False) -> Tuple[D
                 raise ExportError(f"{path}: line {n}: not valid JSON ({e})") from None
             if not isinstance(rec, dict):
                 raise ExportError(f"{path}: line {n}: expected a JSON object")
+            if rec.get("protocol") == PROTOCOL_2:
+                raise ExportError(f"{path}: line {n}: a session of protocol {PROTOCOL_2}; this command reads exports "
+                                  f"of protocol {PROTOCOL} only")
             problem = _export_problem(rec)
             if problem:
                 raise ExportError(f"{path}: line {n}: {problem}")

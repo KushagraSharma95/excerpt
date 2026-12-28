@@ -100,6 +100,17 @@ def test_kind_and_short_name(name, kind, short):
     assert (received.kind(name), received.short_name(name)) == (kind, short)
 
 
+@pytest.mark.parametrize("name, shown, listed", [
+    ("ListMcpResourcesTool", "[withheld]", "ListMcpResourcesTool"),  # `safe_name` withholds so long a word
+    ("Read", "Read", "Read"), (SEARCH, "excerpt_search", "excerpt_search"), (READ_FILE, READ_FILE, READ_FILE),
+    ("mcp__github__" + "x" * 20, "[withheld]", "[withheld]"),
+])
+def test_the_name_of_a_listed_tool_is_shown_in_full(name, shown, listed):
+    assert (received.short_name(name), received.short_name(name, True)) == (shown, listed)
+    row = measure(FILE, ITEM, [Call(name, {}, "x", listed=True)])["calls"][0]
+    assert row[0] == listed
+
+
 @pytest.mark.parametrize("command, word", [
     ("cat qasper/x.md", "cat"), ("  grep -n 'corn' x.md", "grep"), ("/usr/bin/head -5 x.md", "head"),
     ("./tail x", "tail"), ("cat<x.md", "cat"), ("ls;cat x", "ls"), ("LC_ALL=C A= sort x", "sort"),
@@ -186,7 +197,8 @@ def test_the_whole_file_through_read():
         "calls": [["Read", "builtin", "full", False, False, False, len(text), counted, True, 1.0]],
         "first": {"index": 0, "tool": "Read", "kind": "builtin", "share": 1.0, "judgement": HIT},
         "end": {"share": 1.0, "whole": True, "judgement": HIT, "reads": 1},
-        "plugin_calls": 0, "plugin_reads": 0, "tool_search": 0, "skill_plugin": 0, "denied": 0, "pointers": 0}
+        "plugin_calls": 0, "plugin_reads": 0, "tool_search": 0, "skill_plugin": 0, "denied": 0, "pointers": 0,
+        "subagent_calls": 0, "side_calls": 0}
 
 
 def test_evidence_over_two_lines_is_judged_without_the_numbers_of_read():
@@ -283,7 +295,8 @@ def test_a_call_without_a_result():
 def test_a_session_without_a_call():
     assert measure(FILE, ITEM, []) == {
         "calls": [], "first": None, "end": {"share": 0.0, "whole": False, "judgement": MISS, "reads": 0},
-        "plugin_calls": 0, "plugin_reads": 0, "tool_search": 0, "skill_plugin": 0, "denied": 0, "pointers": 0}
+        "plugin_calls": 0, "plugin_reads": 0, "tool_search": 0, "skill_plugin": 0, "denied": 0, "pointers": 0,
+        "subagent_calls": 0, "side_calls": 0}
 
 
 @pytest.mark.parametrize("markdown", ["", "# Only\n\n## Headings\n", "\n***\n"])
@@ -328,6 +341,15 @@ def test_the_counts_and_the_first_read_of_a_plugin_session():
         == {"plugin_calls": 2, "plugin_reads": 1, "tool_search": 2, "skill_plugin": 1, "denied": 0, "pointers": 0}
 
 
+def test_calls_of_a_subagent():
+    calls = [Call("Task", {"prompt": "read x.md"}, A, listed=True), Call("Agent", {}, "x", listed=True),
+             Call("Agent", {}, "No such tool", True), Call("Task", {}, "No such tool", True),
+             Call("TaskStop", {}, "x", listed=True)]
+    m = measure(FILE, ITEM, calls, side_calls=3)
+    assert (m["subagent_calls"], m["side_calls"]) == (2, 3)  # only a tool that the session lists can start one
+    assert m["first"] == {"index": 0, "tool": "Task", "kind": "builtin", "share": 0.25, "judgement": HALF}
+
+
 def test_the_studys_own_texts():
     # the texts of the study's tool server, measured like any other tool's
     doc, question = library_doc(2), library_question(2)
@@ -356,8 +378,25 @@ def test_calls_and_results_are_joined_by_their_ids():
              assistant("m2", [tool_use(None)], usage())]
     assert [p.feed(x) for x in lines] == [None] * len(lines)
     assert received.calls_of(p.finish()) == [
-        Call(READ_FILE, {"path": "x.md"}, "first", True), Call(READ_MORE, {}, "second", False),
-        Call(READ_FILE, {}, None, False), Call(READ_FILE, {}, None, False)]
+        Call(READ_FILE, {"path": "x.md"}, "first", True, True), Call(READ_MORE, {}, "second", False, True),
+        Call(READ_FILE, {}, None, False, True), Call(READ_FILE, {}, None, False, True)]
+
+
+def test_a_call_has_the_name_of_the_listed_tool():
+    tools = ["Bash", "Read", "Task"]
+    want = stream.Expected(tools=tuple(tools), own_tools=("Read", "Bash"), servers=(), own_server=None, plugins=(),
+                           from_lists=True, flag_other_calls=False, stop_unlisted=False)
+    p = stream.Parser(MODEL, expected=want)
+    names = ["Agent", "Task", "Read", "Grep", "mcp__github__search", ""]
+    lines = [init(tools=tools, mcp_servers=[]),
+             assistant("m1", [tool_use(f"t{i}", name) for i, name in enumerate(names)], usage()),
+             tool_result("t0", A), tool_result("t3", "No such tool", True)]
+    assert [p.feed(x) for x in lines] == [None] * len(lines)
+    assert received.calls_of(p.finish()) == [
+        Call("Task", {}, A, False, True), Call("Task", {}, None, False, True), Call("Read", {}, None, False, True),
+        Call("Grep", {}, "No such tool", True, False), Call("mcp__github__search", {}, None, False, False),
+        Call("", {}, None, False, False)]
+    assert received.calls_of(p.finish())[0].name == p.finish().calls[0]["tools"][0]
 
 
 def test_a_full_stream_is_measured():
@@ -365,7 +404,7 @@ def test_a_full_stream_is_measured():
     for x in full_stream():
         p.feed(x)
     calls = received.calls_of(p.finish())
-    assert calls == [Call(READ_FILE, {"path": "qasper/x.md", "query": "why"}, "part one\npart two", False)]
+    assert calls == [Call(READ_FILE, {"path": "qasper/x.md", "query": "why"}, "part one\npart two", False, True)]
     m = measure("part one\n\npart three", None, calls)
     assert m["calls"] == [[READ_FILE, "study", None, False, False, False, 17, 4, False, 2 / 5]]
 
