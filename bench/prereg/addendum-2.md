@@ -1,0 +1,237 @@
+# Addendum 2 to the test plan: the plugin as installed
+
+28 December 2026 · KushagraSharma95
+
+Frozen copy of the addendum as the author signed it. After the sign-off two passages were changed, both to record it: the first line under Status, which had read "Draft for the author's sign-off. No session of this test has run.", and the section Sign-off, which had read "Not yet signed. The author signs by choosing a scope: the main part alone, 750 sessions, or the main part with the samples, 1,110 sessions. The date, the time and the chosen scope are entered here, and the frozen copy goes into the repository as `bench/prereg/addendum-2.md`." Notes and deviations, if any, are listed in the last section with their dates. "The test plan" and "the frozen plan" are the preregistration in `preregistration.md`; Addendum 1 is `addendum-1.md`.
+
+This addendum adds one test to the study: the plugin as people install it, compared with Claude Code's own file reading and with the study's tool. It changes no bar and no word of the frozen plan or of Addendum 1.
+
+## Status
+
+- **Signed off by the author on 28 December 2026 at 14:42, Dublin time, with the samples.** No session of this test had run.
+- **Added afterwards.** The test was designed after the results of Part B were known. It has no bar and gives no verdict. Its results are reported with intervals and labelled as added.
+- **Why an addendum.** Addendum 1 says that any further live run or new condition needs one, signed before its first session.
+
+## Why this test
+
+Part B measured the study's own tool server, not the plugin. Its result, a session 25.4% cheaper on Claude Haiku 5.5, belongs to that tool in that setting and cannot be quoted for the plugin.
+
+The search is the same in both: BM25 over the file's sections, the top 4, plus the sections those depend on. For all 960 questions of the main run, the study's tool and the plugin's excerpt\_search return the same text, apart from the first line that the study's tool adds. What differs is everything around the search.
+
+|  | Part B: the study's tool | Plugin 0.2.0 in an ordinary Claude Code |
+| --- | --- | --- |
+| Tools the agent has | read\_file and read\_more, nothing else | The built-in tools (Read, Bash and others), the plugin's four tools and its skill |
+| How the tools reach the model | Loaded with the first request | By name only. The model must call a tool search to load a plugin tool, which is one more model call |
+| What comes with selected sections | A first line that says sections were selected and names read\_more | Nothing |
+| Getting the rest of a file | read\_more returns only what was not yet sent | No such tool. The file is read again in full |
+| Largest tool result | 500,000 characters, declared by the server | 50,000 characters. A longer result is replaced by a pointer to a saved file |
+| Fixed text before the question | 9,149 characters of system text and tool definitions | 40,623 characters, 4.4 times as much |
+
+A user who installs the plugin gets the right-hand column. That column has never been measured. The sizes in the last row are from Claude Code 2.1.358.
+
+## What was checked first, without any model call
+
+The design rests on eleven checks of Claude Code 2.1.358, run on Linux against a local stand-in for the model service. Scripted replies took the place of a model, so no model was called and nothing was spent.
+
+| Check | Result |
+| --- | --- |
+| Loading the plugin from a folder for one session | Works. Plugin excerpt 0.2.0, its server connected, its skill listed. Nothing is installed into the user's settings |
+| What the plugin adds to the first request | 1,131 characters after the question: four tool names, the server's instructions and one line for the skill. System text and tool definitions are identical with and without the plugin |
+| How the plugin's tools arrive | Deferred. The model sees the names and must call ToolSearch before it can call one. This holds for Claude Haiku 5.5 |
+| A plugin tool without prior approval, unattended | Denied. The test therefore approves the four plugin tools in advance, as a user does at first use |
+| Built-in reading, unattended | Read and read-only shell commands work inside the session's folder and are denied outside it |
+| Writing, deleting, running a script, fetching a web page, unattended | Denied in 8 of 8 attempts. The file was unchanged |
+| A whole file of 212,399 characters through the plugin | Replaced by a pointer to a saved file. The built-in Read returned the same file in pages |
+| The top 4 sections of that file, 28,084 characters | Arrived whole |
+| A line of 18,021 characters through the built-in Read | Arrived whole. Read puts a line number in front of every line |
+| The study's two arms on this version | Run as before. Three new built-in plugin names appear, which the guard must be told to accept |
+| Calls to a second model inside a session | None in any check |
+
+Counted on the test files themselves, again without a model: 15 of the 960 questions of the main run have a file of more than 50,000 characters, so the limit on a tool result matters for about one question in sixty. With the question as its query, the plugin's excerpt\_read returns the whole file for 87 of the 960.
+
+These checks have two limits. The Mac may run another version, so the rehearsal repeats there what it can. And a stand-in shows what Claude Code sends and allows, not what a model chooses to do.
+
+## The five arms
+
+Each question runs once in each of five arms. Arms 3 and 4 are the comparison a user cares about: Claude Code alone against Claude Code with the plugin installed.
+
+| Arm | Tools the agent has | Setting | What it stands for |
+| --- | --- | --- | --- |
+| 1. Study, whole file | read\_file and read\_more; the first read returns the whole file | Part B, unchanged | The study's baseline, measured again today |
+| 2. Study, sections | read\_file and read\_more; the first read returns the top 4 sections | Part B, unchanged | The study's result, measured again today |
+| 3. Claude Code alone | The built-in tools, as they come | Claude Code's defaults | A user without the plugin |
+| 4. Plugin installed | The built-in tools, plus plugin 0.2.0 with its four tools and its skill | Claude Code's defaults | A user with the plugin |
+| 5. Plugin tools only | The plugin's four tools, nothing else | Part B's settings, with the plugin's server in place of the study's | The plugin's tools, like for like against the study's |
+
+- **The same in every arm.** The question text, the file, the model, and the neutral instruction of Addendum 1, which asks for a last line "Final answer: ...".
+- **Where the file is.** In arms 3 to 5 it is a real file in the session's folder, at the path the question names. In arms 1 and 2 the study's server serves it, as in Part B.
+- **Why arm 5.** If arm 4 shows no gain, arm 5 tells whether the plugin's tools fall short or the agent did not pick them.
+- **Where arms 3 and 4 leave the defaults.** The user's own settings, plugins, connectors and memory files are kept out. The neutral instruction is appended. Nobody is there to approve anything, so whatever would need approval is denied. The cache lifetime is 5 minutes, as in Part B; a subscriber's default is one hour.
+
+## Questions, models and sizes
+
+The main part is 150 test questions in five arms on Claude Haiku 5.5: 750 sessions. Haiku is the study's main model, and all 150 questions were part of the main run of 17 December 2026, so arms 1 and 2 can be set against their own earlier sessions.
+
+| Part | Model | Questions | Arms | Sessions |
+| --- | --- | --- | --- | --- |
+| Main | Claude Haiku 5.5 | 150 test questions, 50 per size group | 1 to 5 | 750 |
+| Samples (the optional part) | Claude Sonnet 5.5, Claude Opus 5.5, Claude Fable 5.2 | 60 of the 150, 20 per size group | 3 and 4 | 120 per model, 360 in all |
+
+**Sampling.** The 150 questions are the 60 test questions of Part B's smaller samples plus 90 more, 30 per size group. The 90 are drawn from the other 900 questions of the main run, in the order of a hash of the seed 20261228 and the question id. Size groups and thresholds are those of Addendum 1. The test file is not opened to draw the sample. The reserve of 350 unused test questions stays untouched.
+
+**Why the samples.** Which tool an agent picks is likely to depend on the model, and many users of the plugin run a dearer model than Haiku. The samples use the 60 questions that the same three models answered with the study's tool on 17 December. Those earlier sessions are quoted beside the new ones, with their date. They are not run again.
+
+**What these sizes can show.** Judged from the main run's own records, 150 pairs fix a difference in session cost to about 5 or 6 percentage points either way, and 60 pairs to about 9. Answer quality is out of reach: 150 pairs leave 3 to 4 F1 points either way, 60 pairs about 5.
+
+| Part | Worth at list prices | Time on the Mac |
+| --- | --- | --- |
+| Main: 750 sessions | about $1 to $2 | about 1 to 2 hours |
+| Samples: 360 sessions | roughly $20 to $30 | about 1 hour |
+
+Every session is taken from the weekly allowance of the subscription. Nothing is billed. Worth and time are estimates from Part B, whose sessions were smaller: 3.9 seconds and $0.0012 each on Haiku, and $0.018, $0.040 and $0.080 each on Sonnet, Opus and Fable. The rehearsal replaces these estimates with measured values before the run starts.
+
+## What is measured and compared
+
+Two results lead: what a session costs with the plugin installed against Claude Code alone, and how often the agent reads through the plugin at all. Everything else is reported beside them. Nothing has a bar.
+
+**Per session.** Every measure is computed on the Mac from the session's own record. The text of files, tool results and answers does not leave the Mac; counts, flags and scores do.
+
+| Measure | Exact computation |
+| --- | --- |
+| Cost | Token units at list prices, from the token counts Claude Code reports for each model call, as in Addendum 1. A call by a second model inside a session is priced at that model's list price and counted in the session |
+| Model calls, seconds | Calls of the session's model; wall time of the session |
+| Read | A tool result that holds at least one full line of the file's running text of eight words or more. Headings do not count. The line numbers that Read adds are removed before matching |
+| First read through the plugin | In arm 4: the session's first read came from excerpt\_search, excerpt\_read or excerpt\_resolve. Reported with it: any call to a plugin tool, a call to ToolSearch, a use of the skill, and sessions without a read |
+| Share of the file received | Estimated tokens of the file's lines found in the tool results, over those of all its lines; at the first read and at the end. "Whole file by the end" is a share of at least 99% |
+| Evidence hit | As B3 of Addendum 1, judged on text: the first read, or all reads together, hold every evidence passage of at least one annotator |
+| Answer | Token F1 of the final answer line, as B4 of Addendum 1 |
+
+In arms 1 and 2 the same sessions are also judged from the study server's own log, as in Part B. How often the two ways agree is reported.
+
+**Named comparisons.** Each is the difference between two arms on the same questions: the relative difference of the two mean session costs, the mean paired difference in token units and in cents at list prices, and the same for calls, seconds, evidence hits and F1.
+
+| Name | Arms | Question it answers |
+| --- | --- | --- |
+| A, leading | 4 against 3 | Does installing the plugin make a session cheaper? |
+| B, leading | arm 4 alone | How often does the agent's first read go through the plugin? |
+| C | 5 against 1 | The study's own question, asked of the plugin's tools |
+| D | 5 against 2 | The plugin's tools against the study's tool, same setting |
+| E | 3 against 1 | Claude Code's own reading against the study's baseline |
+| F | 2 against 1, today and on 17 December | Has the study's result moved with the version of Claude Code and with time? |
+
+The other pairs of arms are tabulated without comment.
+
+**Rules that all share.**
+
+- **Usable session and complete pair.** As in Addendum 1. Sessions that are not usable are counted by kind and arm, never silently dropped.
+- **Intervals.** 95%, percentile bootstrap that resamples papers; 10,000 resamples; seed 20261228. The share of B also gets a plain Wilson interval.
+- **Answers.** F1 differences are reported with their intervals and without a claim, whatever they show.
+- **Samples.** A and B on 60 questions per model, with intervals and without a verdict.
+
+**Reported beside them, without a claim.** Every measure by size group. Arm 4 split by whether the first read went through the plugin; these are not random groups. The sequences of tool calls. Denied calls. Sessions of more than 8 turns. Tool results that came back as a pointer to a saved file. Sessions that started with a cold cache. And two repricings from the same token counts: every session as if it started cold, and cache writes at the one-hour price of 2 instead of 1.25.
+
+## Expected outcome, written before the data
+
+On Haiku the plugin as installed is expected to show little or no gain over Claude Code alone. Three costs work against it, and each is larger than it looks.
+
+- **One more model call.** The plugin's tools are deferred, so the agent must call ToolSearch first. Each call reads the fixed prompt again. With a fixed prompt of roughly 14,000 tokens and Haiku's cache price of a tenth, that call comes to about 2,500 to 3,500 token units. The whole average gain of the sections arm in Part B was 3,345 units per session.
+- **Going back costs the whole file.** In Part B the agent could ask for the rest of a file. The plugin has no such tool, so a second look means reading the file in full.
+- **The agent may not pick the plugin.** Read is already loaded and needs no extra step.
+
+| Comparison | Expectation |
+| --- | --- |
+| A on Haiku: arm 4 against arm 3 | Between 8% dearer and 8% cheaper. The interval is expected to include zero |
+| B on Haiku: first read through the plugin | Between 20% and 70% of sessions. This is the least predictable number of the test |
+| C: arm 5 against arm 1 | 10% to 25% cheaper |
+| D: arm 5 against arm 2 | Equal, or up to 15% dearer |
+| E: arm 3 against arm 1 | 15% to 35% dearer, because of the larger fixed prompt |
+| F: arm 2 against arm 1, today | 15% to 30% cheaper. The figure of 17 December for the same 150 questions is computed and pushed with the plan, before any session |
+| A on the dearer models | Equal, or up to 25% cheaper, and more where the plugin is picked more often. In Part B these models went back less often and gained more |
+
+These are expectations, not bars. They are the reasoning of the design, written down so that a reader can see what was thought before the data. A clear gain on Haiku, of more than 10%, would contradict this reasoning and would be reported as such.
+
+## Fixed settings
+
+Arms 1 and 2 run exactly as in Part B. Arms 3 and 4 run Claude Code as it comes, and differ from each other only by the plugin.
+
+| Setting | Value |
+| --- | --- |
+| Tool | Claude Code in print mode on the author's Mac, signed in with the Claude subscription. No API key. The current release on the day of the run is used; the author updates Claude Code first if the Mac is behind. The version is recorded and must be the same in every session of a run. Part B ran on 2.1.326; the checks above on 2.1.358 |
+| Plugin | excerpt 0.2.0, the tagged release, loaded from a folder for the session only. Nothing is installed into the author's Claude Code settings |
+| Models | claude-haiku-5-5 for the main part. claude-sonnet-5-5, claude-opus-5-5 and claude-fable-5-2 for the samples: the models of Part B. No effort or thinking option is passed |
+| Arms 1 and 2 | The settings of Addendum 1, unchanged. The guard accepts today's built-in plugin names |
+| Arms 3 and 4 | Claude Code's default tools, tool search and result limits. The author's own settings, plugins, connectors and memory files are kept out. Arm 4 adds the plugin and approves its four tools in advance. Nothing else is approved in either arm |
+| Arm 5 | As arms 1 and 2: built-in tools off, tool search off, skills off, result limit raised. The plugin's server takes the place of the study's, and its four tools are approved |
+| Instruction | The neutral instruction of Addendum 1 in every arm, appended to Claude Code's own system text |
+| File and folder | Arms 3 to 5 share one folder outside any repository. It holds only the current question's file, at qasper/\<paper id>.md, placed before a session and removed after it. A session that leaves the file changed, or anything else in the folder, stops the run |
+| Sessions | A fresh session per question and arm. The question starts with a random tag, so only the fixed prompt can come from the cache. Cache lifetime 5 minutes. At every start of the runner, one uncounted warm-up session for each kind of fixed prompt |
+| Limits per session | 300 seconds; one retry after an error or a timeout; the cost caps of Addendum 1. The turn limit is 8 in arms 1 and 2, as in Part B, and 16 in arms 3 to 5, which need more steps. Sessions of more than 8 turns are counted |
+| Order | Size groups alternate. A question's sessions run back to back, in an order set by a hash of the seed and the question id |
+| Guard | The rehearsal records each arm's tools, plugins and servers. A session that shows one the rehearsal did not, lacks one of the arm's own tools, or reports another model, an API key, extra usage or a reached limit stops the run |
+| Seed | 20261228 for sampling, order and resampling |
+| Prices | The list prices of the cost model, as in Part B |
+
+**The claim that the search is the same was checked.** Arms 1 and 2 use the search code of the study's branch, arms 4 and 5 that of release 0.2.0. On 28 December 2026 both were given every file and question of the main run, with the question text as the query. The results were the same in 960 of 960, apart from the first line that the study's tool adds. The check is repeated on the Mac for the 150 questions before the run, and any difference is reported with the results.
+
+## What each result allows the write-up to say
+
+The wording is fixed before the data. Whatever comparison A shows, the study's 25.4% is never quoted for the plugin.
+
+| If comparison A shows | The draft write-up may say |
+| --- | --- |
+| An interval wholly on the cheaper side | "In this test a session with the plugin installed cost X% less than Claude Code alone (interval a to b)." |
+| An interval that includes zero | "The test showed no difference in cost; the interval was a to b." Neither "the plugin saves" nor "the plugin does not save" |
+| An interval wholly on the dearer side | "In this test a session with the plugin installed cost X% more than Claude Code alone (interval a to b)." |
+
+- **Every such sentence names its setting.** The model, the versions of Claude Code and of the plugin, scientific papers as the files, and one question per session.
+- **Tool choice is stated as counted.** "The agent's first read went through the plugin in N of M sessions."
+- **The samples show a direction and are no test.** They "agree with" or "differ from" the Haiku result. They never "confirm" or "replicate" it.
+- **No claim about answers** rests on this test, in either direction.
+- **No claim about an invoice.** Costs are token units at list prices, in sessions of one question.
+- **The plugin's own texts.** Whether its README and skill text change after the test is the author's decision. This addendum fixes only how the test's results may be quoted.
+
+## Stop rules, the allowance and the Mac
+
+No run can cost money, no session is allowed to change anything on the Mac, and every run stops by itself before it takes more of the week's allowance than agreed here.
+
+- **No paid call.** As in Addendum 1. Before every command the runner checks that Claude Code is signed in with the subscription and that no API key is in play. A session that reports extra usage, another model or a reached limit stops the run.
+- **Ceiling on the weekly allowance.** A run stops when the weekly reading reaches 40%, as in Addendum 1. A higher ceiling needs the author's word.
+- **Spending ceilings at list prices,** added up by the runner over a whole run: 5 USD for the main part, and for the samples 8 USD for Sonnet, 16 USD for Opus and 32 USD for Fable. Each is at least twice the upper estimate. Nothing is billed either way.
+- **Order of the samples.** Rising price: Sonnet, then Opus, then Fable. The weekly reading is checked after each.
+- **What the agent can do on the Mac.** In arms 3 and 4 the agent has Claude Code's built-in tools, in the unattended mode that denies whatever would need approval. In the checks, reading worked only inside the session's folder, and every attempt to write, delete, run a script or fetch a web page was denied. That folder holds one public research article at a time. The runner checks the folder after every session.
+- **What Claude Code itself writes.** As in any session, it keeps its own records in the author's configuration folder: counters of starts and of plugin use, an empty data folder for the plugin, and copies of tool results that were too long. No setting is changed and nothing is installed.
+- **Guard stops.** As in Addendum 1. A stopped run starts again only with an explicit acknowledgement, and every stop is reported.
+
+## Order of steps and what is published
+
+The plan, the code and this addendum are public before the first session on a test question, and the commit times show it.
+
+1. The author signs this addendum.
+2. Its frozen copy, the runner's new code with its tests, the plan of the 150 questions with its hash, and the figures of 17 December for the same questions are committed and pushed to the public branch.
+3. Rehearsal on the Mac with train questions only: 5 questions in the five arms on Haiku and, if the samples are chosen, 2 questions in arms 3 and 4 for each further model. It records each arm's tools, plugins and servers, the size of the fixed prompts and the seconds per session.
+4. The check of the two versions of the search code on the 150 files. No model is involved.
+5. The main part, in plan order. It may pause and resume. A pause shows as cold starts, and cold starts are reported.
+6. The session records leave the Mac as export lines: token counts, tool names, counts, flags and scores, no text. They are committed to the branch. The analysis reads only those lines.
+7. If chosen, the samples for Sonnet, Opus and Fable, each followed by its export lines.
+8. The analysis and its record are committed. The results enter the draft write-up as a separate part, labelled as added afterwards. Each sentence there is the author's to accept.
+
+**What the rehearsal may change.** Only what is needed to make the run work as described here, such as a list of the guard. It changes no arm, no measure and no wording rule. If the Mac's own configuration adds a tool or server that these settings cannot keep out, the run does not start. Any other change is a dated note to this addendum, written before the first session on a test question.
+
+The repository gets the frozen addendum, the plan, the export lines, the analysis and its code. Raw session files, which hold the text of the answers, stay on the Mac. Rehearsal sessions are reported apart and enter no measure.
+
+## What this addendum leaves out
+
+The test covers one corner: one question per session, about scientific papers, with one version of Claude Code and one version of the plugin.
+
+- **Long sessions.** A real session often reads several files and keeps a long history. Nothing here measures that.
+- **Other kinds of files.** The plugin is meant for runbooks, handbooks, specifications and skill files as well. Only scientific papers are tested.
+- **Changes to the plugin.** Whether other tool descriptions, another skill text or a rest-only tool would change the result is not tested. A changed plugin is a new version and needs a new test.
+- **Other settings and the user's own wording.** Every session carries the study's neutral instruction and a question that names the file. How people phrase their own requests, and settings such as loading the plugin's tools up front, are not tested.
+- **Answer quality.** 150 pairs cannot show a difference of a few F1 points.
+- **The urged instruction** of Addendum 1 is not used.
+- **Reserve.** The 350 unused test questions and the QuALITY dev split stay untouched.
+- **Later changes.** A change to this addendum after sign-off is a dated deviation, listed with its reason.
+
+## Sign-off
+
+**Signed off** by the author on 28 December 2026 at 14:42, Dublin time, with the samples: the main part and the samples for Sonnet, Opus and Fable, 1,110 sessions. Apart from the first line under Status, which had said that this was a draft, the text above is as it stood at the sign-off. The frozen copy is `bench/prereg/addendum-2.md` in the repository.
