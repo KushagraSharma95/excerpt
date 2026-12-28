@@ -40,7 +40,8 @@ CHOICE = (("first_read_through_plugin", "First read by excerpt_search, excerpt_r
           ("first_read_any_plugin_tool", "First read by any tool of the plugin"),
           ("any_plugin_call", "Any call of a plugin tool"), ("any_plugin_read", "Any read by a plugin tool"),
           ("tool_search", "ToolSearch called"), ("skill", "The plugin's skill used"),
-          ("no_read", "No read at all"))
+          ("no_read", "No read at all"),
+          ("no_read_helper", "No read in the main loop, and a helper agent was started"))
 
 fmt = analyse.fmt
 
@@ -136,6 +137,7 @@ def _arm_rows(tables: Dict[str, Record]) -> List[List[str]]:
         row("Cold start: under half of the arm's median", lambda t: t["cold"]["under_half"]),
         row("Sessions with a helper agent", lambda t: t["helper"]),
         row("Sessions of more than one cycle", lambda t: t["cycles"]),
+        row("Sessions whose answer is not from the last result line", lambda t: t["early_answer"]),
         row("Calls of tools that were not listed",
             lambda t: ", ".join(f"{name} {n}" for name, n in t["unlisted"]) or "none")]
 
@@ -180,7 +182,7 @@ def _said_choice(b: Record) -> str:
 # ---------------------------------------------------------------- the report
 
 def _opening(d: Record) -> List[str]:
-    lines = [f"# The plugin as installed: {model_name(d['model'])}", "",
+    lines = [f"# The plugin as installed: {model_name(d['model'])}", "", *earlier.subset_line(d),
              "This analysis was added after the study's results were known. It has no bar and gives no verdict. What "
              "it computes and how its results may be put in words was fixed in prereg/addendum-2.md, signed before "
              "the first session.", ""]
@@ -207,8 +209,11 @@ def _counts(d: Record) -> List[str]:
     flags = sorted({f for by in c["flags"].values() for f in by})
     check = d["cost_check"]
     return ["## Sessions", "",
-            f"The plan has {c['planned']} sessions on {c['questions']} questions; the export holds {c['found']} of "
+            f"The {'subset' if 'outside_subset' in c else 'plan'} has {c['planned']} sessions on {c['questions']} "
+            f"questions; the export holds {c['found']} of "
             f"them, {c['missing']} are missing, and {c['foreign']} lines belong to no session of the plan. "
+            + (f"{c['outside_subset']} lines belong to questions of the plan outside the subset and are not used. "
+               if "outside_subset" in c else "") +
             f"{c['complete_sets']} questions have a usable session in every arm. Warm-up sessions are in no export "
             "line. A session that a guard stop ended is run again and only its last attempt is exported; the stops "
             "are in the run's journal.", ""] + \
@@ -231,7 +236,8 @@ def _counts(d: Record) -> List[str]:
 
 def _groups(d: Record) -> List[str]:
     lines = ["## By size of the file", "",
-             "Size group 0 has the smallest files. These groups are small and their intervals wide.", ""]
+             "Size group 0 has the smallest files. Each group has only a part of the questions, so its intervals are "
+             "wider than those above.", ""]
     for k, group in d["by_stratum"].items():
         lines += [f"### Size group {k}", ""] + _table([""] + [HEAD[a] for a in group["arms"]],
                                                       _arm_rows(group["arms"]))
@@ -289,6 +295,18 @@ def _agreement(d: Record) -> List[str]:
                    ("whole_by_end", "Whole file by the end"))])
 
 
+def _change(c: Record) -> List[str]:
+    """The difference between the study's two arms in both runs, side by side."""
+    def row(name: str, m: Record, digits: int) -> List[Any]:
+        return [name, c["questions"], _plus(m["then"], digits), _plus(m["now"], digits),
+                _plus(m["difference"], digits), _span(m["interval"], digits)]
+    return ["Sections minus whole file, on the questions with a cost in both arms of both runs:", ""] + \
+        _table(["Sections minus whole file", "Questions", "Then", "Today", "Today minus then", "Interval"],
+               [row("Cost, units", c["units"], 1), row("Cost, cents", c["cents"], 4),
+                ["Cost, relative", c["questions"], picks._pct(c["relative"]["then"], True),
+                 picks._pct(c["relative"]["now"], True), "", ""]])
+
+
 def _earlier(d: Record) -> List[str]:
     e, now = d["earlier"], d["comparisons"].get("F")
     then = e["all"]
@@ -302,6 +320,8 @@ def _earlier(d: Record) -> List[str]:
         rows = [[HEAD[a], t["questions"], fmt(t["then"], 1), fmt(t["now"], 1), _plus(t["difference"], 1),
                  _span(t["interval"], 1)] for a, t in e["then_and_now"].items()]
         lines += _table(["Arm", "Questions", "Then, units", "Today, units", "Today minus then", "Interval"], rows)
+    if "change" in e:
+        lines += _change(e["change"])
     return lines
 
 
@@ -315,8 +335,8 @@ def markdown(d: Record) -> str:
             lines += [f"- **B. How often does the agent read through the plugin?** {_said_choice(d['choice'])}"]
     if "A" not in d["comparisons"] and "choice" in d:
         lines += [f"- **B. How often does the agent read through the plugin?** {_said_choice(d['choice'])}"]
-    lines += ["", "No sentence here is about the quality of answers: the test is too small to show a difference of a "
-                  "few points either way.", ""]
+    lines += ["", "The plan makes no claim about the quality of answers, whatever the scores show. They are in the "
+                  "tables, their differences with intervals.", ""]
     lines += _counts(d)
     lines += ["## The arms", "", "Over each arm's own usable sessions:", ""] + \
         _table([""] + [HEAD[a] for a in d["arms"]], _arm_rows(d["arms"]))

@@ -134,6 +134,53 @@ def test_a_later_error_is_the_sessions_error():
     assert got.result["model_usage"][MODEL]["inputTokens"] == 40
 
 
+def answered(*texts, cycles=True):
+    """(the answer, its result line) of a stream whose result lines hold these texts; None: a line without one."""
+    p = Parser(MODEL, expected=Expected(tools=("Read",), own_tools=("Read",), servers=(), own_server=None, plugins=(),
+                                        from_lists=True, stop_unlisted=False, cycles=cycles))
+    p.feed(json.dumps(init_obj(tools=["Read"], mcp_servers=[], plugins=[])))
+    p.feed(json.dumps(assistant_obj([{"type": "text", "text": "Final answer: of the call"}], mid="m")))
+    for text in texts:
+        line = {"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "total_cost_usd": 0.1,
+                "usage": {}, "modelUsage": {}, "permission_denials": []}
+        p.feed(json.dumps(line if text is None else dict(line, result=text)))
+    got = p.finish()
+    return got.answer_text, got.answer_cycle
+
+
+def test_the_answer_is_the_last_one_with_a_final_line():
+    one, two = "So it is.\n**Final answer:** 41", "Final answer: 42"
+    assert answered(one, "The helper agrees.") == (one, 1)  # what the real agent did
+    assert answered("The helper has started.", two) == (two, 2)
+    assert answered(one, two) == (two, 2) and answered(two, one) == (one, 2)
+    assert answered(one, "", "Noted.", None) == (one, 1) and answered(one, two, "Noted.") == (two, 2)
+    assert answered("A", "B") == ("B", 2) and answered("A", "B", " \n") == ("B", 2) == answered("A", "B", None)
+    assert answered(one, "Final answer:") == (one, 1)  # a final line with nothing in it is none (score.final_answer)
+    assert answered("A", "Final answer:") == ("Final answer:", 2)
+    assert answered("", "") == ("", None) and answered(None, "A") == ("A", 2)
+    assert answered(None, None) == ("Final answer: of the call", None) == answered()
+
+
+def test_the_answer_of_a_stream_with_one_cycle_is_as_in_cc_1():
+    assert answered("Final answer: 1", "B", cycles=False) == ("B", 2)
+    assert answered("Final answer: 1", "", cycles=False) == ("", None) and answered("A", cycles=False) == ("A", 1)
+
+
+@pytest.mark.parametrize("name", sorted(SHAPES))
+def test_a_session_that_answered_before_its_helper_reported(tmp_path, name):
+    r, _, _ = played(tmp_path, helper(shape=name, answer="Noted, the quokka agrees."), READ)
+    (row,) = map(json.loads, report.export_lines(tmp_path / "run"))
+    last = 3 if name == "early" else 2
+    assert (r["status"], r["cycles"], r["answer_cycle"], r["answer"]["has_final"]) == ("ok", last, 1, True)
+    assert (row["status"], row["answer_cycle"], row["has_final"], row["f1_final"]) == \
+        ("ok", 1, True, r["answer"]["f1_final"]) and row["f1_final"] > 0
+    said = (tmp_path / "run" / "sessions" / f"{r['n']}-builtin-a1" / "answer.txt").read_text(encoding="utf-8")
+    assert "Final answer:" in said and "quokka" not in said
+    (tmp_path / "later").mkdir()
+    r, _, _ = played(tmp_path / "later", helper(shape=name, answer=LAST), READ)
+    assert r["answer_cycle"] == r["cycles"] == last and r["answer"]["f1_final"] == 1.0
+
+
 def test_every_init_line_is_guarded_like_the_first(tmp_path):
     expected = Expected(tools=("Read",), own_tools=("Read",), servers=(), own_server=None, plugins=(), from_lists=True,
                         stop_unlisted=False, cycles=True)

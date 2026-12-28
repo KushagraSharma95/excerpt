@@ -216,6 +216,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--out", type=Path, required=True, metavar="DIR")
     s.add_argument("--earlier", type=Path, default=None, metavar="FILE",
                    help="the earlier.json that cc earlier wrote for the same plan")
+    s.add_argument("--subset", type=Path, default=None, metavar="PLAN",
+                   help="only the questions that this plan holds too; a plan of either protocol")
     s.add_argument("--resamples", type=_positive, default=10000)
     s.add_argument("--seed", type=int, default=SEED_2)
     s.add_argument("--allow-stand-in", action="store_true", help="take sessions of the stand-in agent")
@@ -225,6 +227,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--plan", type=Path, required=True, help="the cc-2 plan")
     s.add_argument("--export", type=Path, nargs="+", required=True, metavar="FILE", help="exports of the cc-1 run")
     s.add_argument("--out", type=Path, required=True, metavar="DIR")
+    s.add_argument("--subset", type=Path, default=None, metavar="PLAN",
+                   help="only the questions that this plan holds too; a plan of either protocol")
     s.add_argument("--resamples", type=_positive, default=10000)
     s.add_argument("--seed", type=int, default=SEED_2)
     s.add_argument("--allow-stand-in", action="store_true", help="take sessions of the stand-in agent")
@@ -656,13 +660,23 @@ def _review(args: argparse.Namespace) -> int:
     return 0
 
 
+def _subset(path: Optional[Path], plan: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The plan of `--subset`, which must be one of this plan (`compare.within`); None without the option."""
+    if path is None:
+        return None
+    subset = plans.load(path, plans.PROTOCOLS)
+    compare.within(plan, subset)
+    return subset
+
+
 def _compare(args: argparse.Namespace) -> int:
     compare_text.refuse_existing(args.out)
     plan = plans.load(args.plan, (PROTOCOL_2,))
-    before = None if args.earlier is None else earlier.load(args.earlier, plan)
+    subset = _subset(args.subset, plan)
+    before = None if args.earlier is None else earlier.load(args.earlier, plan, subset)
     records, shas = compare.read(args.export, args.allow_stand_in)
-    compare.check_records(records, plan)
-    result = compare.compare(records, plan, args.resamples, args.seed, before)
+    compare.check_records(records, plan, subset)
+    result = compare.compare(records, plan, args.resamples, args.seed, before, subset)
     result["export_sha256"] = shas
     json_sha, md_sha = compare_text.write(result, args.out)
     counts = result["counts"]
@@ -680,8 +694,9 @@ def _compare(args: argparse.Namespace) -> int:
 def _earlier(args: argparse.Namespace) -> int:
     earlier.refuse_existing(args.out)
     plan = plans.load(args.plan, (PROTOCOL_2,))
+    subset = _subset(args.subset, plan)
     records, shas = forecast.read_exports(args.export, args.allow_stand_in)
-    result = dict(earlier.earlier(records, plan, args.resamples, args.seed), export_sha256=shas)
+    result = dict(earlier.earlier(records, plan, args.resamples, args.seed, subset), export_sha256=shas)
     json_sha, md_sha = earlier.write(result, args.out)
     asked, block = result["questions"], result["all"]
     _say(f"{args.out / earlier.EARLIER_JSON}: sha256 {json_sha}; {args.out / earlier.EARLIER_MD}: sha256 {md_sha}")

@@ -12,6 +12,9 @@ answer's score, and whether the session had the whole file by its end, here by
 the tool server's log. Every difference is `nodes` minus `whole`. An export
 line of protocol cc-1 does not name its model, so its prices do: the `units`
 and the `usd` of every line that is used must be those of the plan's model.
+
+With a `subset`, another plan, only the questions that it holds are looked up
+(`compare.within`), and the record names that plan by its hash.
 """
 from __future__ import annotations
 
@@ -33,6 +36,7 @@ MEASURES = ("calls", "seconds", "f1", "whole_by_end")
 ROUNDED = 1e-8  # an export line's usd is rounded to eight decimals
 KEYS = ("record", "plan_sha256", "model", "profile", "resamples", "seed", "questions", "all", "by_stratum",
         "per_question", "export_sha256")
+KEYS_SUBSET = ("subset_sha256", "subset_questions")  # more keys of a record made with a subset
 
 
 class EarlierError(InputError):
@@ -51,13 +55,18 @@ def session(rec: Record, model: str) -> Session:
                    len(rec["calls"]), rec.get("wall_s"), analyse.score(rec), analyse.whole_by_end(rec))
 
 
-def earlier(records: Dict[forecast.Key, Record], plan: Dict[str, Any], resamples: int, seed: int) -> Record:
-    """The record of the earlier run. EarlierError when no question of the plan has both sessions."""
+def earlier(records: Dict[forecast.Key, Record], plan: Dict[str, Any], resamples: int, seed: int,
+            subset: Optional[Dict[str, Any]] = None) -> Record:
+    """The record of the earlier run. EarlierError when no question of the plan, or of the subset, has both
+    sessions."""
+    whole_plan, plan = plan, compare.within(plan, subset)
     model, questions = plan["model"], study.plan_questions(plan)
     found = {q: [records[(q, a)] for a in ARMS if (q, a) in records] for q in questions}
     pairs = [q for q in questions if len(found[q]) == len(ARMS) and all(map(forecast.usable, found[q]))]
     if not pairs:
-        raise EarlierError("the export files hold no question of the plan with a usable session in both arms")
+        raise EarlierError(f"the export files hold no question of the {'plan' if subset is None else 'subset'} with a "
+                           "usable session in both arms")
+    outside = {s["qid"] for s in whole_plan["sessions"]} - set(questions)
     by_arm = {a: {q: session(records[(q, a)], model) for q in pairs} for a in ARMS}
     stratum_of = {s["qid"]: s["stratum"] for s in plan["sessions"]}
     draws = Draws({s["qid"]: s["doc_id"] for s in plan["sessions"]}, resamples, seed)
@@ -65,11 +74,12 @@ def earlier(records: Dict[forecast.Key, Record], plan: Dict[str, Any], resamples
     def of(group: List[str]) -> Record:
         return compare.comparison("nodes", "whole", by_arm, group, model, draws, MEASURES)
     return {
-        "record": "earlier", "plan_sha256": plans.plan_hash(plan), "model": model, "profile": profile(model).name,
-        "resamples": resamples, "seed": seed,
+        "record": "earlier", "plan_sha256": plans.plan_hash(whole_plan), **compare.subset_keys(subset),
+        "model": model, "profile": profile(model).name, "resamples": resamples, "seed": seed,
         "questions": {"planned": len(questions), "compared": len(pairs),
                       "not_found": sum(1 for q in questions if not found[q]),
-                      "not_complete": sum(1 for q in questions if found[q] and q not in by_arm["whole"])},
+                      "not_complete": sum(1 for q in questions if found[q] and q not in by_arm["whole"]),
+                      **({} if subset is None else {"outside_subset": sum(1 for q, _ in records if q in outside)})},
         "all": of(pairs),
         "by_stratum": {str(k): of([q for q in pairs if stratum_of[q] == k])
                        for k in sorted({stratum_of[q] for q in questions})},
@@ -104,23 +114,30 @@ def _is_block(b: Any) -> bool:
         for m in MEASURES)
 
 
-def load(path: Path, plan: Dict[str, Any]) -> Record:
-    """The record that `cc earlier` wrote for this plan. EarlierError for another plan or another shape."""
+def load(path: Path, plan: Dict[str, Any], subset: Optional[Dict[str, Any]] = None) -> Record:
+    """The record that `cc earlier` wrote for this plan and this subset, or without one. EarlierError for another
+    plan, another subset or another shape."""
     try:
         data = strictjson.loads(Path(path).read_text(encoding="utf-8"))
     except OSError as e:
         raise EarlierError(f"cannot read {path}: {e.strerror or e}") from None
     except ValueError as e:  # not UTF-8 or not strict JSON
         raise EarlierError(f"{path}: not a record of cc earlier ({e})") from None
-    if not isinstance(data, dict) or sorted(data) != sorted(KEYS) or data["record"] != "earlier":
+    keys = KEYS + (KEYS_SUBSET if isinstance(data, dict) and KEYS_SUBSET[0] in data else ())
+    if not isinstance(data, dict) or sorted(data) != sorted(keys) or data["record"] != "earlier":
         raise EarlierError(f"{path}: not a record of cc earlier")
     sha = plans.plan_hash(plan)
     if data["plan_sha256"] != sha or data["model"] != plan["model"]:
         raise EarlierError(f"{path}: made for the plan {forecast.short(data['plan_sha256'])}, not "
                            f"{forecast.short(sha)}")
-    known, rows, asked = set(study.plan_questions(plan)), data["per_question"], data["questions"]
+    mine = compare.subset_keys(subset)
+    if {k: data[k] for k in KEYS_SUBSET if k in data} != mine:
+        raise EarlierError(f"{path}: made for {_subset_named(data)}, not for {_subset_named(mine)}")
+    counts = ("planned", "compared", "not_found", "not_complete") + (("outside_subset",) if mine else ())
+    known = set(study.plan_questions(compare.within(plan, subset)))
+    rows, asked = data["per_question"], data["questions"]
     if not (_is_block(data["all"]) and isinstance(asked, dict)
-            and all(forecast._is_count(asked.get(k)) for k in ("planned", "compared", "not_found", "not_complete"))
+            and all(forecast._is_count(asked.get(k)) for k in counts)
             and isinstance(rows, list) and all(isinstance(r, list) and len(r) == 1 + len(ARMS)
                                                and isinstance(r[0], str) and r[0] in known
                                                and all(map(forecast._number, r[1:])) for r in rows)
@@ -130,7 +147,19 @@ def load(path: Path, plan: Dict[str, Any]) -> Record:
     return data
 
 
+def _subset_named(keys: Record) -> str:
+    return f"the subset {forecast.short(keys['subset_sha256'])}" if "subset_sha256" in keys else "the whole plan"
+
+
 # ---------------------------------------------------------------- output
+
+def subset_line(d: Record) -> List[str]:
+    """The sentence under a title that names the subset; nothing without one."""
+    if "subset_sha256" not in d:
+        return []
+    return [f"Only the {d['subset_questions']} questions of the plan {d['subset_sha256']} are analysed here, a subset "
+            "of the questions of the plan below.", ""]
+
 
 def rows(block: Record) -> List[Tuple[str, str, str, str, str]]:
     """The lines of a table of `nodes` against `whole`: a name, the two means, the difference, its interval."""
@@ -168,14 +197,16 @@ def table(block: Record) -> List[str]:
 
 def markdown(d: Record) -> str:
     """The record as tables, from its rounded data alone."""
-    asked = d["questions"]
-    lines = ["# The earlier run on the questions of this plan", "",
+    asked, within = d["questions"], "subset" if "subset_sha256" in d else "plan"
+    lines = ["# The earlier run on the questions of this plan", "", *subset_line(d),
              f"Plan {d['plan_sha256']}, model {d['model']}. These sessions ran before the test of the plugin was "
              "designed. They are the study's two arms: its own tool giving the whole file, and its own tool giving "
              "the sections that fit the question. No session of the plugin is in this file, and nothing in it is a "
              "verdict.", "",
-             f"Of the plan's {asked['planned']} questions, {asked['compared']} have a usable session in both arms; "
-             f"{asked['not_found']} were not found and {asked['not_complete']} are not complete. A difference is "
+             f"Of the {within}'s {asked['planned']} questions, {asked['compared']} have a usable session in both arms; "
+             f"{asked['not_found']} were not found and {asked['not_complete']} are not complete. "
+             + (f"{asked['outside_subset']} lines belong to questions of the plan outside the subset. "
+                if "outside_subset" in asked else "") + "A difference is "
              "sections minus whole file: below zero, the sections cost less. A unit is the price of one uncached input "
              f"token. Intervals are 95%, from {d['resamples']} draws of the documents with the seed {d['seed']}.", "",
              "## All questions", ""] + table(d["all"]) + [""]

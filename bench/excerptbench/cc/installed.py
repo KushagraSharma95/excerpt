@@ -264,14 +264,15 @@ class Run(runner._Run):
                 parsed: stream.Parsed, agent: runner.AgentRun, started: str, wall: float) -> Dict[str, Any]:
         """The runner's record with more fields: `received` (`received.measure`), `denials` (the permission denials
         that the result lines count, null without one), `cwd_changes` (what the session left changed in `files_cwd`),
-        `cycles` (the number of result lines), `side_same` (the helpers' model calls on the session's model) and
+        `cycles` (the number of result lines), `answer_cycle` (the one the answer is from, counted from 1, null when
+        no result line has a text), `side_same` (the helpers' model calls on the session's model) and
         `totals` (`cost.totals`, null without a result line). Its price is that of `_priced`."""
         record = super()._record(s, attempt, failures, key, nonce, sdir, parsed, agent, started, wall)
         record["received"] = received.measure(self.inputs.docs[s["doc_id"]].markdown, self.inputs.items[s["qid"]],
                                               received.calls_of(parsed), parsed.side_calls)
         record["denials"] = None if parsed.result is None else parsed.result["permission_denials"]
         record["cwd_changes"] = list(agent.changed)
-        record.update(cycles=parsed.cycles, side_same=parsed.side_same)
+        record.update(cycles=parsed.cycles, answer_cycle=parsed.answer_cycle, side_same=parsed.side_same)
         record["price"], record["totals"] = _priced(record["price"], parsed, self.config, s["arm"])
         return record
 

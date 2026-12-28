@@ -61,7 +61,8 @@ def line(plan, i, arm, calls=None, model=MODEL, **change):
            "reads": 1 if study else None, "manifest_sha256": None, "protocol": "cc-2",
            "received": received(*FIRST[arm], whole=arm in ("whole", "builtin")), "denials": 0, "init": "a" * 64,
            "version": "2.1.358", "lists_sha256": "b" * 64, "plugin_sha256": PLUGIN_SHA256,
-           "plan_sha256": plans.plan_hash(plan), "cycles": 1, "side_same": 0, "side_prompt": None, "side_usd": [],
+           "plan_sha256": plans.plan_hash(plan), "cycles": 1, "answer_cycle": 1,
+           "side_same": 0, "side_prompt": None, "side_usd": [],
            "models": [[model, *totals, usd]], "log_end_hit": True if study else None}
     rec.update(change)
     return rec
@@ -245,7 +246,7 @@ def test_b_counts_the_tools_that_deliver_text(tmp_path):
     b = got["choice"]
     assert {k: b[k]["count"] for k in b if isinstance(b[k], dict)} == {
         "first_read_through_plugin": 2, "first_read_any_plugin_tool": 3, "any_plugin_call": 3, "any_plugin_read": 3,
-        "tool_search": 1, "skill": 1, "no_read": 0}
+        "tool_search": 1, "skill": 1, "no_read": 0, "no_read_helper": 0}
     share = b["first_read_through_plugin"]
     assert share["share"] == 0.5 and share["wilson"] == pytest.approx([0.1500, 0.8500], abs=1e-4)
     assert 0 <= share["interval"][0] <= 0.5 <= share["interval"][1] <= 1
@@ -269,6 +270,31 @@ def test_the_counts_of_an_arm(tmp_path):
     assert table["unlisted"] == [["Grep", 1], ["[unlisted]", 1]] and (table["helper"], table["cycles"]) == (2, 1)
     assert table["denied"] == {"calls": 3, "sessions": 2} and table["pointers"] == {"calls": 1, "sessions": 1}
     assert table["over_8_turns"] == 1
+
+
+def test_the_sessions_whose_answer_is_from_an_earlier_result_line(tmp_path):
+    plan = make_plan(["builtin"])
+    change = {(0, "builtin"): {"cycles": 3, "answer_cycle": 1}, (1, "builtin"): {"cycles": 2, "answer_cycle": 2},
+              (2, "builtin"): {"cycles": 2, "answer_cycle": None}}
+    got = run(tmp_path, plan, lines(plan, change))
+    assert got["arms"]["builtin"]["early_answer"] == 1
+    assert "| Sessions whose answer is not from the last result line | 1 |" in compare_text.markdown(got)
+
+
+def test_a_session_without_a_read_whose_helper_may_have_read(tmp_path):
+    plan = make_plan(["plugin"])
+    task = ["Task", "builtin", None, False, False, False, 5, 1, False, 0.0]
+
+    def nothing(refused, **more):
+        got = received("Read", "builtin", calls=[task[:3] + [refused] + task[4:]], subagent_calls=1, **more)
+        return dict(got, first=None, end=dict(got["end"], share=0.0, reads=0))
+    change = {(0, "plugin"): {"received": nothing(False)}, (1, "plugin"): {"received": nothing(True, denied=1)},
+              (2, "plugin"): {"received": dict(nothing(None), subagent_calls=0, calls=[])},
+              (3, "plugin"): {"received": received("Read", "builtin", subagent_calls=1)}}
+    got = run(tmp_path, plan, lines(plan, change))
+    assert (got["choice"]["no_read"]["count"], got["choice"]["no_read_helper"]["count"]) == (3, 1)
+    assert got["arms"]["plugin"]["helper"] == 2  # a call that was refused started nothing
+    assert "| No read in the main loop, and a helper agent was started | 1 | 25.00% |" in compare_text.markdown(got)
 
 
 def test_the_most_frequent_sequences(tmp_path):
@@ -326,6 +352,7 @@ def test_the_report_of_any_plan(tmp_path, arms):
     plan = make_plan(arms)
     text = compare_text.markdown(run(tmp_path, plan, lines(plan)))
     assert "This analysis was added after the study's results were known. It has no bar and gives no verdict." in text
+    assert "too small" not in text and "The plan makes no claim about the quality of answers" in text
     assert not re.search(r"\bsav(e|es|ed|ing)\b|confirm|replicat|\bpassed\b|\bfailed\b", text.lower())
     assert "None" not in text and "nan" not in text and "stand-in" not in text and "Claude code" not in text
     for row in re.findall(r"^\|.*$", text, re.M):  # every table has whole rows
@@ -347,6 +374,8 @@ def test_the_model_in_words():
     ({"received": received("Read", "builtin", end={"whole": 1})}, "received.end must be"),
     ({"received": received("Read", "builtin", denied=-1)}, "received.denied must be a count"),
     ({"models": [["m", 1, 2, 3]]}, "models must be null or a list"), ({"cycles": "1"}, "cycles must be null"),
+    ({"answer_cycle": 0}, "answer_cycle must be"), ({"answer_cycle": 2}, "answer_cycle must be"),
+    ({"answer_cycle": True}, "answer_cycle must be"), ({"cycles": None}, "answer_cycle must be"),
     ({"plan_sha256": "x"}, "plan_sha256 must be"), ({"version": "2 | 3"}, "version must be"),
     ({"log_end_hit": 1}, "log_end_hit must be"), ({"tools": []}, "tools must be null in the arm builtin"),
     ({"units": -1}, "units must be"), ({"status": 3}, "status must be"),
@@ -486,6 +515,126 @@ def test_a_record_for_another_plan_is_refused(tmp_path, capsys):
         earlier.load(path, other)
     with pytest.raises(earlier.EarlierError, match="cannot read"):
         earlier.load(tmp_path / "none.json", other)
+
+
+# ---------------------------------------------------------------- the questions of another plan
+
+def other_plan(qids, protocol="cc-1", **change):
+    """A plan of either protocol on some questions, with its own arms and seed."""
+    names = ["whole", "nodes"] if protocol == "cc-1" else ["builtin"]
+    kept = [(q, d, k) for q, d, k in QUESTIONS + [("elsewhere", "d9", 0)] if q in qids]
+    plan = dict(make_plan(names), sessions=[
+        {"n": 0, "qid": q, "doc_id": d, "arm": a, "stratum": k, "file_tokens": 100} for q, d, k in kept
+        for a in ([names, names[::-1]][plans.first_arm(1, q) != "whole"] if protocol == "cc-1" else names)])
+    plan["sessions"] = [dict(s, n=n) for n, s in enumerate(plan["sessions"])]
+    if protocol == "cc-1":
+        plan = dict({k: v for k, v in plan.items() if k != "arms"}, protocol="cc-1", kind="secondary")
+    return dict(plan, **change)
+
+
+@pytest.mark.parametrize("protocol", ["cc-1", "cc-2"])
+def test_a_subset_counts_and_measures_its_own_questions(tmp_path, capsys, protocol):
+    plan, subset = make_plan(), other_plan(["q0", "q3"], protocol)
+    plans.dump(plan, tmp_path / "all.plan")
+    plans.dump(subset, tmp_path / "some.plan")
+    rows = lines(plan, {(3, "plugin"): None, (1, "plugin"): {"units": 1.0}})  # q1 is outside, so it is not even priced
+    rows.append(dict(rows[0], qid="nowhere"))
+    old, new = written(tmp_path, old_lines(), "old.jsonl"), written(tmp_path, rows, "new.jsonl")
+    more = ["--plan", tmp_path / "all.plan", "--subset", tmp_path / "some.plan", "--resamples", 100]
+    code, out, err = call(capsys, "earlier", *more, "--export", old, "--out", tmp_path / "e")
+    assert (code, err) == (0, "") and "questions 2 of 2" in out
+    before = json.loads((tmp_path / "e" / "earlier.json").read_text(encoding="ascii"))
+    assert before["questions"] == {"planned": 2, "compared": 2, "not_found": 0, "not_complete": 0, "outside_subset": 4}
+    assert before["all"]["mean"]["y"]["units"] == 2500.0 and [r[0] for r in before["per_question"]] == ["q0", "q3"]
+    code, out, err = call(capsys, "compare", *more, "--export", new, "--earlier", tmp_path / "e" / "earlier.json",
+                          "--out", tmp_path / "c")
+    assert (code, err) == (0, "") and "sessions 9 of 10" in out
+    data = json.loads((tmp_path / "c" / "compare.json").read_text(encoding="ascii"))
+    counts = data["counts"]
+    assert [counts[k] for k in ("questions", "planned", "found", "missing", "foreign", "outside_subset")] == \
+        [2, 10, 9, 1, 1, 10]
+    assert data["plan_sha256"] == before["plan_sha256"] == plans.plan_hash(plan)
+    assert (data["subset_sha256"], data["subset_questions"]) == (plans.plan_hash(subset), 2) == \
+        (before["subset_sha256"], before["subset_questions"])
+    assert data["comparisons"]["E"]["mean"]["y"]["units"] == 2500.0 and data["comparisons"]["A"]["pairs"] == 1
+    assert list(data["by_stratum"]) == ["0", "2"] and data["choice"]["sessions"] == 1
+    said = f"Only the 2 questions of the plan {plans.plan_hash(subset)} are analysed here"
+    for path in (tmp_path / "c" / "compare.md", tmp_path / "e" / "earlier.md"):
+        assert path.read_text(encoding="utf-8").split("\n")[2].startswith(said)
+    # as if the plan had no other questions, whatever the draws are made from
+    alone = dict(plan, sessions=[dict(s, n=n) for n, s in enumerate(
+        s for s in plan["sessions"] if s["qid"] in ("q0", "q3"))])
+    kept = {(s["qid"], s["arm"]) for s in alone["sessions"]} - {("q3", "plugin")}
+    mine = [dict(r, plan_sha256=plans.plan_hash(alone)) for r in rows if (r["qid"], r["arm"]) in kept]
+    got = run(tmp_path, alone, mine, resamples=100)
+    assert json.loads(json.dumps(compare.analyse.rounded(got["comparisons"]))) == data["comparisons"]
+
+
+def test_the_questions_of_a_subset_stand_in_its_own_order():
+    plan, subset = make_plan(), other_plan(["q0", "q1", "q3"], "cc-2")
+    subset["sessions"].reverse()
+    found = compare.within(plan, subset)["sessions"]
+    assert list(dict.fromkeys(s["qid"] for s in found)) == ["q3", "q1", "q0"] and len(found) == 15
+    assert compare.within(plan, None) is plan
+
+
+def test_what_is_no_subset(tmp_path, capsys):
+    plans.dump(make_plan(), tmp_path / "all.plan")
+    new = written(tmp_path, lines(make_plan()), "new.jsonl")
+    for name, subset, words in (
+            ("a", other_plan(["q0", "elsewhere"]), "1 of the subset's 2 questions are not in the plan"),
+            ("b", other_plan(["q0"], dataset="other"), "the subset is of other test, the plan of qasper test"),
+            ("c", other_plan(["q0"], kind="smoke", split="train"), "the subset is of qasper train"),
+            ("d", other_plan(["elsewhere"]), "1 of the subset's 1 questions are not in the plan")):
+        plans.dump(subset, tmp_path / name)
+        for command, export in (("compare", new), ("earlier", written(tmp_path, old_lines(), "old.jsonl"))):
+            code, out, err = call(capsys, command, "--plan", tmp_path / "all.plan", "--subset", tmp_path / name,
+                                  "--export", export, "--out", tmp_path / "out")
+            assert (code, out) == (2, "") and words in err and not (tmp_path / "out").exists()
+    with pytest.raises(compare.CompareError, match="holds no question"):
+        compare.within(make_plan(), dict(make_plan(), sessions=[]))
+    records, _ = compare.read([written(tmp_path, [r for r in lines(make_plan()) if r["qid"] != "q0"])])
+    with pytest.raises(compare.CompareError, match="no record of the subset's 5 sessions"):
+        compare.check_records(records, make_plan(), other_plan(["q0"]))
+
+
+def test_the_earlier_record_must_be_of_the_same_subset(tmp_path):
+    plan, one, two = make_plan(), other_plan(["q0", "q3"]), other_plan(["q0", "q3"], "cc-2")
+    records, shas = forecast.read_exports([written(tmp_path, old_lines())])
+    for name, subset in (("all", None), ("one", one), ("two", two)):
+        earlier.write(dict(earlier.earlier(records, plan, 50, 1, subset), export_sha256=shas), tmp_path / name)
+    for name, mine in (("all", None), ("one", one), ("two", two)):
+        for asked in (None, one, two):
+            path = tmp_path / name / "earlier.json"
+            if asked is mine:
+                assert earlier.load(path, plan, asked)["record"] == "earlier"
+            else:
+                with pytest.raises(earlier.EarlierError, match="made for the (subset|whole plan)"):
+                    earlier.load(path, plan, asked)
+    path = tmp_path / "one" / "earlier.json"
+    good = json.loads(path.read_text(encoding="ascii"))
+    for change in ({"per_question": [["q1", 1.0, 2.0]]}, {"questions": dict(good["questions"], outside_subset=None)}):
+        path.write_text(json.dumps(dict(good, **change)), encoding="utf-8")
+        with pytest.raises(earlier.EarlierError, match="not a record of cc earlier"):
+            earlier.load(path, plan, one)
+
+
+def test_the_change_of_the_paired_difference(tmp_path):
+    plan = make_plan()
+    records, shas = forecast.read_exports([written(tmp_path, [r for r in old_lines() if r["qid"] != "q1"])])
+    before = dict(earlier.earlier(records, plan, 100, 1), export_sha256=shas)
+    got = run(tmp_path, plan, lines(plan, {(2, "nodes"): {"status": "error"}}), before)
+    change = got["earlier"]["change"]  # q0 and q3: then -500 and -2000, today -200 and -800
+    assert (change["questions"], change["units"]["then"], change["units"]["now"]) == (2, -1250.0, -500.0)
+    assert change["units"]["difference"] == 750.0 and change["units"]["interval"] == [300.0, 1200.0]
+    assert change["cents"]["difference"] == pytest.approx(0.0075) == change["cents"]["interval"][1] - 0.0045
+    assert change["relative"] == {"then": pytest.approx(-0.5), "now": pytest.approx(-0.2)}
+    text = compare_text.markdown(got)
+    assert "| Cost, units | 2 | -1250.0 | -500.0 | +750.0 | +300.0 to +1200.0 |" in text
+    assert "| Cost, relative | 2 | -50.00% | -20.00% |  |  |" in text
+    alone = make_plan(["builtin", "whole"])
+    before = dict(earlier.earlier(records, alone, 100, 1), export_sha256=shas)
+    assert "change" not in run(tmp_path, alone, lines(alone), before)["earlier"]
 
 
 @pytest.mark.parametrize("command", ["compare", "earlier"])

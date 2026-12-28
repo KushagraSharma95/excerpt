@@ -552,7 +552,8 @@ def test_the_arms_of_the_study_keep_the_records_of_cc_1(five, tmp_path):
     new = {r["key"]["arm"]: r for r in sessions(five[1])}
     varies = {"n", "ts", "nonce", "started", "ended", "wall_s"}
     for arm in spec.ARMS:
-        assert set(new[arm]) == set(old[arm]) | {"received", "denials", "cwd_changes", "cycles", "side_same", "totals"}
+        assert set(new[arm]) == set(old[arm]) | {"received", "denials", "cwd_changes", "cycles", "answer_cycle",
+                                                "side_same", "totals"}
         for key in set(old[arm]) - varies:
             if key == "init":  # its names are kept as one hash too
                 new[arm][key].pop("names_sha256")

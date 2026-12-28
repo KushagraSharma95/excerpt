@@ -31,6 +31,9 @@ What a tool result held of the file is judged on its text in every arm
 read. In the arms `whole` and `nodes` the study's tool server keeps its own
 log, and `agreement` says how often the two ways agree. A helper's report to
 the main loop is not among the tool results and is not judged.
+
+With a `subset`, another plan, everything is computed on the questions that
+this other plan holds, as if the plan had no others (`within`).
 """
 from __future__ import annotations
 
@@ -47,7 +50,7 @@ from . import analyse, forecast, picks, review, study
 from . import cost as costs
 from . import plan as plans
 from .received import CALL_FIELDS, UNLISTED_KIND
-from .spec import ARMS, ARMS_2, FILE_ARMS, PROTOCOL_2, profile
+from .spec import ARMS, ARMS_2, FILE_ARMS, PROTOCOL_2, SUBAGENT_TOOLS, profile
 
 # The named comparisons of the signed text, X against Y. (B is not a comparison: see `choice`.)
 NAMED = {"A": ("plugin", "builtin"), "C": ("plugin-only", "whole"), "D": ("plugin-only", "nodes"),
@@ -142,6 +145,9 @@ def line_problem(rec: Record) -> Optional[str]:
     for key in _SHA_KEYS:
         if rec.get(key) is not None and not (isinstance(rec[key], str) and forecast._SHA256.fullmatch(rec[key])):
             return f"{key} must be null or a SHA-256"
+    if rec.get("answer_cycle") is not None and not (forecast._is_count(rec["answer_cycle"])
+                                                    and 1 <= rec["answer_cycle"] <= (rec.get("cycles") or 0)):
+        return "answer_cycle must be null or the number of one of the cycles"
     if rec.get("version") is not None and not (isinstance(rec["version"], str)
                                                and _VERSION.fullmatch(rec["version"])):
         return "version must be null or a version"
@@ -153,15 +159,49 @@ def read(paths: Sequence[Any], allow_stand_in: bool = False) -> Tuple[Dict[forec
     return forecast.read_exports(paths, allow_stand_in, PROTOCOL_2, line_problem)
 
 
-def check_records(records: Dict[forecast.Key, Record], plan: Dict[str, Any]) -> None:
-    """CompareError unless the export holds a session of the plan and every line names the plan by its hash."""
+def within(plan: Dict[str, Any], subset: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The plan with the sessions of the subset's questions alone, or the plan itself without a subset. The questions
+    stand in the subset's order, which decides the draws, so their intervals are those of a plan of these alone.
+
+    The subset is a plan of either protocol on the same data set and split. CompareError when it is of another one,
+    has no question, or has one that the plan does not have.
+    """
+    if subset is None:
+        return plan
+    if (subset["dataset"], subset["split"]) != (plan["dataset"], plan["split"]):
+        raise CompareError(f"the subset is of {subset['dataset']} {subset['split']}, the plan of {plan['dataset']} "
+                           f"{plan['split']}")
+    wanted, known = {s["qid"] for s in subset["sessions"]}, {s["qid"] for s in plan["sessions"]}
+    if not wanted:
+        raise CompareError("the subset holds no question")
+    if wanted - known:
+        raise CompareError(f"{len(wanted - known)} of the subset's {len(wanted)} questions are not in the plan, so it "
+                           "is no subset of it")
+    of: Dict[str, List[Record]] = {}
+    for s in plan["sessions"]:
+        of.setdefault(s["qid"], []).append(s)
+    return dict(plan, sessions=[s for q in study.plan_questions(subset) for s in of[q]])
+
+
+def subset_keys(subset: Optional[Dict[str, Any]]) -> Record:
+    """What the outputs say about the subset; nothing without one."""
+    return {} if subset is None else {"subset_sha256": plans.plan_hash(subset),
+                                      "subset_questions": len({s["qid"] for s in subset["sessions"]})}
+
+
+def check_records(records: Dict[forecast.Key, Record], plan: Dict[str, Any],
+                  subset: Optional[Dict[str, Any]] = None) -> None:
+    """CompareError unless every line names the plan by its hash and the export holds a session of the plan, with a
+    subset one of its questions."""
     sha = plans.plan_hash(plan)
     for r in records.values():
         if r.get("plan_sha256") != sha:
             raise CompareError(f"question {r['qid']} arm {r['arm']} was run under the plan "
                                f"{forecast.short(r.get('plan_sha256'))}, not {forecast.short(sha)}")
-    if not forecast.plan_records(records, plan)[0]:
-        raise CompareError(f"the export files hold no record of the plan's {len(plan['sessions'])} sessions")
+    asked = within(plan, subset)
+    if not forecast.plan_records(records, asked)[0]:
+        raise CompareError(f"the export files hold no record of the {'plan' if subset is None else 'subset'}'s "
+                           f"{len(asked['sessions'])} sessions")
 
 
 # ---------------------------------------------------------------- a session
@@ -334,6 +374,19 @@ def _sum_of(sessions: Sequence[Session], key: str) -> Record:
     return {"calls": sum(values), "sessions": sum(1 for v in values if v)}
 
 
+def helped(s: Session) -> bool:
+    """Whether a helper agent was started: the stream has a call of its own, or the agent did not refuse the call that
+    starts one."""
+    got = s.rec["received"]
+    refused = sum(1 for c in got["calls"] if c[0] in SUBAGENT_TOOLS and c[1] != UNLISTED_KIND and c[3] is True)
+    return bool(s.rec.get("side")) or got["subagent_calls"] > refused
+
+
+def early_answer(s: Session) -> bool:
+    """Whether the answer came from another result line than the last."""
+    return s.rec.get("answer_cycle") is not None and s.rec["answer_cycle"] < s.rec["cycles"]
+
+
 def arm_table(sessions: Sequence[Session], model: str) -> Record:
     """What the usable sessions of one arm did, in means and counts."""
     paid = [s.units for s in sessions if s.units is not None]
@@ -359,8 +412,9 @@ def arm_table(sessions: Sequence[Session], model: str) -> Record:
         "denied": _sum_of(sessions, "denied"), "pointers": _sum_of(sessions, "pointers"),
         "cold": {"nothing_read": sum(1 for n in cached if n == 0),
                  "under_half": sum(1 for n in cached if n < half / 2) if cached else 0, "median_read": half},
-        "helper": sum(1 for s, r in zip(sessions, received) if s.rec.get("side") or r["subagent_calls"]),
+        "helper": sum(1 for s in sessions if helped(s)),
         "cycles": sum(1 for s in sessions if (s.rec.get("cycles") or 0) > 1),
+        "early_answer": sum(1 for s in sessions if early_answer(s)),
         "unlisted": [[name, n] for name, n in sorted(unlisted.items())]}
 
 
@@ -398,11 +452,13 @@ def choice(sessions: Sequence[Session], draws: Draws) -> Record:
     """Which tools the agent picked in the arm `plugin`: counts, shares and their Wilson and bootstrap intervals."""
     questions = [s.qid for s in sessions]
 
-    def of(property_: Callable[[Record], bool]) -> Record:
-        flags = [bool(property_(s.rec["received"])) for s in sessions]
+    def share_of(flags: List[bool]) -> Record:
         share, interval = draws.mean([float(f) for f in flags], questions)
         return {"count": sum(flags), "share": share, "wilson": analyse.wilson(sum(flags), len(flags)),
                 "interval": interval}
+
+    def of(property_: Callable[[Record], bool]) -> Record:
+        return share_of([bool(property_(s.rec["received"])) for s in sessions])
     firsts = Counter(s.rec["received"]["first"]["tool"] for s in sessions if s.rec["received"]["first"])
     return {
         "sessions": len(sessions),
@@ -412,6 +468,7 @@ def choice(sessions: Sequence[Session], draws: Draws) -> Record:
         "any_plugin_call": of(lambda r: r["plugin_calls"] > 0), "any_plugin_read": of(lambda r: r["plugin_reads"] > 0),
         "tool_search": of(lambda r: r["tool_search"] > 0), "skill": of(lambda r: r["skill_plugin"] > 0),
         "no_read": of(lambda r: r["first"] is None),
+        "no_read_helper": share_of([s.rec["received"]["first"] is None and helped(s) for s in sessions]),
         "first_read_by_tool": [[tool, n] for tool, n in sorted(firsts.items(), key=lambda t: (-t[1], t[0]))]}
 
 
@@ -464,14 +521,33 @@ def _then_and_now(before: Record, by_arm: Dict[str, Dict[str, Session]], draws: 
     return out
 
 
+def _change(before: Record, by_arm: Dict[str, Dict[str, Session]], model: str, draws: Draws) -> Record:
+    """How far the paired difference, `nodes` minus `whole`, moved from the earlier run to today, over the questions
+    that have a cost in both arms of both runs, and the relative difference of either run on those questions."""
+    then = {row[0]: row[1:] for row in before["per_question"]}
+    both = [q for q in then if all(q in by_arm[a] and by_arm[a][q].units is not None for a in ARMS)]
+    old = {a: [then[q][i] for q in both] for i, a in enumerate(ARMS)}
+    now = {a: [by_arm[a][q].units for q in both] for a in ARMS}
+    first, last = ([n - w for n, w in zip(x["nodes"], x["whole"])] for x in (old, now))
+    mean, interval = draws.mean([b - a for a, b in zip(first, last)], both)
+    units = {"then": _mean(first), "now": _mean(last), "difference": mean, "interval": interval}
+    return {"questions": len(both), "units": units,
+            "cents": {k: [cents(n, model) for n in v] if isinstance(v, list) else cents(v, model)
+                      for k, v in units.items()},
+            "relative": {k: draws.ratio(x["nodes"], x["whole"], both)[0] for k, x in (("then", old), ("now", now))}}
+
+
 def compare(records: Dict[forecast.Key, Record], plan: Dict[str, Any], resamples: int, seed: int,
-            before: Optional[Record] = None) -> Record:
-    """Every measure of a plan's sessions; `before` is the record of `cc earlier` for the same plan."""
+            before: Optional[Record] = None, subset: Optional[Dict[str, Any]] = None) -> Record:
+    """Every measure of a plan's sessions, with a `subset` those of its questions (`within`); `before` is the record of
+    `cc earlier` for the same plan and subset."""
+    whole_plan, plan = plan, within(plan, subset)
     model, arms = plan["model"], [a for a in ARMS_2 if a in plan["arms"]]
     questions = study.plan_questions(plan)
     stratum_of = {s["qid"]: s["stratum"] for s in plan["sessions"]}
     draws = Draws({s["qid"]: s["doc_id"] for s in plan["sessions"]}, resamples, seed)
-    mine, foreign, missing = forecast.plan_records(records, plan)
+    mine, _, missing = forecast.plan_records(records, plan)
+    in_plan, foreign, _ = forecast.plan_records(records, whole_plan)
     good = {(r["qid"], r["arm"]): session(r, model) for r in mine if forecast.usable(r)}
     by_arm = {a: {q: good[(q, a)] for q in questions if (q, a) in good} for a in arms}
     complete = [q for q in questions if all(q in by_arm[a] for a in arms)]
@@ -492,7 +568,8 @@ def compare(records: Dict[forecast.Key, Record], plan: Dict[str, Any], resamples
 
     out = {
         "kind": plan["kind"], "dataset": plan["dataset"], "split": plan["split"], "model": model,
-        "profile": profile(model).name, "instructions": plans.variant(plan), "plan_sha256": plans.plan_hash(plan),
+        "profile": profile(model).name, "instructions": plans.variant(plan),
+        "plan_sha256": plans.plan_hash(whole_plan), **subset_keys(subset),
         "resamples": resamples, "seed": seed, "prices": review.prices(model),
         "agents": sorted({str(r.get("agent")) for r in mine}),
         "versions": sorted({r["version"] for r in mine if r.get("version") is not None}),
@@ -501,7 +578,8 @@ def compare(records: Dict[forecast.Key, Record], plan: Dict[str, Any], resamples
         "counts": {"questions": len(questions), "planned": len(plan["sessions"]), "found": len(mine),
                    "missing": missing, "foreign": foreign, "by_status": forecast.tally(mine),
                    "usable": {a: len(by_arm[a]) for a in arms}, "flags": _flags(mine, arms),
-                   "complete_sets": len(complete)},
+                   "complete_sets": len(complete),
+                   **({} if subset is None else {"outside_subset": len(in_plan) - len(mine)})},
         "cost_check": {a: cost_check(list(by_arm[a].values()), model) for a in arms},
         **of(questions),
         "arms_complete_sets": {a: arm_table([by_arm[a][q] for q in complete], model) for a in arms},
@@ -517,4 +595,6 @@ def compare(records: Dict[forecast.Key, Record], plan: Dict[str, Any], resamples
     if before is not None:
         out["earlier"] = {k: before[k] for k in ("all", "questions", "export_sha256")}
         out["earlier"]["then_and_now"] = _then_and_now(before, by_arm, draws)
+        if all(a in arms for a in ARMS):
+            out["earlier"]["change"] = _change(before, by_arm, model, draws)
     return out

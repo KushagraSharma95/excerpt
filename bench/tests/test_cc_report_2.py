@@ -22,7 +22,7 @@ FIELDS_1 = ["n", "agent", "qid", "arm", "stratum", "status", "flags", "calls", "
             "fallback", "tool_tokens", "f1_final", "f1_full", "has_final", "num_turns", "total_cost_usd", "usd",
             "wall_s", "units", "side", "whole_by_end", "reads", "manifest_sha256"]
 FIELDS_2 = ["protocol", "received", "denials", "init", "version", "lists_sha256", "plugin_sha256", "plan_sha256",
-            "cycles", "side_same", "side_prompt", "side_usd", "models", "log_end_hit"]
+            "cycles", "answer_cycle", "side_same", "side_prompt", "side_usd", "models", "log_end_hit"]
 SIDE = "claude-haiku-5-5-20261001"
 AGENT = {"use": "Agent", "input": {"prompt": "look"}, "result": "nothing", "side": SIDE}
 DENIED = {"use": "Write", "input": {"file_path": "$CWD/notes.md", "content": "x"}}
@@ -74,7 +74,7 @@ def test_the_new_fields_say_what_the_record_says(five):
         assert row["denials"] == r["denials"] == (1 if arm == "builtin" else 0)
         assert row["lists_sha256"] == lists_sha and row["version"] == "2.1.326"
         assert row["plugin_sha256"] == config_2(tmp_path).plugin_sha256
-        assert (row["cycles"], row["side_same"]) == (1, int(arm == "builtin"))
+        assert (row["cycles"], row["answer_cycle"], row["side_same"]) == (1, 1, int(arm == "builtin"))
         assert (row["side_prompt"] is not None) == (arm == "builtin")
         assert (row["log_end_hit"] is None) == (arm in FILE_ARMS)
         assert row["plan_sha256"] == plans.plan_hash(plan_2(library_split(1)))

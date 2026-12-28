@@ -177,7 +177,9 @@ def export_record_2(r: Dict[str, Any], agent: Optional[str], start: Dict[str, An
     of FILE_ARMS, and then `protocol`, the record's block `received` with
     shares to six digits, `denials`, `init` (`lists.names_sha256` of what the
     session showed), `version` (of the agent), `lists_sha256`,
-    `plugin_sha256`, `plan_sha256`, `cycles` (result lines), `side_same`
+    `plugin_sha256`, `plan_sha256`, `cycles` (result lines),
+    `answer_cycle` (the result line that the answer is from, counted from 1,
+    null when none has a text), `side_same`
     (helpers' calls on the session's model), `side_prompt` (the longest
     prompt of a helper's call in tokens, null without one), `side_usd`
     ([model, USD] per side call from its placeholder counts, null for a model
@@ -194,7 +196,8 @@ def export_record_2(r: Dict[str, Any], agent: Optional[str], start: Dict[str, An
         init=lists.names_sha256(lists.block(init)) if init else None,
         version=init.get("version") if init else None,
         lists_sha256=start.get("lists_sha256"), plugin_sha256=start.get("plugin_sha256"),
-        plan_sha256=start.get("plan_hash"), cycles=r.get("cycles"), side_same=r.get("side_same"),
+        plan_sha256=start.get("plan_hash"), cycles=r.get("cycles"),
+        answer_cycle=r.get("answer_cycle"), side_same=r.get("side_same"),
         side_prompt=max((c["input"] + c["write"] + c["read"] for c in r.get("side") or []), default=None),
         side_usd=[[x.get("model"), x.get("usd")] for x in (r.get("price") or {}).get("side") or []],
         models=r.get("totals"), log_end_hit=end.get("hit"))

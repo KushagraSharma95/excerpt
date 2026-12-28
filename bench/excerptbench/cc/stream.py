@@ -23,6 +23,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from . import score
 from .spec import (CALL_ALIASES, KNOWN_CALLS, PLUGIN_NAME, SERVER, TOLERATED_PLUGINS, TOLERATED_TOOLS, TOOL_NAMES,
                    UNLISTED, canonical)
 
@@ -578,8 +579,9 @@ class Expected:
     `cycles` is for the arms whose agent can start a helper in the
     background. When the helper is done, the agent goes on in the same
     process: with one more init line, perhaps more calls, and one more result
-    line. The parser then sums up over the result lines (`Parser._summed`) and
-    says when nothing is open any more (`Parser.unfinished`).
+    line. The parser then sums up over the result lines (`Parser._summed`),
+    takes the answer from the right one (`Parser._answered`) and says when
+    nothing is open any more (`Parser.unfinished`).
     """
 
     tools: Tuple[str, ...] = TOOL_NAMES + TOLERATED_TOOLS  # tools the init line may list
@@ -646,6 +648,7 @@ class Parsed:
     listed: Tuple[str, ...] = ()  # the tools of the last init line, as the agent named them
     cycles: int = 0  # the number of result lines
     side_same: int = 0  # the side calls that ran on the session's own model
+    answer_cycle: Optional[int] = None  # the result line that `answer_text` is from, counted from 1; None: from none
 
 
 @dataclass
@@ -693,6 +696,8 @@ class Parser:
         self.unparsed = 0
         self.result: Optional[Dict[str, Any]] = None
         self.result_text: Optional[str] = None
+        self._answer_cycle: Optional[int] = None  # the result line, counted from 1, whose text that is, unless empty
+        self._final = False  # that text holds a final answer line
         self.retries: List[Dict[str, Any]] = []
         self.rate_limits: List[Dict[str, Any]] = []
         self.tool_uses: List[Dict[str, Any]] = []
@@ -1149,8 +1154,7 @@ class Parser:
         if self.expected.cycles:
             self._results.append(self.result)
             self.result = self._summed()
-        if not self.expected.cycles or self.result_text is None or (text is not None and text.strip()):
-            self.result_text = text
+        self._answered(text)
         self._shape["result_keys"] = key_types(obj, False)
         self._usage_keys(obj.get("usage"))
         self._shape["model_usage_models"] = sorted(model_usage)
@@ -1162,6 +1166,21 @@ class Parser:
                 return Stop("model_changed", f"the result reports use of model {_shown(name)}, which is neither "
                             f"{self.model} nor a helper model of the configuration")
         return None
+
+    def _answered(self, text: Optional[str]) -> None:
+        """Take a result line's text as the answer, or keep the one before it.
+
+        In a stream of one cycle the last result line has the answer. With
+        several, the agent can answer first and then only take note of what
+        its helper reported, so the answer is the text of the last result line
+        that holds a final answer line (`score.final_answer`), and without
+        such a line the last text that is not empty.
+        """
+        there = text is not None and bool(text.strip())
+        final = there and score.final_answer(text) is not None
+        if self.expected.cycles and self.result_text is not None and not (final or there and not self._final):
+            return
+        self.result_text, self._final, self._answer_cycle = text, final, self.cycles if there else None
 
     def _summed(self) -> Dict[str, Any]:
         """One record for all result lines of a session with several cycles.
@@ -1251,6 +1270,7 @@ class Parser:
                       events=dict(self.events), unparsed=self.unparsed, side_calls=len(side_calls),
                       flags=sorted(flags), identity=identity, stop=self.stop, shape=shape,
                       result_texts=list(self.result_texts), listed=self._listed, cycles=self.cycles,
+                      answer_cycle=self._answer_cycle,
                       side_same=sum(1 for k in side if (self._calls[k].model or "").startswith(self.model)))
 
 
