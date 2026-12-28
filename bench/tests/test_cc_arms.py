@@ -224,6 +224,23 @@ def test_a_run_of_cc_2_needs_the_isolation_sources(name, isolation):
         arms.check_config(config(isolation=isolation), [name])
 
 
+def test_a_helper_model_needs_a_price():
+    """In a configuration of cc-2; one of cc-1 is loaded as before."""
+    agent = (sys.executable,)  # a file that is there; nothing is started
+    priced = config(claude_cmd=agent, helper_models=("claude-opus-5-5", "claude-sonnet-5-5-20261101"))
+    spec.validate(priced)
+    arms.check_config(priced, ALL)
+    for name in ("claude-other-1", "claude-", "claude-sonnet-5"):
+        words = re.escape(f"helper_models: '{name}' has no price profile")
+        for change in ({}, {"files_cwd": None}, {"plugin_dir": None}):
+            with pytest.raises(ConfigError, match=words):
+                spec.validate(config(claude_cmd=agent, helper_models=("claude-opus-5-5", name), **change))
+        plain = config(claude_cmd=agent, helper_models=(name,), files_cwd=None, plugin_dir=None)
+        spec.validate(plain)
+        with pytest.raises(ConfigError, match=words):  # a run of cc-2 checks it again, whatever the arms are
+            arms.check_config(plain, ["whole"])
+
+
 def test_directory_and_turn_limit_of_each_arm():
     cfg = config(max_turns=7, max_turns_files=15)
     assert {name: (arms.cwd(cfg, name), arms.max_turns(cfg, name)) for name in ALL} == {

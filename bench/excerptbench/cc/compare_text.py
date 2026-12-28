@@ -2,7 +2,8 @@
 
 The sentences follow the forms that `prereg/addendum-2.md` fixed before the
 first session: what a comparison of costs may be called depends on its
-interval alone, and every such sentence names its setting. No sentence says
+interval alone, and every such sentence names its setting. A plan without all
+five arms is a sample and is called one; a rehearsal is put in no words. No sentence says
 that anything is saved, confirmed or replicated, and there is no verdict.
 """
 from __future__ import annotations
@@ -12,7 +13,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import analyse, earlier, picks
 from .compare import SEQUENCES, CompareError, Record
-from .spec import PLUGIN_SHA256, PLUGIN_VERSION
+from .received import READ_WORDS
+from .spec import ARMS_2, PLUGIN_SHA256, PLUGIN_VERSION
 
 COMPARE_JSON = "compare.json"
 COMPARE_MD = "compare.md"
@@ -41,7 +43,10 @@ CHOICE = (("first_read_through_plugin", "First read by excerpt_search, excerpt_r
           ("any_plugin_call", "Any call of a plugin tool"), ("any_plugin_read", "Any read by a plugin tool"),
           ("tool_search", "ToolSearch called"), ("skill", "The plugin's skill used"),
           ("no_read", "No read at all"),
-          ("no_read_helper", "No read in the main loop, and a helper agent was started"))
+          ("no_read_helper", "No read in the main loop, and a helper agent was started (such a session may have read "
+                             "through its helper)"))
+REHEARSAL = "This is a rehearsal on train questions: it checks that the run works, and its numbers are no results."
+SAMPLE = "A sample shows a direction and is no test."
 
 fmt = analyse.fmt
 
@@ -82,6 +87,30 @@ def setting(d: Record, arms: Sequence[str]) -> str:
                               "one question per session"])
 
 
+def is_rehearsal(d: Record) -> bool:
+    return d["kind"] == "rehearsal"
+
+
+def is_sample(d: Record) -> bool:
+    """Whether the plan is a sample in the sense of the signed text: it does not have all five arms."""
+    return not is_rehearsal(d) and len(d["arms"]) < len(ARMS_2)
+
+
+def _where(d: Record) -> str:
+    """How a sentence about a cost begins: with what was run."""
+    n = d["counts"]["questions"]
+    if is_sample(d):
+        return f"In this sample of {n} questions"
+    return f"In this test, on the {n} questions of the subset," if "subset_sha256" in d else "In this test"
+
+
+def _no_difference(d: Record) -> str:
+    if is_sample(d):
+        return "The sample showed no difference in cost"
+    return f"{_where(d)} no difference in cost was shown" if "subset_sha256" in d else \
+        "The test showed no difference in cost"
+
+
 def sentence(c: Record, d: Record) -> str:
     """What the signed text allows to be said of a comparison of costs, with its setting."""
     if not c["pairs"]:
@@ -89,11 +118,11 @@ def sentence(c: Record, d: Record) -> str:
     if c["reading"] is None:
         return "There are too few documents for an interval, so nothing is said about the cost."
     if c["reading"] == "no_difference_shown":
-        said = f"The test showed no difference in cost; the interval was {_side(c['interval'][0])} to " \
+        said = f"{_no_difference(d)}; the interval was {_side(c['interval'][0])} to " \
                f"{_side(c['interval'][1])}"
     else:
         low, high = sorted(map(abs, c["interval"]))
-        said = f"In this test {SUBJECT[c['x']]} cost {_percent(c['relative'])} " \
+        said = f"{_where(d)} {SUBJECT[c['x']]} cost {_percent(c['relative'])} " \
                f"{'less' if c['reading'] == 'cheaper' else 'more'} than {OBJECT[c['y']]} (interval {_percent(low)} " \
                f"to {_percent(high)})"
     return f"{said}. Setting: {setting(d, (c['x'], c['y']))}."
@@ -182,7 +211,8 @@ def _said_choice(b: Record) -> str:
 # ---------------------------------------------------------------- the report
 
 def _opening(d: Record) -> List[str]:
-    lines = [f"# The plugin as installed: {model_name(d['model'])}", "", *earlier.subset_line(d),
+    what = "Rehearsal. " if is_rehearsal(d) else "Sample. " if is_sample(d) else ""
+    lines = [f"# {what}The plugin as installed: {model_name(d['model'])}", "", *earlier.subset_line(d),
              "This analysis was added after the study's results were known. It has no bar and gives no verdict. What "
              "it computes and how its results may be put in words was fixed in prereg/addendum-2.md, signed before "
              "the first session.", ""]
@@ -226,8 +256,13 @@ def _counts(d: Record) -> List[str]:
                [[name] + [check[a][key] for a in arms] for key, name in (
                    ("remainder", "whose totals hold more than the main loop's calls"),
                    ("usage_short", "whose totals hold less (flag usage_short)"),
+                   ("no_totals", "priced from the main loop's calls alone: the result line had no totals"),
                    ("unpriced", "with a model without a list price: no cost"),
-                   ("over_tier", "with a helper's prompt above the size where the list price rises"))]
+                   ("over_tier", "with a helper's prompt above the size where the list price of its model rises"),
+                   ("model_suffix", "whose totals name the model with a suffix (flag model_suffix)"),
+                   ("totals_order", "whose largest totals were not in the last result line (flag totals_order)"),
+                   ("cycle_open", "that ended with a cycle still open (flag cycle_open)"),
+                   ("task_open", "that ended with a background task still open (flag task_open)"))]
                + [["Largest gap to the agent's own cost, USD"] + [fmt(check[a]["largest_usd_difference"], 6)
                                                                   for a in arms]]) + \
         ["A helper's calls that only the totals show can be priced but not counted, so they are missing from the "
@@ -313,8 +348,8 @@ def _earlier(d: Record) -> List[str]:
     lines = ["## The earlier run on the same questions", "",
              f"{e['questions']['compared']} of the plan's questions have both sessions of the study's two arms in "
              "the earlier run. Those sessions ran before this test was designed. Whether a session had the whole "
-             "file by its end is taken from the tool server's log there and from the text of the results in this "
-             "test.", "", "Sections against whole file, then:", ""] + earlier.table(then) + [""]
+             "file by its end is taken from the tool server's log there and from the text of the results today.", "",
+             earlier.stated(e), "", "Sections against whole file, then:", ""] + earlier.table(then) + [""]
     if now is not None:
         lines += ["Sections against whole file, today:", ""] + earlier.table(now) + [""]
         rows = [[HEAD[a], t["questions"], fmt(t["then"], 1), fmt(t["now"], 1), _plus(t["difference"], 1),
@@ -325,21 +360,26 @@ def _earlier(d: Record) -> List[str]:
     return lines
 
 
+def _words(d: Record) -> List[str]:
+    """The section "In words": a sentence per named comparison, and B's count."""
+    b = [f"- **B. How often does the agent read through the plugin?** {_said_choice(d['choice'])}"] \
+        if "choice" in d else []
+    lines = ["## In words", ""]
+    for name, c in d["comparisons"].items():
+        lines += [f"- **{name}. {QUESTION[name]}** {sentence(c, d)}"] + (b if name == "A" else [])
+    lines += [] if "A" in d["comparisons"] else b
+    return lines + ["", *([SAMPLE, ""] if is_sample(d) else []),
+                    "The plan makes no claim about the quality of answers, whatever the scores show. They are in the "
+                    "tables, their differences with intervals.", ""]
+
+
 def markdown(d: Record) -> str:
     """The report, from the rounded data of `compare.json` alone."""
-    lines = _opening(d)
-    lines += ["## In words", ""]
-    for name, c in d["comparisons"].items():
-        lines += [f"- **{name}. {QUESTION[name]}** {sentence(c, d)}"]
-        if name == "A":
-            lines += [f"- **B. How often does the agent read through the plugin?** {_said_choice(d['choice'])}"]
-    if "A" not in d["comparisons"] and "choice" in d:
-        lines += [f"- **B. How often does the agent read through the plugin?** {_said_choice(d['choice'])}"]
-    lines += ["", "The plan makes no claim about the quality of answers, whatever the scores show. They are in the "
-                  "tables, their differences with intervals.", ""]
-    lines += _counts(d)
+    lines = _opening(d) + ([REHEARSAL, ""] if is_rehearsal(d) else _words(d)) + _counts(d)
     lines += ["## The arms", "", "Over each arm's own usable sessions:", ""] + \
-        _table([""] + [HEAD[a] for a in d["arms"]], _arm_rows(d["arms"]))
+        _table([""] + [HEAD[a] for a in d["arms"]], _arm_rows(d["arms"])) + \
+        [f"A read is a result, no error, with a line of the file of {READ_WORDS} words or more. A session without a "
+         "read holds no evidence, neither at its first read nor by the end.", ""]
     if len(d["arms"]) > 1:
         lines += [f"Over the {d['counts']['complete_sets']} questions with a usable session in every arm:", ""] + \
             _table([""] + [HEAD[a] for a in d["arms"]], _arm_rows(d["arms_complete_sets"]))
@@ -350,7 +390,9 @@ def markdown(d: Record) -> str:
     if "choice" in d:
         lines += ["## B: which tool the agent picked", "", _said_choice(d["choice"]), ""] + \
             _table(["In the arm with the plugin", "Sessions", "Share", "Wilson interval", "Interval over documents"],
-                   _choice_rows(d["choice"])) + [f"First reads by tool: {_by_tool(d['choice'])}.", ""]
+                   _choice_rows(d["choice"])) + [
+                "A helper may also read in a session whose main loop reads later; those sessions are in \"Sessions "
+                "with a helper agent\" above.", "", f"First reads by tool: {_by_tool(d['choice'])}.", ""]
     lines += _groups(d)
     if "split_by_first_read" in d:
         lines += _split(d)

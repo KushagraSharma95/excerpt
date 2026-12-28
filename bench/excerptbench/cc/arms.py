@@ -30,7 +30,7 @@ from ..files import InputError
 from . import command, strictjson, stream
 from .command import CommandError
 from .spec import (ARMS_2, FAMILY, FILE_ARMS, INSTRUCTIONS, PLUGIN_NAME, PLUGIN_SERVER, PLUGIN_SHA256,
-                   PLUGIN_TOOL_NAMES, PLUGIN_VERSION, SERVER, TOOL_NAMES, Config, ConfigError)
+                   PLUGIN_TOOL_NAMES, PLUGIN_VERSION, SERVER, TOOL_NAMES, Config, ConfigError, check_helpers)
 
 DEFAULT_FAMILY = "default"  # the arms that run the agent as it comes: built-in tools, tool search, result limits
 # Study settings that the arms of DEFAULT_FAMILY go without, so that the agent's own defaults apply.
@@ -107,10 +107,11 @@ def _need(config: Config, arm: Arm, field: str) -> str:
 
 
 def check_config(config: Config, names: Sequence[str]) -> None:
-    """ConfigError unless a run of these arms can start from the configuration: isolation `sources`, `files_cwd` for
-    an arm of FILE_ARMS and `plugin_dir` for an arm that loads the plugin."""
+    """ConfigError unless a run of these arms can start from the configuration: isolation `sources`, a list price for
+    every helper model, `files_cwd` for an arm of FILE_ARMS and `plugin_dir` for an arm that loads the plugin."""
     if config.isolation != "sources":
         raise ConfigError(f"a run of protocol cc-2 needs isolation 'sources', not {config.isolation!r}")
+    check_helpers(config)
     for arm in map(get, names):
         if arm.real_file:
             _need(config, arm, "files_cwd")

@@ -5,15 +5,15 @@ the study's results were known, and `prereg/addendum-2.md`, signed before its
 first session, says what is computed and how it may be put in words.
 
 A session is usable when its status is one of `runner.FINAL`. Its cost is
-`cost.cost`: its main loop's calls, and what the totals of the last result
-line hold beyond them, all in units of the plan's model (a unit is the price
+`cost.cost`: its main loop's calls, and what the totals of its result line
+hold beyond them, all in units of the plan's model (a unit is the price
 of one uncached input token). A session that used a model without a list
 price has no cost: it is counted, stays in the tables, and is in no
-comparison. Its calls are those of the main loop and those of a helper on the
+comparison of cost. Its calls are those of the main loop and those of a helper on the
 session's own model (`side_same`).
 
 A comparison of two arms, X against Y, uses the questions whose two sessions
-are both usable and have a cost. Every difference is X minus Y, and the
+are both usable; that of their costs needs a cost of both as well. Every difference is X minus Y, and the
 relative difference of the costs is `picks.ratio`: the sum over X by the sum
 over Y, minus 1, so that a number below 0 says that X cost less. `reading` is
 `cheaper` when the whole interval of the relative difference is below 0,
@@ -27,8 +27,8 @@ Every interval is a percentile bootstrap (95%) that draws the plan's documents
 when there are fewer than two documents to draw from.
 
 What a tool result held of the file is judged on its text in every arm
-(`received`); a session without a read did not hold the evidence at its first
-read. In the arms `whole` and `nodes` the study's tool server keeps its own
+(`received`); a session without a read held no evidence, neither at its first
+read nor by its end. In the arms `whole` and `nodes` the study's tool server keeps its own
 log, and `agreement` says how often the two ways agree. A helper's report to
 the main loop is not among the tool results and is not judged.
 
@@ -46,7 +46,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .. import stats
 from ..files import InputError
-from . import analyse, forecast, picks, review, study
+from . import analyse, forecast, picks, review, stream, study
 from . import cost as costs
 from . import plan as plans
 from .received import CALL_FIELDS, UNLISTED_KIND
@@ -63,11 +63,19 @@ MEASURES = ("calls", "seconds", "first_hit", "end_hit", "whole_by_end", "f1")
 
 _NAME = re.compile(r"[A-Za-z0-9_\[\]-]{1,128}")
 _MODEL = re.compile(r"[A-Za-z0-9_.\[\]-]{1,128}")
-_VERSION = re.compile(r"[0-9A-Za-z.+-]{1,40}")
+_VERSION = re.compile(r"[0-9A-Za-z.+-]{1,40}|" + re.escape(stream.WITHHELD))  # as `stream.safe_name` writes one
 _COUNTS = ("plugin_calls", "plugin_reads", "tool_search", "skill_plugin", "denied", "pointers", "subagent_calls",
            "side_calls")
-_COUNT_KEYS = ("denials", "cycles", "side_same", "side_prompt")
+_COUNT_KEYS = ("denials", "cycles", "side_same", "side_prompt", "spawned")
 _SHA_KEYS = ("plan_sha256", "lists_sha256", "plugin_sha256", "init")
+
+# The keys that must be there, null or not. `answer_cycle`, `spawned` and `side_prompts` came later: a line without
+# them is read.
+_LINE_KEYS = ("agent", "qid", "arm", "stratum", "status", "flags", "calls", "first_read", "f1_final", "has_final",
+              "num_turns", "total_cost_usd", "wall_s", "units", "side", "whole_by_end", "received", "version",
+              "models", "log_end_hit", "denials", "cycles", "side_same", "side_prompt") + _SHA_KEYS
+# Flags of the parser that say how a session's costs came about (`cost_check`).
+COST_FLAGS = ("model_suffix", "totals_order", "cycle_open", "task_open")
 
 Record = Dict[str, Any]
 
@@ -90,16 +98,34 @@ def _judged(value: Any) -> bool:
     return value is None or (isinstance(value, dict) and _bool(value.get("hit")))
 
 
+def absent(obj: Record, keys: Sequence[str], at: str = "") -> Optional[str]:
+    """What to say of the first of `keys` that an object does not have, or None; `at` is the way to the object."""
+    return next((f"the key {at}{k} is absent" for k in keys if k not in obj), None)
+
+
+def _judgement_absent(part: Any, at: str) -> Optional[str]:
+    """`absent` for the `hit` of a judgement that is there."""
+    judged = part.get("judgement") if isinstance(part, dict) else None
+    return absent(judged, ("hit",), f"{at}.judgement.") if isinstance(judged, dict) else None
+
+
 def _received_problem(got: Any) -> Optional[str]:
     """What is wrong with the field `received` of an export line, or None: every part that is read here."""
     if not isinstance(got, dict):
         return "received must be an object"
+    first, end = got.get("first"), got.get("end")
+    lacks = absent(got, ("calls", "first", "end") + _COUNTS, "received.") \
+        or (absent(first, ("tool", "kind", "share", "judgement"), "received.first.")
+            if isinstance(first, dict) else None) \
+        or (absent(end, ("share", "whole", "judgement"), "received.end.") if isinstance(end, dict) else None) \
+        or _judgement_absent(first, "received.first") or _judgement_absent(end, "received.end")
+    if lacks:
+        return lacks
     calls = got.get("calls")
     if not isinstance(calls, list) or not all(
             isinstance(c, list) and len(c) == len(CALL_FIELDS) and all(isinstance(t, str) and _NAME.fullmatch(t)
                                                                        for t in c[:2]) for c in calls):
         return f"received.calls must be a list of {list(CALL_FIELDS)} with plain names"
-    first, end = got.get("first"), got.get("end")
     if first is not None and not (isinstance(first, dict) and all(
             isinstance(first.get(k), str) and _NAME.fullmatch(first[k]) for k in ("tool", "kind"))
             and _share(first.get("share")) and _judged(first.get("judgement"))):
@@ -118,15 +144,31 @@ def _models_problem(rows: Any) -> Optional[str]:
         return None
     if not isinstance(rows, list) or not all(
             isinstance(r, list) and len(r) == 2 + len(costs.KINDS) and isinstance(r[0], str)
-            and _MODEL.fullmatch(r[0]) and all(forecast._is_count(n) for n in r[1:-1])
+            and _MODEL.fullmatch(r[0]) and _counts_ok(r[1:-1])
             and (r[-1] is None or forecast._number(r[-1])) for r in rows):
         return f"models must be null or a list of [name, {', '.join(costs.KINDS)}, usd]"
     return None
 
 
+def _counts_ok(counts: List[Any]) -> bool:
+    """Whether the counts of a model are counts; one of the two lifetimes may be null (`costs.totals`)."""
+    write = counts[1:3]
+    return all(forecast._is_count(n) for i, n in enumerate(counts) if n is not None or i not in (1, 2)) \
+        and write != [None, None]
+
+
+def _side_prompts_ok(rows: Any) -> bool:
+    return rows is None or (isinstance(rows, list) and all(
+        isinstance(r, list) and len(r) == 2 and forecast._is_count(r[1])
+        and (r[0] is None or isinstance(r[0], str) and _MODEL.fullmatch(r[0])) for r in rows))
+
+
 def line_problem(rec: Record) -> Optional[str]:
-    """What is wrong with an export line of protocol cc-2, or None: the fields it shares with cc-1 as
-    `forecast.read_exports` checks them there, and every new field that is read here."""
+    """What is wrong with an export line of protocol cc-2, or None: a key of _LINE_KEYS that is not there, the fields
+    it shares with cc-1 as `forecast.read_exports` checks them there, and every new field that is read here."""
+    lacks = absent(rec, _LINE_KEYS)
+    if lacks:
+        return lacks
     if rec.get("arm") not in ARMS_2:
         return f"arm must be one of {list(ARMS_2)}"
     shared = dict(rec, arm=ARMS[0])
@@ -142,6 +184,8 @@ def line_problem(rec: Record) -> Optional[str]:
     for key in _COUNT_KEYS:
         if rec.get(key) is not None and not forecast._is_count(rec[key]):
             return f"{key} must be null or a count"
+    if not _side_prompts_ok(rec.get("side_prompts")):
+        return "side_prompts must be null or a list of [model, tokens]"
     for key in _SHA_KEYS:
         if rec.get(key) is not None and not (isinstance(rec[key], str) and forecast._SHA256.fullmatch(rec[key])):
             return f"{key} must be null or a SHA-256"
@@ -314,11 +358,22 @@ def paired(x: Dict[str, Session], y: Dict[str, Session], name: str, questions: S
             "difference": mean, "interval": interval}
 
 
+def _pairs(x: Dict[str, Session], y: Dict[str, Session], questions: Sequence[str]) -> List[str]:
+    """The questions with a usable session in both arms."""
+    return [q for q in questions if q in x and q in y]
+
+
+def _paid_pairs(x: Dict[str, Session], y: Dict[str, Session], questions: Sequence[str]) -> List[str]:
+    """Those of them whose two sessions have a cost."""
+    return [q for q in _pairs(x, y, questions) if x[q].units is not None and y[q].units is not None]
+
+
 def comparison(x_arm: str, y_arm: str, by_arm: Dict[str, Dict[str, Session]], questions: Sequence[str], model: str,
                draws: Draws, measures: Sequence[str] = MEASURES) -> Record:
-    """X against Y over the questions whose two sessions are both there and have a cost."""
+    """X against Y over the questions whose two sessions are both there. Its own fields, `pairs` and `documents` among
+    them, are those of the costs, over the questions with a cost in both; every measure has its own pairs."""
     x, y = by_arm[x_arm], by_arm[y_arm]
-    pairs = [q for q in questions if q in x and q in y and x[q].units is not None and y[q].units is not None]
+    both, pairs = _pairs(x, y, questions), _paid_pairs(x, y, questions)
     paid_x, paid_y = [x[q].units for q in pairs], [y[q].units for q in pairs]
     units, interval = draws.mean([a - b for a, b in zip(paid_x, paid_y)], pairs)
     return {
@@ -329,7 +384,7 @@ def comparison(x_arm: str, y_arm: str, by_arm: Dict[str, Dict[str, Session]], qu
                        "cents_interval": interval and [cents(v, model) for v in interval]},
         "x_cheaper": sum(1 for a, b in zip(paid_x, paid_y) if a < b),
         "ties": sum(1 for a, b in zip(paid_x, paid_y) if a == b),
-        **{name: paired(x, y, name, pairs, draws) for name in measures}}
+        **{name: paired(x, y, name, both, draws) for name in measures}}
 
 
 def started_cold(s: Session, model: str) -> Fraction:
@@ -341,17 +396,17 @@ def hour_writes(s: Session, model: str) -> Fraction:
     """A session's cost with every cache write at the one-hour price."""
     def moved(counts: Sequence[int]) -> List[int]:
         given, five, hour, read_, output = counts
-        return [given, 0, five + hour, read_, output]
+        return [given, 0, (five or 0) + (hour or 0), read_, output]
     rows = s.rec.get("models")
     return costs.cost([moved(c) for c in s.rec["calls"]],
-                      None if rows is None else [[r[0], *moved(r[1:-1]), r[-1]] for r in rows], model).units
+                      rows and [[r[0], *moved(r[1:-1]), r[-1]] for r in rows], model).units
 
 
 def repriced(x_arm: str, y_arm: str, by_arm: Dict[str, Dict[str, Session]], questions: Sequence[str], model: str,
              draws: Draws) -> Record:
     """The relative difference of a comparison with every session priced in two other ways."""
     x, y = by_arm[x_arm], by_arm[y_arm]
-    pairs = [q for q in questions if q in x and q in y and x[q].units is not None and y[q].units is not None]
+    pairs = _paid_pairs(x, y, questions)
 
     def one(price: Callable[[Session, str], Fraction]) -> Record:
         paid_x, paid_y = ([float(price(arm[q], model)) for q in pairs] for arm in (x, y))
@@ -418,21 +473,33 @@ def arm_table(sessions: Sequence[Session], model: str) -> Record:
         "unlisted": [[name, n] for name, n in sorted(unlisted.items())]}
 
 
+def over_tier(s: Session, model: str) -> bool:
+    """Whether a helper's prompt was over the size where the list price of the helper's own model rises. A line
+    without `side_prompts` tells only the longest prompt, which is then taken as one of the session's model."""
+    prompts = s.rec.get("side_prompts")
+    if prompts is None:
+        prompts = [[model, s.rec["side_prompt"]]]
+    return any(costs.over_tier(n, name) for name, n in prompts)
+
+
 def cost_check(sessions: Sequence[Session], model: str) -> Record:
     """How the costs of an arm's usable sessions came about: how many have more than their main loop's calls
-    (`remainder`), totals below those calls (`usage_short`), a model without a price, or a helper's prompt so long
-    that the model's list price is higher than the one used (`over_tier`); and the largest difference in USD
-    between the agent's own cost and the price of its totals, over the sessions that have both."""
+    (`remainder`), totals below those calls (`usage_short`), no totals at all (`no_totals`), a model without a price,
+    a helper's prompt so long that the list price of its own model is higher than the one used (`over_tier`), or one
+    of COST_FLAGS; and the largest difference in USD between the agent's own cost and the price of its totals, over
+    the sessions that have both."""
     differences = []
     for s in sessions:
-        ours, theirs = None if s.rec.get("models") is None else costs.totals_usd(s.rec["models"]), \
+        ours, theirs = None if not s.rec["models"] else costs.totals_usd(s.rec["models"]), \
             s.rec.get("total_cost_usd")
         if ours is not None and theirs is not None:
             differences.append(abs(theirs - float(ours)))
     return {"remainder": sum(1 for s in sessions if s.cost.extra),
             "usage_short": sum(1 for s in sessions if s.cost.short),
             "unpriced": sum(1 for s in sessions if s.cost.unpriced),
-            "over_tier": sum(1 for s in sessions if costs.over_tier(s.rec.get("side_prompt"), model)),
+            "no_totals": sum(1 for s in sessions if not s.rec["models"]),
+            "over_tier": sum(1 for s in sessions if over_tier(s, model)),
+            **{flag: sum(1 for s in sessions if flag in s.rec["flags"]) for flag in COST_FLAGS},
             "compared": len(differences), "largest_usd_difference": max(differences, default=None)}
 
 
@@ -593,7 +660,7 @@ def compare(records: Dict[forecast.Key, Record], plan: Dict[str, Any], resamples
     if any(a in arms for a in ARMS):
         out["agreement"] = {a: agreement(list(by_arm[a].values())) for a in ARMS if a in arms}
     if before is not None:
-        out["earlier"] = {k: before[k] for k in ("all", "questions", "export_sha256")}
+        out["earlier"] = {k: before[k] for k in ("all", "questions", "export_sha256", "ran_on", "resamples", "seed")}
         out["earlier"]["then_and_now"] = _then_and_now(before, by_arm, draws)
         if all(a in arms for a in ARMS):
             out["earlier"]["change"] = _change(before, by_arm, model, draws)

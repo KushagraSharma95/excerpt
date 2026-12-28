@@ -22,9 +22,9 @@ def helper(**more):
     return {"use": "Agent", "input": {"prompt": "read the zanzibar file"}, "helper": more}
 
 
-def played(tmp_path, *steps, arm="builtin", **kw):
+def played(tmp_path, *steps, arm="builtin", scenario=None, **kw):
     """One session of an arm that plays these steps and answers: (its record, its raw stream, the exit code)."""
-    scenario = {"sessions": {f"{arm} {doc_path()}": {"steps": [*steps, ANSWER]}}}
+    scenario = {"sessions": {f"{arm} {doc_path()}": dict(scenario or {}, steps=[*steps, ANSWER])}}
     code, run_dir = run_2(tmp_path, scenario, [arm], **kw)
     r = sessions(run_dir)[-1]
     raw = run_dir / "sessions" / f"{r['n']}-{arm}-a1" / "stream.jsonl"
@@ -98,6 +98,15 @@ def test_the_record_of_a_session_with_a_helper(tmp_path, arm, name):
     assert r["price"]["usd"] == pytest.approx(float(whole.units) * 0.10 / 1e6, rel=1e-12)
 
 
+def test_a_session_whose_model_has_a_suffix_has_a_price(tmp_path):
+    """The tester's case: the totals name the model as `claude-haiku-5-5[1m]`."""
+    r, _, code = played(tmp_path, READ, scenario={"model_override": MODEL + "[1m]"})
+    (row,) = map(json.loads, report.export_lines(tmp_path / "run"))
+    assert code == 0 and row["flags"] == ["model_suffix"] and [m[0] for m in row["models"]] == [MODEL]
+    whole = cost.cost(row["calls"], row["models"], MODEL)
+    assert not (whole.unpriced or whole.short or whole.extra) and float(whole.units) == row["units"] > 0
+
+
 def test_no_text_of_a_helper_reaches_a_record_or_an_export(tmp_path):
     said = []
     for i, name in enumerate(sorted(SHAPES)):
@@ -146,6 +155,27 @@ def answered(*texts, cycles=True):
         p.feed(json.dumps(line if text is None else dict(line, result=text)))
     got = p.finish()
     return got.answer_text, got.answer_cycle
+
+
+def test_what_a_session_of_several_cycles_adds_up():
+    """An error in an earlier cycle is the session's; every number of `usage` is of one cycle, nested ones too."""
+    p = Parser(MODEL, expected=Expected(tools=("Read",), own_tools=("Read",), servers=(), own_server=None, plugins=(),
+                                        from_lists=True, stop_unlisted=False, cycles=True))
+    p.feed(json.dumps(init_obj(tools=["Read"], mcp_servers=[], plugins=[])))
+    usages = ({"input_tokens": 3, "output_tokens": 50, "cache_creation": {"ephemeral_5m_input_tokens": 7}},
+              {"input_tokens": 4, "cache_read_input_tokens": 900,
+               "cache_creation": {"ephemeral_5m_input_tokens": 20, "ephemeral_1h_input_tokens": 1}},
+              {"output_tokens": 600, "cache_creation": {"ephemeral_1h_input_tokens": 5}})
+    ends = (("success", False, "end_turn"), ("error_during_execution", True, None), ("success", False, "end_turn"))
+    for used, (subtype, bad, reason) in zip(usages, ends):
+        assert p.feed(json.dumps({"type": "result", "subtype": subtype, "is_error": bad, "stop_reason": reason,
+                                  "num_turns": 1, "total_cost_usd": 0.1, "usage": used, "modelUsage": {MODEL: {}},
+                                  "permission_denials": [], "errors": ["x"] if bad else []})) is None
+    got = p.finish().result
+    assert got["usage"] == {"input_tokens": 7, "output_tokens": 650, "cache_read_input_tokens": 900,
+                            "cache_creation": {"ephemeral_5m_input_tokens": 27, "ephemeral_1h_input_tokens": 6}}
+    assert (got["subtype"], got["is_error"], got["stop_reason"], got["errors"], got["num_turns"]) == \
+        ("error_during_execution", True, None, 1, 3)
 
 
 def test_the_answer_is_the_last_one_with_a_final_line():
@@ -272,7 +302,9 @@ def test_totals_below_the_calls_count_as_nothing_and_are_noted():
     rows = [[SONNET, 6, 0, 1100, 11000, 160, None]]  # 100 writes too few, 10 output tokens more
     got = cost.cost(CALLS, rows, SONNET)
     assert got.rest == 50 and got.short and got.extra
-    assert cost.cost(CALLS, [], SONNET) == cost.Cost(MAIN, Fraction(0), False, True, False)
+    # without totals of any model there is nothing to hold less: the calls alone, as with no result line
+    assert cost.cost(CALLS, [], SONNET) == cost.cost(CALLS, None, SONNET) == \
+        cost.Cost(MAIN, Fraction(0), False, False, False)
 
 
 def test_a_model_without_a_price():
@@ -288,9 +320,33 @@ def test_the_lifetime_of_a_write():
                    "costUSD": 0.5},
              "a": {"cacheCreationInputTokens": 10, "cacheCreationEphemeral5mInputTokens": 4,
                    "cacheCreationEphemeral1hInputTokens": 5, "inputTokens": -1, "outputTokens": True}}
-    assert cost.totals(usage, "1h") == [["a", 0, 4, 6, 0, 0, None], ["b", 1, 0, 10, 3, 2, 0.5]]
+    # a: one of ten writes has no lifetime, b: none has one; then all ten are one number, the other lifetime null
+    assert cost.totals(usage, "1h") == [["a", 0, None, 10, 0, 0, None], ["b", 1, None, 10, 3, 2, 0.5]]
     assert cost.totals(usage, "5m") == cost.totals(usage, "default") == \
-        [["a", 0, 5, 5, 0, 0, None], ["b", 1, 10, 0, 3, 2, 0.5]]
+        [["a", 0, 10, None, 0, 0, None], ["b", 1, 10, None, 3, 2, 0.5]]
+    usage["a"]["cacheCreationEphemeral5mInputTokens"] = 5
+    assert cost.totals(usage, "5m")[0] == ["a", 0, 5, 5, 0, 0, None]
+
+
+def test_writes_without_a_split_are_paid_once():
+    """The main loop wrote 1200 tokens for an hour; the totals hold 1500 writes and do not say for how long."""
+    usage = {SONNET: {"inputTokens": 6, "outputTokens": 150, "cacheReadInputTokens": 11000,
+                      "cacheCreationInputTokens": 1500}}
+    w5, w1 = Fraction(5, 4), 2
+    for ttl, price in (("5m", w5), ("default", w5), ("1h", w1)):
+        got = cost.cost(CALLS, cost.totals(usage, ttl), SONNET)
+        assert got.main == MAIN and got.rest == 300 * price and not got.short and got.extra
+        assert cost.totals_usd(cost.totals(usage, ttl)) == \
+            (6 + 1500 * price + Fraction(1, 20) * 11000 + 5 * 150) * 2 / 10 ** 6
+    usage[SONNET]["cacheCreationInputTokens"] = 1200  # nothing was written but by the main loop
+    for ttl in ("5m", "1h"):
+        assert cost.cost(CALLS, cost.totals(usage, ttl), SONNET) == cost.Cost(MAIN, Fraction(0), False, False, False)
+    usage[SONNET]["cacheCreationInputTokens"] = 1100
+    got = cost.cost(CALLS, cost.totals(usage, "5m"), SONNET)
+    assert got.rest == 0 and got.short
+    # and priced at the one-hour price throughout, the remainder is still the same 300 writes
+    rows = [[SONNET, 6, 1500, None, 11000, 150, None]]
+    assert cost.remainders(CALLS, rows, SONNET) == ({SONNET: [0, 300, 0, 0, 0]}, False)
 
 
 def test_a_remainder_is_not_priced_by_haikus_tier():
@@ -298,7 +354,7 @@ def test_a_remainder_is_not_priced_by_haikus_tier():
     rows = [[MODEL, 0, 0, 0, 10 ** 6, 0, None]]
     assert cost.cost([], rows, MODEL).rest == 10 ** 5
     assert [cost.over_tier(n, MODEL) for n in (None, 100000, 100001)] == [False, False, True]
-    assert not cost.over_tier(10 ** 6, SONNET)
+    assert not cost.over_tier(10 ** 6, SONNET) and not cost.over_tier(10 ** 6, "claude-mystery-9")
 
 
 def test_the_spending_ceiling_counts_what_a_helper_really_used(tmp_path):
@@ -310,11 +366,16 @@ def test_the_spending_ceiling_counts_what_a_helper_really_used(tmp_path):
 
 
 def test_the_export_of_a_session_with_a_helper(tmp_path):
-    r, _, _ = played(tmp_path, helper(model=MODEL + "-20261001"))
+    r, lines, _ = played(tmp_path, helper(model=MODEL + "-20261001"))
     (row,) = map(json.loads, report.export_lines(tmp_path / "run"))
-    assert (row["cycles"], row["side_same"], row["side"], row["side_prompt"]) == (3, 2, 2, 5303)
-    assert row["models"] == r["totals"] and [m[0] for m in row["models"]] == [MODEL, MODEL + "-20261001"]
-    assert row["models"][1][1:6] == [6, 5300, 0, 5000, 65]
+    assert (row["cycles"], row["side_same"], row["side"], row["side_prompt"], row["spawned"]) == (3, 2, 2, 5303, 1)
+    assert row["side_prompts"] == [[MODEL + "-20261001", 5303]] and "model_suffix" in row["flags"]
+    given = lines[-1]["modelUsage"]  # the helper's id has a date: its counts are stored with the session's own
+    assert row["models"] == r["totals"] and [m[0] for m in row["models"]] == [MODEL] and len(given) == 2
+    assert row["models"][0][1:6] == [sum(m[k] for m in given.values()) for k in (
+        "inputTokens", "cacheCreationEphemeral5mInputTokens", "cacheCreationEphemeral1hInputTokens",
+        "cacheReadInputTokens", "outputTokens")]
+    assert given[MODEL + "-20261001"]["outputTokens"] == 65
     assert row["units"] == r["price"]["units"] and row["usd"] == round(r["price"]["usd"], 8)
 
 

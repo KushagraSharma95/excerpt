@@ -226,6 +226,8 @@ def _parser() -> argparse.ArgumentParser:
                                        "and earlier.md")
     s.add_argument("--plan", type=Path, required=True, help="the cc-2 plan")
     s.add_argument("--export", type=Path, nargs="+", required=True, metavar="FILE", help="exports of the cc-1 run")
+    s.add_argument("--ran-on", required=True, metavar="YYYY-MM-DD",
+                   help="the day of the earlier run, which no export line tells; the record states it")
     s.add_argument("--out", type=Path, required=True, metavar="DIR")
     s.add_argument("--subset", type=Path, default=None, metavar="PLAN",
                    help="only the questions that this plan holds too; a plan of either protocol")
@@ -686,8 +688,13 @@ def _compare(args: argparse.Namespace) -> int:
          f"{counts['complete_sets']} of {counts['questions']}")
     if result["agents"] != ["claude"]:
         _say("sessions of the stand-in agent: no model was called, and nothing below says anything about the plugin")
+    if compare_text.is_rehearsal(result):
+        _say(compare_text.REHEARSAL)
+        return 0
     for name, c in analyse.rounded(result["comparisons"]).items():
         _say(f"{name}: {compare_text.sentence(c, result)}")
+    if compare_text.is_sample(result):
+        _say(compare_text.SAMPLE)
     return 0
 
 
@@ -696,7 +703,8 @@ def _earlier(args: argparse.Namespace) -> int:
     plan = plans.load(args.plan, (PROTOCOL_2,))
     subset = _subset(args.subset, plan)
     records, shas = forecast.read_exports(args.export, args.allow_stand_in)
-    result = dict(earlier.earlier(records, plan, args.resamples, args.seed, subset), export_sha256=shas)
+    result = dict(earlier.earlier(records, plan, args.ran_on, args.resamples, args.seed, subset),
+                  export_sha256=shas)
     json_sha, md_sha = earlier.write(result, args.out)
     asked, block = result["questions"], result["all"]
     _say(f"{args.out / earlier.EARLIER_JSON}: sha256 {json_sha}; {args.out / earlier.EARLIER_MD}: sha256 {md_sha}")

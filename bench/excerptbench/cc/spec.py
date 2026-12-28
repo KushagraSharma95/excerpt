@@ -249,6 +249,19 @@ def _validate_2(config: Config) -> None:
                                                  and _SHA256.fullmatch(config.plugin_sha256)):
         raise ConfigError("plugin_sha256 must be a SHA-256 of 64 lower-case hexadecimal digits")
     _int(config.max_turns_files, "max_turns_files", 1, 50)
+    if config.files_cwd is not None or config.plugin_dir is not None:
+        check_helpers(config)
+
+
+def check_helpers(config: Config) -> None:
+    """ConfigError when a helper model of a configuration for protocol cc-2 has no list price: its share of a
+    session could be let through and not be priced."""
+    for name in config.helper_models:
+        try:
+            profile(name)
+        except PriceError:
+            raise ConfigError(f"helper_models: {name!r} has no price profile; protocol cc-2 takes none without one") \
+                from None
 
 
 def validate(config: Config) -> None:
@@ -264,7 +277,8 @@ def validate(config: Config) -> None:
     commas; helper models are non-empty names. The fields of protocol cc-2:
     files_cwd and plugin_dir are None or absolute paths, and files_cwd is
     neither session_cwd nor inside it nor around it; plugin_sha256 is None
-    or 64 lower-case hexadecimal digits; max_turns_files 1..50. What a run
+    or 64 lower-case hexadecimal digits; max_turns_files 1..50; and with
+    files_cwd or plugin_dir every helper model has a list price. What a run
     of given arms needs of them is checked by `arms.check_config`.
     """
     from .command import CommandError, agent_kind  # command imports this module

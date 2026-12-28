@@ -192,8 +192,8 @@ def measure(markdown: str, item: Optional[datasets.Item], calls: Sequence[Call],
       and the `judgement` of its text alone. None without a read.
     - `end`: over all results that are not errors: `share` of the lines found
       in at least one of them, `whole` (that share is at least WHOLE_SHARE),
-      the `judgement` of their texts in order, joined by newlines, and the
-      number of `reads`.
+      the number of `reads`, and the `judgement` of the texts of these reads
+      in order, joined by newlines: a session without a read holds none.
     - Counts of calls: `plugin_calls` and `plugin_reads` (of the plugin's
       tools), `tool_search`, `skill_plugin` (uses of the plugin's skill),
       `denied` and `pointers`.
@@ -222,8 +222,9 @@ def measure(markdown: str, item: Optional[datasets.Item], calls: Sequence[Call],
         rows.append(what + [call.error, denied(call), pointer(call), len(call.text), tokens.count(call.text), read,
                             alone])
         if not call.error:
-            texts.append(text)
             seen |= here
+        if read:
+            texts.append(text)
         if read and first is None:
             first = {"index": i, "tool": what[0], "kind": what[1], "share": alone, "judgement": judgement(item, text)}
     by_end = share(lines, seen)

@@ -170,6 +170,14 @@ def _rounded(value: Any, digits: int) -> Any:
     return _round(value, digits)
 
 
+def _side_prompts(side: List[Dict[str, Any]]) -> List[List[Any]]:
+    """[model, its longest prompt in tokens] per model of a session's helpers, by name."""
+    longest: Dict[Any, int] = {}
+    for c in side:
+        longest[c.get("model")] = max(longest.get(c.get("model"), 0), c["input"] + c["write"] + c["read"])
+    return [[model, n] for model, n in sorted(longest.items(), key=lambda t: str(t[0]))]
+
+
 def export_record_2(r: Dict[str, Any], agent: Optional[str], start: Dict[str, Any]) -> Dict[str, Any]:
     """The compact form of one final session of protocol cc-2, given the `run_start` of the invocation that ran it.
 
@@ -181,9 +189,13 @@ def export_record_2(r: Dict[str, Any], agent: Optional[str], start: Dict[str, An
     `answer_cycle` (the result line that the answer is from, counted from 1,
     null when none has a text), `side_same`
     (helpers' calls on the session's model), `side_prompt` (the longest
-    prompt of a helper's call in tokens, null without one), `side_usd`
+    prompt of a helper's call in tokens, null without one), `side_prompts`
+    ([model, its longest such prompt] per model of the helpers' calls),
+    `spawned` (the agent's own count of the helpers it started, helpers of
+    helpers included, null when no result line has one), `side_usd`
     ([model, USD] per side call from its placeholder counts, null for a model
-    without a price), `models` (`cost.totals` of the last result line) and
+    without a price), `models` (`cost.totals` of the result line that has the
+    session's totals, `stream.Parser._most`) and
     `log_end_hit` (whether all reads together held the evidence by the
     study server's log).
     """
@@ -191,6 +203,7 @@ def export_record_2(r: Dict[str, Any], agent: Optional[str], start: Dict[str, An
     if out["arm"] in FILE_ARMS:
         out.update(dict.fromkeys(SERVER_FIELDS))
     init, end = r.get("init"), (r.get("all_reads") or {}).get("judgement") or {}
+    prompts = _side_prompts(r.get("side") or [])
     out.update(
         protocol=PROTOCOL_2, received=_rounded(r.get("received"), 6), denials=r.get("denials"),
         init=lists.names_sha256(lists.block(init)) if init else None,
@@ -198,7 +211,8 @@ def export_record_2(r: Dict[str, Any], agent: Optional[str], start: Dict[str, An
         lists_sha256=start.get("lists_sha256"), plugin_sha256=start.get("plugin_sha256"),
         plan_sha256=start.get("plan_hash"), cycles=r.get("cycles"),
         answer_cycle=r.get("answer_cycle"), side_same=r.get("side_same"),
-        side_prompt=max((c["input"] + c["write"] + c["read"] for c in r.get("side") or []), default=None),
+        side_prompt=max((n for _, n in prompts), default=None), side_prompts=prompts,
+        spawned=(r.get("result") or {}).get("spawned"),
         side_usd=[[x.get("model"), x.get("usd")] for x in (r.get("price") or {}).get("side") or []],
         models=r.get("totals"), log_end_hit=end.get("hit"))
     return out

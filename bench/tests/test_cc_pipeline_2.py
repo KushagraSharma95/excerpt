@@ -142,7 +142,7 @@ def test_the_plugin_as_installed_end_to_end(tmp_path, capsys):
                               for i, s in enumerate(questions) for k, r in enumerate(old_lines()[:2])),
                       encoding="utf-8")
     code, out, err = call(capsys, "earlier", "--plan", plan_path, "--export", before, "--out", tmp_path / "earlier",
-                          "--resamples", 200)
+                          "--resamples", 200, "--ran-on", "2026-12-17")
     assert (code, err) == (0, "") and json.loads((tmp_path / "earlier" / "earlier.json").read_text(
         encoding="ascii"))["all"]["relative"] == -0.5
     analyse = ["compare", "--export", export, "--plan", plan_path, "--earlier", tmp_path / "earlier" / "earlier.json",

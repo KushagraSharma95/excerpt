@@ -146,6 +146,14 @@ def test_a_guard_decision_in_a_warm_up_stops_the_run(tmp_path):
     assert of(run_dir) == [("default", "builtin", 1, "guard"), ("default", "builtin", 2, "ok")]
 
 
+def test_a_warm_up_that_lacks_something_of_the_lists_stops_the_run(tmp_path):
+    code, run_dir = run_2(tmp_path, {"missing_tools": ["ToolSearch"]}, ["builtin"])
+    stop = stops(run_dir)[-1]
+    assert code == 3 and (stop["reason"], stop["needs_ack"]) == ("stop:init_missing", True)
+    assert stop["detail"].endswith("in the lists of this arm and not in the init line: tools: ToolSearch")
+    assert [w["status"] for w in warmups(run_dir)] == ["guard"] and not sessions(run_dir)
+
+
 def test_another_version_in_a_warm_up_stops_the_run(tmp_path):
     code, run_dir = run_2(tmp_path, {"sessions": {"warmup-study-a1": {"init_version": "2.1.400"}}}, ["nodes"])
     assert code == 5 and sessions(run_dir) == []

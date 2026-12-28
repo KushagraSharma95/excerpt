@@ -3,8 +3,8 @@
 The main loop's calls are known one by one, with exact counts, and are priced
 as everywhere (`forecast.session_units`). A helper that the agent starts in
 the background is not: its calls come without stream events, and the output
-count in their lines is a placeholder. The totals per model in the last
-result line hold its real counts. So the rest is priced from those totals:
+count in their lines is a placeholder. The totals per model in the
+session's result line hold its real counts. So the rest is priced from those totals:
 
     remainder of a model = its totals minus the main loop's calls on it,
 
@@ -14,6 +14,10 @@ no other. A kind whose remainder would be negative counts as 0 and the session
 is `short`. A remainder is priced at its model's list prices and turned into
 units of the session's own model, a unit being the price of one uncached
 input token.
+
+Totals can come without the split of the writes by lifetime. Then the writes
+of that model are compared as one number, 5-minute and 1-hour together, and
+the remainder has the lifetime of the configuration.
 
 One thing the totals cannot show: a price that depends on the length of a
 single prompt (Haiku's tier over 100,000 tokens). A remainder is priced at the
@@ -34,7 +38,7 @@ from .spec import PriceError, profile
 KINDS = ("input", "write_5m", "write_1h", "read", "output")  # the five counts of a call, in this order
 _KEYS = ("inputTokens", "cacheReadInputTokens", "outputTokens", "cacheCreationInputTokens") + stream.MODEL_SPLIT_FIELDS
 Counts = List[int]
-Totals = Sequence[Sequence[Any]]  # per model: its name, its five counts, the agent's own cost in USD
+Totals = Sequence[Sequence[Any]]  # per model: its name, its five counts (see `totals`), the agent's own cost in USD
 
 
 @dataclass(frozen=True)
@@ -55,15 +59,17 @@ class Cost:
 def totals(model_usage: Dict[str, Dict[str, Any]], ttl: str) -> List[List[Any]]:
     """The totals of a result line, one row per model by name: the name, the counts KINDS, the agent's own cost.
 
-    Writes that the line does not split by lifetime count with the lifetime
-    `ttl` of the configuration (`1h`, else five minutes, as `live.meter`
-    takes a write without a split). A count that cannot be read is 0.
+    When the line does not split all writes of a model by lifetime, the count
+    under the lifetime `ttl` of the configuration (`1h`, else five minutes,
+    as `live.meter` takes a write without a split) is that of all its writes,
+    and the count under the other one is None. A count that cannot be read
+    is 0.
     """
     out = []
     for name, given in sorted(model_usage.items()):
         inp, read, output, write, w5, w1 = (v if stream._is_count(v) else 0 for v in map(given.get, _KEYS))
-        unsplit = max(0, write - w5 - w1)
-        w5, w1 = (w5, w1 + unsplit) if ttl == "1h" else (w5 + unsplit, w1)
+        if write > w5 + w1:
+            w5, w1 = (None, write) if ttl == "1h" else (write, None)
         out.append([name, inp, w5, w1, read, output, given.get("costUSD")])
     return out
 
@@ -82,20 +88,30 @@ def _unit_price(model: str) -> Fraction:
 
 def remainders(calls: Sequence[Sequence[int]], rows: Totals, model: str) -> Tuple[Dict[str, Counts], bool]:
     """(the remainder of every model, whether one would have been negative); the session's own model stands under
-    `model` whatever its id in the totals is."""
+    `model` whatever its id in the totals is. The writes of a model whose totals do not split them are one number."""
     left: Dict[str, Counts] = {model: [-sum(c[i] for c in calls) for i in range(len(KINDS))]}
+    five, hour = KINDS.index("write_5m"), KINDS.index("write_1h")
+    lifetime: Dict[str, int] = {}  # of the writes of a model whose totals do not split them
     for name, *counts in rows:
-        mine = left.setdefault(model if name.startswith(model) else name, [0] * len(KINDS))
+        of = model if name.startswith(model) else name
+        mine = left.setdefault(of, [0] * len(KINDS))
         for i in range(len(KINDS)):
-            mine[i] += counts[i]
+            mine[i] += counts[i] or 0
+        if counts[five] is None or counts[hour] is None:
+            lifetime[of] = hour if counts[five] is None else five
+    for of, i in lifetime.items():
+        writes = left[of][five] + left[of][hour]
+        left[of][five] = left[of][hour] = 0
+        left[of][i] = writes
     short = any(n < 0 for counts in left.values() for n in counts)
     return {name: [max(0, n) for n in counts] for name, counts in left.items()}, short
 
 
 def cost(calls: Sequence[Sequence[int]], rows: Optional[Totals], model: str) -> Cost:
-    """The cost of a session from its main-loop calls and its totals; without totals the calls alone."""
+    """The cost of a session from its main-loop calls and its totals; without totals (None, or none for any
+    model) the calls alone."""
     main = forecast.session_units([list(c) for c in calls], model)
-    left, short = remainders(calls, rows, model) if rows is not None else ({}, False)
+    left, short = remainders(calls, rows, model) if rows else ({}, False)
     rest, unpriced = Fraction(0), False
     for name, counts in left.items():
         if not any(counts):
@@ -111,14 +127,19 @@ def totals_usd(rows: Totals) -> Optional[Fraction]:
     """The totals of all models at list prices in USD; None when a model that was used has none."""
     out = Fraction(0)
     for name, *counts in rows:
-        if any(counts[:len(KINDS)]):
+        used = [n or 0 for n in counts[:len(KINDS)]]
+        if any(used):
             try:
-                out += base_units(counts[:len(KINDS)], name) * _unit_price(name) / 10 ** 6
+                out += base_units(used, name) * _unit_price(name) / 10 ** 6
             except PriceError:
                 return None
     return out
 
 
-def over_tier(prompt: Optional[int], model: str) -> bool:
-    """Whether a prompt of this length pays more than the base prices of the model."""
-    return prompt is not None and profile(model).factor(prompt) != 1
+def over_tier(prompt: Optional[int], model: Optional[str]) -> bool:
+    """Whether a prompt of this length pays more than the base prices of its model; never for a model without a list
+    price."""
+    try:
+        return prompt is not None and profile(model).factor(prompt) != 1
+    except PriceError:
+        return False

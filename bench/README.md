@@ -2737,7 +2737,9 @@ turn, the same `neutral` instruction and the same model.
   puts the question's document there, at the path that the question names, and takes it
   away afterwards. A session that changed the document or left anything else behind gets
   the status `guard`, and the run stops with the reason `cwd_changed`. **Two runs must
-  never share a `files_cwd`**: each would take the other's document for a change.
+  never share a `files_cwd`**: each would take the other's document for a change. A
+  regular file `.DS_Store`, which the Mac's Finder leaves behind, is ignored there as in
+  `session_cwd`.
 - The plugin is loaded from the folder `plugin_dir` for the session only. Its digest (over
   its manifest, its `.mcp.json`, its skills and the Python files of `src/excerpt`) must be
   `plugin_sha256`, by default that of release 0.2.0. A folder with a further part that the
@@ -2750,7 +2752,7 @@ turn, the same `neutral` instruction and the same model.
 PYTHONPATH=bench:src python3 -m excerptbench cc init-config --claude /opt/homebrew/bin/claude --session-cwd ~/cc-sessions --files-cwd ~/cc-files --plugin-dir ~/excerpt-0.2.0 --model haiku --out cc2.json
 PYTHONPATH=bench:src python3 -m excerptbench cc plan-installed --base main.plan --first sample.plan --per-stratum 50 --seed 20261228 --arms whole nodes builtin plugin plugin-only --model haiku --kind installed --out installed.plan
 PYTHONPATH=bench:src python3 -m excerptbench cc check-plan --plan installed.plan --data /path/to/data
-PYTHONPATH=bench:src python3 -m excerptbench cc earlier --plan installed.plan --export main.jsonl --out earlier
+PYTHONPATH=bench:src python3 -m excerptbench cc earlier --plan installed.plan --export main.jsonl --ran-on 2026-12-17 --out earlier
 PYTHONPATH=bench:src python3 -m excerptbench cc same-search --plan installed.plan --data /path/to/data --config cc2.json --out same-search.json
 PYTHONPATH=bench:src python3 -m excerptbench cc lists --config cc2.json --arms whole nodes builtin plugin plugin-only --out lists.json
 PYTHONPATH=bench:src python3 -m excerptbench cc run --config cc2.json --plan installed.plan --data /path/to/data --run-dir runs/installed --lists lists.json --plan-sha256 HEX --stop-at-utilization 0.40 --stop-at-usd 5
@@ -2760,7 +2762,9 @@ PYTHONPATH=bench:src python3 -m excerptbench cc compare --export installed.jsonl
 
 `run` of a `cc-2` plan refuses to start without `--lists` and without both ceilings, and
 for a plan of the kind `installed` without `--plan-sha256`, the hash that `check-plan`
-prints. `smoke` and `calibrate` are of `cc-1` only.
+prints. `smoke` and `calibrate` are of `cc-1` only. Every entry of `helper_models` in a
+configuration of `cc-2` must have a list price, so that no session which passes the guard
+is without a cost.
 
 **The lists file.** The guard of `cc-1` knows its tools by name. Here the agent brings
 its own, so `lists` starts one session in each arm exactly as `run` would, reads its
@@ -2771,8 +2775,10 @@ prints them to the console, through the name test above, and to no file. The fil
 names the protocol, the agent, its version, the model and the `problems`: a missing tool
 of the arm's own, a tool, server or plugin that is neither the arm's nor built in, a
 built-in tool in an arm that switches them off. A file with a problem ends `lists` with
-exit 3, and `run` refuses it. In a run, a session that shows a tool, plugin or server
-that the lists do not name stops the run; one whose `names_sha256` differs gets the flag
+exit 3, and `run` refuses it. In a run, a session or a warm-up that shows a tool, plugin
+or server that the lists do not name stops the run, and so does one that lacks a tool,
+plugin or server that they do name for its arm (`init_missing`, with the names; for the
+arm's own tools `missing_tool`); one whose `names_sha256` differs gets the flag
 `names_changed` and goes on. **The sessions of `lists` are real sessions:** each is ended
 at its first line, but a first model request may already be out by then. Nothing of it is
 read or counted, and no ceiling holds it.
@@ -2790,14 +2796,22 @@ line and result line, and this is how it is read (in the three arms with a real 
 `whole` and `nodes` keep the rules above):
 
 - Every init line passes the guard. Turns and denials are the sums over the result
-  lines, and the cost and the tokens per model are those of the last one, which counts
-  the whole session.
+  lines. The cost and the tokens per model count from the start of the session and only
+  grow, so they are those of the result line with the largest cost (in every arm). When
+  that is not the last line, the session has the flag `totals_order`.
+- A name in the tokens per model that starts with the plan's model is that model, whatever
+  follows (a date, `[1m]`): the counts stand under the plan's name, and the session has
+  the flag `model_suffix`. A name that starts with a helper model of the configuration
+  counts as that one. Any other name stops the run (`model_changed`).
 - The answer is the text of the last result line that holds a `Final answer:` line: the
   agent can answer first and then only take note of what its helper reported. When no
   result line holds one, it is the last text that is not empty. `answer_cycle` says which
   result line it was.
 - The session is over `exit_grace_s` after its last line, but not while a cycle is open
-  or a background task is running. `timeout_s` holds in any case.
+  or a background task is running. `timeout_s` holds in any case. When the agent ends
+  before that, the status stays what the result lines say, and the session has the flag
+  `cycle_open` (an init line came after the last result line) or `task_open` (the last
+  list of background tasks was not empty).
 - The helper's own model calls show only a placeholder for their output. They are
   therefore priced from the totals: what these hold beyond the main loop's calls, kind by
   kind and at the list price of each model. `side_same` counts the helper's calls that
@@ -2819,13 +2833,18 @@ lines, and a line counts as received when a result holds it, whatever stands aro
   called tool that the session does not list is written by name only if it is a known
   tool of the agent, the study or the plugin, else as `[unlisted]`.
 - `first`: the first read: its place, tool, kind and share, and whether it held the
-  evidence. `end`: the same over all results together, `whole` (a share of at least 99%)
-  and the number of `reads`.
+  evidence. `end`: the share of the file in all results together, `whole` (a share of at
+  least 99%), the number of `reads`, and whether all reads together held the evidence. A
+  session without a read holds no evidence, neither at its first read nor by the end.
 - `plugin_calls`, `plugin_reads`, `tool_search`, `skill_plugin`, `denied`, `pointers`,
   `subagent_calls` and `side_calls`: counts.
 - Beside `received`: `denials` (as the agent counts them), `cwd_changes`, `cycles`,
   `answer_cycle`, `side_same` and `totals` (per model the five kinds of tokens and the
-  agent's own cost).
+  agent's own cost), and in `result` the agent's own count of helpers, `spawned`.
+
+A tool result whose text arrives as escaped JSON is matched on its first line only, since
+the `\n` of the escaping sticks to the word after it. No tool of the five arms answers that
+way.
 
 **Export fields** of a `cc-2` line: all those of `cc-1` above, of which `tools`,
 `first_read`, `fallback`, `tool_tokens`, `whole_by_end` and `reads` are null in the arms
@@ -2843,12 +2862,15 @@ with a real file, since they come from the study's tool server; and
 | `answer_cycle` | the result line that the answer is from, counted from 1; null when none has a text |
 | `side_same` | the helpers' model calls on the session's own model |
 | `side_prompt` | the longest prompt of a helper's call in tokens, null without one |
+| `side_prompts` | the same per model of the helpers' calls, as [model, tokens] |
+| `spawned` | how many helpers the agent says it started, helpers of helpers included; null when it does not say |
 | `side_usd` | per helper's call its model and a price from the placeholder count: too low, and not used by the analysis |
-| `models` | per model its name, fresh input, 5-minute writes, 1-hour writes, cache reads, output, and the agent's own cost |
+| `models` | per model its name, fresh input, 5-minute writes, 1-hour writes, cache reads, output, and the agent's own cost; when the agent does not split the writes by lifetime, all of them stand under the configured one and the other is null |
 | `log_end_hit` | in `whole` and `nodes`, whether all reads together held the evidence by the tool server's log |
 
 `usd` of an arm with a real file is the price of the totals, so that `--stop-at-usd`
-counts the helpers; `units` is the main loop alone in every arm.
+counts the helpers; `units` is the main loop alone in every arm. `wall_s` runs from the
+start of the agent to its end, so its start-up and its shutdown are in it.
 
 **The analysis.** Each of these commands reads export lines and a plan, or files on the
 disk, and starts no session. None overwrites a file, and the same input gives the same
@@ -2856,7 +2878,7 @@ bytes.
 
 | Command | Does |
 | --- | --- |
-| `earlier` | what an earlier `cc-1` run gave on the questions of a `cc-2` plan, `nodes` against `whole`: questions found, not found and not complete, cost, calls, seconds, answer score, whole file by the end, also by size group; writes `earlier.json` and `earlier.md` with the hashes of the plan and of the exports; refuses exports of another model than the plan's |
+| `earlier` | what an earlier `cc-1` run gave on the questions of a `cc-2` plan, `nodes` against `whole`: questions found, not found and not complete, cost, calls, seconds, answer score, whole file by the end, also by size group; writes `earlier.json` and `earlier.md` with the hashes of the plan and of the exports and with the day of the earlier run, which no export line tells and `--ran-on YYYY-MM-DD` must state; refuses exports of another model than the plan's |
 | `same-search` | for every question of a plan, whether the text of the study's search equals that of the plugin's `excerpt_search`, apart from the line that the study's tool puts first; the file holds the counts and the ids of the questions that differ; starts the plugin's own tool server, no agent; a difference is a finding and no error, so the exit is 0 |
 | `compare` | the arms side by side; writes `compare.json` and `compare.md`; works on a plan with only some of the arms and leaves out what needs the others; `--earlier FILE` puts an `earlier.json` of the same plan and subset beside today's figures |
 
@@ -2870,7 +2892,7 @@ order of `PLAN`, so the draws are those of a run of `PLAN` itself. The outputs n
 and an `earlier.json` of another plan or subset is refused.
 
 ```
-PYTHONPATH=bench:src python3 -m excerptbench cc earlier --plan installed.plan --subset sample.plan --export main.jsonl --out earlier-sample
+PYTHONPATH=bench:src python3 -m excerptbench cc earlier --plan installed.plan --subset sample.plan --export main.jsonl --ran-on 2026-12-17 --out earlier-sample
 PYTHONPATH=bench:src python3 -m excerptbench cc compare --plan installed.plan --subset sample.plan --export installed.jsonl --earlier earlier-sample/earlier.json --out analysis-sample
 ```
 
@@ -2878,28 +2900,41 @@ What `compare` holds:
 
 - **Costs** are those of whole sessions, helpers included, in units (the list price of
   one uncached input token of the plan's model) and in cents. A session whose totals hold
-  less than its main loop's calls is counted as `usage_short`. One with a model that has
-  no list price is counted and left out of the comparisons of cost.
+  less than its main loop's calls is counted as `usage_short`. One whose result line has no
+  totals is priced from its main loop's calls alone and counted as `no_totals`. One with a
+  model that has no list price is counted and left out of the comparisons of cost only.
+  Writes that the totals do not split by lifetime are compared with those of the calls as
+  one number, and what is left has the configured lifetime. The sessions with
+  `model_suffix`, `totals_order`, `cycle_open` or `task_open` are counted per arm too.
 - **The named comparisons** on the questions with a usable session in both arms: A
   `plugin` against `builtin`, C `plugin-only` against `whole`, D `plugin-only` against
   `nodes`, E `builtin` against `whole`, F `nodes` against `whole`. Each has the relative
   difference of the mean costs and the paired differences in units, cents, calls, seconds,
   evidence held at the first read and by the end, whole file by the end, and F1 of the
   answer. A difference is always the first arm minus the second, so below zero the first
-  cost less. Intervals are 95%, from draws of the documents. One sentence per comparison
-  says what the signed text allows, with its setting.
+  cost less. Every measure has its own number of pairs: cost needs a cost of both sessions,
+  the others do not. Intervals are 95%, from draws of the documents. One sentence per
+  comparison says what the signed text allows, with its setting.
+- **What kind of plan it is.** A plan without all five arms is a sample: the title and the
+  sentences say so, and one more sentence says that a sample shows a direction and is no
+  test. A plan of the kind `rehearsal` gets no sentences about costs at all, since its
+  numbers are no results. With `--subset` on a plan of five arms the sentences name the
+  subset.
 - **B**, in the arm `plugin`: in how many sessions the first read came from
   `excerpt_search`, `excerpt_read` or `excerpt_resolve`; beside it, any tool of the
   plugin, any call and any read of it, `ToolSearch`, the skill, sessions without a read,
-  and those of them in which a helper agent was started, which may have read the file for the main loop.
+  and those of them in which a helper agent was started, which may have read the file for
+  the main loop. A helper may also read in a session whose main loop reads later.
 - **Beside them:** a table of the arms, every measure by size group, the arm `plugin`
   split by its first read (these are not random groups), the most frequent sequences of
   tool calls, cold starts, the sessions whose answer is not from the last result line, how
-  often the two ways of judging a read agree in `whole` and `nodes`, the other pairs of arms, and the same token counts priced as if every session
-  had started cold and with cache writes at the one-hour price.
+  often the two ways of judging a read agree in `whole` and `nodes`, the other pairs of
+  arms, and the same token counts priced as if every session had started cold and with
+  cache writes at the one-hour price.
 - **With `--earlier`:** the figures of the earlier run beside today's, each arm then and
   now, and the paired difference `nodes` minus `whole` in both runs with its change and
-  the interval of that change. A later figure on the same questions also moves by chance.
+  the interval of that change, the day of the earlier run as it was stated, and the draws
+  and the seed of its intervals. A later figure on the same questions also moves by chance.
 - **Counts** of the sessions planned, found, missing and not of the plan, by status, arm
   and flag. A session that a guard stop ended runs again, and only its last attempt is
   exported; the stops are in the run's journal.
@@ -2929,8 +2964,8 @@ the tests. It says nothing about what a model would choose to do.
 version of the agent and one of the plugin. Long sessions, other kinds of files, the
 user's own wording and other settings are not tested. The answers are scored, and the
 scores are reported with their intervals, but the plan makes no claim about their
-quality. A cost is a list price, no
-invoice. What a helper read is not judged, and a price that depends on the length of a
-single prompt is not applied to a helper's calls, whose lengths the totals do not show;
-the sessions with such a prompt are counted. A line of the file that a tool cut in the
+quality. A cost is a list price, no invoice. What a helper read is not judged, and a price
+that depends on the length of a single prompt is not applied to a helper's calls, whose
+lengths the totals do not show; the sessions with such a prompt, by the prices of the
+helper's own model, are counted. A line of the file that a tool cut in the
 middle does not count as received.

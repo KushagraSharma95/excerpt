@@ -34,6 +34,7 @@ SYNTHETIC = "<synthetic>"  # the model name of a message the agent made up local
 STOP_REASONS = ("api_key", "server_refused", "foreign_tool", "missing_tool", "foreign_server", "plugins_loaded",
                 "wrong_model", "foreign_tool_call", "model_changed", "overage", "overage_enabled", "limit_reached",
                 "no_init", "shape")
+LIST_STOP = "init_missing"  # one more in cc-2: the init line lacks something that the lists name for the arm
 LIMIT_ORDER = ("overage", "overage_enabled", "limit_reached", "shape")  # the first that applies is the stop
 MAX_NESTING = 100
 
@@ -65,6 +66,7 @@ USAGE_NESTED = {"cache_creation": ("ephemeral_5m_input_tokens", "ephemeral_1h_in
                 "server_tool_use": ("web_search_requests", "web_fetch_requests")}
 MODEL_USAGE_FIELDS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens",
                       "webSearchRequests", "webFetchRequests", "costUSD", "contextWindow", "maxOutputTokens")
+SIZES = ("contextWindow", "maxOutputTokens")  # those of them that count nothing
 MODEL_SPLIT_FIELDS = ("cacheCreationEphemeral5mInputTokens", "cacheCreationEphemeral1hInputTokens")  # kept in cc-2
 NAME_LISTS = ("skills", "agents", "slash_commands")  # lists of names in the init line that cc-2 keeps as one hash
 SPLIT_KEYS = USAGE_NESTED["cache_creation"]
@@ -714,7 +716,7 @@ class Parser:
         self._open: Dict[Optional[str], Key] = {}  # parent -> the call whose stream events are open
         self._alias: Dict[Key, Key] = {}
         self._started: Set[Tuple[Optional[str], str]] = set()  # (parent, message id) of every message_start
-        self._uses: Set[str] = set()
+        self._uses: Set[Tuple[Optional[str], str]] = set()
         self._uuids: Set[str] = set()
         self._anonymous = 0
         self._ids_matched: Optional[bool] = None
@@ -872,7 +874,7 @@ class Parser:
         model = obj.get("model")
         if not isinstance(model, str) or not model.startswith(self.model):
             return Stop("wrong_model", f"the session runs model {_shown(model)}, not {self.model}")
-        return None
+        return self._missing(tools, [n for n, _ in servers], [_plugin_name(p) for p in plugins])
 
     def _tool(self, name: object) -> str:
         """The name of a listed tool as records and stops show it."""
@@ -884,6 +886,18 @@ class Parser:
         return plugin_name(name) if self.expected.from_lists else safe_name(name)
 
     # -- calls
+
+    def _missing(self, tools: Sequence[object], servers: Sequence[object], plugins: Sequence[object]
+                 ) -> Optional[Stop]:
+        """The guard of cc-2 on what the init line lacks: a session shows all that the lists name for its arm."""
+        want = self.expected
+        if not want.from_lists:
+            return None
+        lacks = (("tools", sorted({self._tool(t) for t in want.tools if t not in tools})),
+                 ("plugins", sorted({self._plugin(p) for p in want.plugins if p not in plugins})),
+                 ("servers", sorted({safe_name(s) for s in want.servers if s not in servers})))
+        said = "; ".join(f"{kind}: {', '.join(names)}" for kind, names in lacks if names)
+        return Stop(LIST_STOP, f"in the lists of this arm and not in the init line: {said}") if said else None
 
     def _names_stop(self, reason: str, names: Sequence[str]) -> Stop:
         """A stop whose detail lists names (see `_SAYS`)."""
@@ -972,6 +986,21 @@ class Parser:
         is (the agent reports ids with a date at the end)."""
         return model in self.helper_models or \
             (self.expected.from_lists and isinstance(model, str) and model.startswith(self.helper_models))
+
+    def _counted_as(self, model: object) -> Optional[str]:
+        """The id under which cc-2 counts a model: the session's own when the name starts with it, else the longest
+        entry of the helper models that the name starts with, else None."""
+        if not isinstance(model, str):
+            return None
+        if model.startswith(self.model):
+            return self.model
+        return max((h for h in self.helper_models if model.startswith(h)), key=len, default=None)
+
+    def _model_name(self, model: Optional[str]) -> Optional[str]:
+        """A call's model as records show it: through `safe_name`. In cc-2 a name that fails there stands as
+        `_counted_as` has it, so that a suffix does not leave a call without a price."""
+        shown = None if model is None else safe_name(model)
+        return self._counted_as(model) or shown if shown == WITHHELD and self.expected.from_lists else shown
 
     def _side_stop(self, model: object) -> Optional[Stop]:
         """In cc-2, the guard on a subagent's call. In cc-1 only the result line tells of another model there."""
@@ -1096,9 +1125,11 @@ class Parser:
             elif isinstance(btype, str) and btype.endswith("tool_use"):
                 tid = block.get("id")
                 if isinstance(tid, str):
-                    if tid in self._uses:
+                    # In cc-2 a helper's call and one of the main loop are two calls, whatever their ids are.
+                    use = (parent if self.expected.from_lists else None, tid)
+                    if use in self._uses:
                         continue  # the same block sent again
-                    self._uses.add(tid)
+                    self._uses.add(use)
                 name = block.get("name")
                 c.tools.append(self._called(name))
                 if parent is None:
@@ -1133,9 +1164,12 @@ class Parser:
         usage, dropped = _kept(obj.get("usage"), USAGE_FIELDS, USAGE_NESTED)
         models = obj.get("modelUsage") if isinstance(obj.get("modelUsage"), dict) else {}
         model_usage: Dict[str, Any] = {}
-        fields = MODEL_USAGE_FIELDS + (MODEL_SPLIT_FIELDS if self.expected.from_lists else ())
-        for name, value in models.items():
-            model_usage[safe_name(name)], n = _kept(value, fields, {})
+        for name, value in models.items() if not self.expected.from_lists else ():
+            model_usage[safe_name(name)], n = _kept(value, MODEL_USAGE_FIELDS, {})
+            dropped += n
+        foreign: List[str] = []
+        if self.expected.from_lists:
+            model_usage, n, foreign = self._by_model(models)
             dropped += n
         denials, errors = obj.get("permission_denials"), obj.get("errors")
         self.result = {
@@ -1151,21 +1185,49 @@ class Parser:
             "usage_keys_dropped": dropped,
         }
         text = obj.get("result") if isinstance(obj.get("result"), str) else None
-        if self.expected.cycles:
-            self._results.append(self.result)
-            self.result = self._summed()
+        if self.expected.from_lists:
+            stats = obj.get("subagent_stats")
+            spawned = stats.get("spawned") if isinstance(stats, dict) else None
+            self._results.append(dict(self.result, spawned=spawned if _is_count(spawned) else None))
+            self.result = self._combined()
         self._answered(text)
         self._shape["result_keys"] = key_types(obj, False)
         self._usage_keys(obj.get("usage"))
         self._shape["model_usage_models"] = sorted(model_usage)
         if obj.get("modelUsage") is not None and not isinstance(obj.get("modelUsage"), dict):
             return Stop("shape", "the result's modelUsage is not an object")
-        for name in models:
-            if not (isinstance(name, str) and (name.startswith(self.model) or name == SYNTHETIC
-                                               or self._helper(name))):
+        for name in foreign if self.expected.from_lists else models:
+            if self.expected.from_lists or not (
+                    isinstance(name, str) and (name.startswith(self.model) or name == SYNTHETIC or self._helper(name))):
                 return Stop("model_changed", f"the result reports use of model {_shown(name)}, which is neither "
                             f"{self.model} nor a helper model of the configuration")
         return None
+
+    def _by_model(self, models: Dict[str, Any]) -> Tuple[Dict[str, Any], int, List[str]]:
+        """In cc-2, (the totals of a result line under the ids of `_counted_as`, how many keys were dropped, the
+        names that belong to none of them).
+
+        Several names of one id are added up; of `contextWindow` and `maxOutputTokens`, which count nothing, the
+        largest stands. The flag `model_suffix` says that a name was the session's own model with something after
+        it. SYNTHETIC, which is no model, is passed over when it counts nothing.
+        """
+        out: Dict[str, Any] = {}
+        dropped = 0
+        foreign: List[str] = []
+        for name, value in models.items():
+            kept, n = _kept(value, MODEL_USAGE_FIELDS + MODEL_SPLIT_FIELDS, {})
+            dropped += n
+            of = self._counted_as(name)
+            if of is None:
+                if name != SYNTHETIC or any(kept.values()):
+                    foreign.append(name)
+                continue
+            if of == self.model and name != of:
+                self.flags.add("model_suffix")
+            mine = out.setdefault(of, {})
+            for k, v in kept.items():
+                mine[k] = max(mine.get(k, 0), v) if k in SIZES else mine.get(k, 0) + v
+        return out, dropped, foreign
 
     def _answered(self, text: Optional[str]) -> None:
         """Take a result line's text as the answer, or keep the one before it.
@@ -1182,13 +1244,34 @@ class Parser:
             return
         self.result_text, self._final, self._answer_cycle = text, final, self.cycles if there else None
 
+    def _combined(self) -> Dict[str, Any]:
+        """One record for all result lines of a session of cc-2: the last one, or `_summed` in the arms with several
+        cycles, with the totals of the line of `_most`."""
+        out = self._summed() if self.expected.cycles else dict(self._results[-1])
+        most = self._most()
+        if most is not self._results[-1]:
+            self.flags.add("totals_order")
+        else:
+            self.flags.discard("totals_order")
+        out.update({k: most[k] for k in ("total_cost_usd", "model_usage", "spawned")})
+        return out
+
+    def _most(self) -> Dict[str, Any]:
+        """The result line with the largest cost, the last of them when several have it; the last line of all when one
+        has no cost. The cost and the totals per model count from the start of the process and only grow, so this line
+        has the whole session, whatever order the lines came in."""
+        lines = self._results
+        if any(r["total_cost_usd"] is None for r in lines):
+            return lines[-1]
+        largest = max(r["total_cost_usd"] for r in lines)
+        return [r for r in lines if r["total_cost_usd"] == largest][-1]
+
     def _summed(self) -> Dict[str, Any]:
         """One record for all result lines of a session with several cycles.
 
-        Usage, turns and denials are of a cycle each and are added up. The
-        cost and the totals per model count from the start of the process, so
-        those of the last line stand. How the session ended is what the first
-        line that is not a plain success says, else what the last one says.
+        Usage, turns and denials are of a cycle each and are added up. How the
+        session ended is what the first line that is not a plain success says,
+        else what the last one says. The rest is that of the last line.
         """
         lines = self._results
         out = dict(lines[-1])
@@ -1229,7 +1312,7 @@ class Parser:
         w5, w1 = _split(usage, write, flags)
         return {"input": inp, "write_5m": w5, "write_1h": w1, "write": write, "read": read, "output": output,
                 "output_exact": exact, "stop_reason": None if c.stop_reason is None else safe_name(c.stop_reason),
-                "model": None if c.model is None else safe_name(c.model), "tools": list(tools),
+                "model": self._model_name(c.model), "tools": list(tools),
                 "text_chars": len(self._text(c)), "thinking_blocks": c.thinking if c.assistant_lines
                 else c.stream_thinking, "flags": sorted(flags)}
 
@@ -1247,6 +1330,9 @@ class Parser:
         calls = [self._build(self._calls[k]) for k in main]
         side_calls = [self._build(self._calls[k]) for k in side]
         flags = set(self.flags)
+        if self.expected.from_lists:  # how the stream ended: with a cycle, or a background task, still at work
+            flags |= {name for name, there in (("cycle_open", self.cycles > 0 and self._cycle_open),
+                                               ("task_open", self._tasks_open)) if there}
         for c in calls + side_calls:
             flags.update(c["flags"])
         identity = [calls[i]["read"] == calls[i - 1]["read"] + calls[i - 1]["write"] for i in range(1, len(calls))]

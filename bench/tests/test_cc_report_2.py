@@ -9,7 +9,7 @@ import re
 
 import pytest
 
-from test_cc_support import MODEL, library_plan, library_split, make_config, quiet, records, sessions, tree
+from test_cc_support import MODEL, library_plan, library_split, make_config, quiet, records, sessions, stops, tree
 from test_cc_support_2 import (ALL, ANSWER, FILE_ARMS, P, QUICK, READ, block, config_2, doc_path, lists_file, plan_2,
                                run_2, warmups)
 
@@ -22,7 +22,8 @@ FIELDS_1 = ["n", "agent", "qid", "arm", "stratum", "status", "flags", "calls", "
             "fallback", "tool_tokens", "f1_final", "f1_full", "has_final", "num_turns", "total_cost_usd", "usd",
             "wall_s", "units", "side", "whole_by_end", "reads", "manifest_sha256"]
 FIELDS_2 = ["protocol", "received", "denials", "init", "version", "lists_sha256", "plugin_sha256", "plan_sha256",
-            "cycles", "answer_cycle", "side_same", "side_prompt", "side_usd", "models", "log_end_hit"]
+            "cycles", "answer_cycle", "side_same", "side_prompt", "side_prompts", "spawned", "side_usd",
+            "models", "log_end_hit"]
 SIDE = "claude-haiku-5-5-20261001"
 AGENT = {"use": "Agent", "input": {"prompt": "look"}, "result": "nothing", "side": SIDE}
 DENIED = {"use": "Write", "input": {"file_path": "$CWD/notes.md", "content": "x"}}
@@ -76,6 +77,8 @@ def test_the_new_fields_say_what_the_record_says(five):
         assert row["plugin_sha256"] == config_2(tmp_path).plugin_sha256
         assert (row["cycles"], row["answer_cycle"], row["side_same"]) == (1, 1, int(arm == "builtin"))
         assert (row["side_prompt"] is not None) == (arm == "builtin")
+        assert row["side_prompts"] == ([[SIDE, row["side_prompt"]]] if arm == "builtin" else [])
+        assert row["spawned"] == (0 if arm in FILE_ARMS else None)  # the helper here is one of an older shape
         assert (row["log_end_hit"] is None) == (arm in FILE_ARMS)
         assert row["plan_sha256"] == plans.plan_hash(plan_2(library_split(1)))
         assert list(row["received"]) == list(r["received"])
@@ -100,10 +103,13 @@ def names_hash(names):
 def test_what_a_session_showed_is_the_hash_of_its_names(five, tmp_path):
     for arm, row in five[2].items():
         assert row["init"] == names_hash(block(arm))  # exactly what the lists say
-    code, run_dir = run_2(tmp_path, {"missing_tools": ["Monitor"]}, ["builtin"])  # a tool less is no stop
-    (row,) = map(json.loads, report.export_lines(run_dir))
+    scenario = {"sessions": {f"builtin {doc_path()}": {"missing_tools": ["Monitor"]}}}
+    code, run_dir = run_2(tmp_path, scenario, ["builtin"])
+    assert code == 3 and stops(run_dir)[-1]["reason"] == "stop:init_missing"  # a tool less is a stop
+    (r,) = sessions(run_dir)
+    row = report.export_record_2(r, None, {})
     fewer = [t for t in block("builtin")["tools"] if t != "Monitor"]
-    assert code == 0 and row["init"] == names_hash(block("builtin", tools=fewer)) != five[2]["builtin"]["init"]
+    assert row["init"] == names_hash(block("builtin", tools=fewer)) != five[2]["builtin"]["init"]
 
 
 def test_side_calls_and_the_models_of_the_result_line(five):
@@ -112,7 +118,8 @@ def test_side_calls_and_the_models_of_the_result_line(five):
     assert rows["builtin"]["side_usd"] == [[SIDE, price["side"][0]["usd"]]] and price["side"][0]["usd"] > 0
     assert rows["builtin"]["side"] == 1 and rows["builtin"]["usd"] == round(price["usd"], 8)
     usage = recs["builtin"]["result"]["model_usage"]
-    assert [m[0] for m in rows["builtin"]["models"]] == [MODEL, SIDE]
+    assert [m[0] for m in rows["builtin"]["models"]] == [MODEL] == list(usage)  # the dated id is the same model
+    assert rows["builtin"]["flags"] == ["model_suffix"]
     for name, given, w5, w1, read, out, usd in rows["builtin"]["models"]:
         assert (given, w5, w1, read, out, usd) == tuple(usage[name].get(k, 0) for k in (
             "inputTokens", "cacheCreationEphemeral5mInputTokens", "cacheCreationEphemeral1hInputTokens",

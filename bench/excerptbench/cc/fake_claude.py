@@ -124,7 +124,8 @@ calls come as assistant lines without stream events, with an output count of
 line, one more model call, a result line with an `origin`. Every result line
 counts its own cycle in `usage`, `num_turns` and `permission_denials`, and
 holds the totals of the whole session up to when it is written, the helper
-included, in `total_cost_usd` and `modelUsage`. The keys of `helper`:
+included, in `total_cost_usd` and `modelUsage`; `subagent_stats` says how
+many helpers were started. The keys of `helper`:
 
   shape              "early" (default): the helper is done before the main loop
                      is; the first result line comes when the main loop ends,
@@ -783,6 +784,7 @@ class FileSession(Session):
         super().__init__(dict({"steps": FILE_STEPS[arm], "prefix_tokens": FILE_PREFIX[arm]}, **sc), *given)
         self.plugin = plugin
         self.helper = None  # the last helper that was started
+        self.spawned = 0  # how many there were
         self.held = None  # what the main loop's result line says while a helper of the shape `bunch` works
         self.before = ()  # the usage, calls and denials when the current cycle began
         self.default = arm != "plugin-only"
@@ -952,7 +954,7 @@ class FileSession(Session):
         for entry in line["modelUsage"].values():  # this agent splits the writes by lifetime
             entry["cacheCreationEphemeral5mInputTokens"] = 0 if self.hour else entry["cacheCreationInputTokens"]
             entry["cacheCreationEphemeral1hInputTokens"] = entry["cacheCreationInputTokens"] if self.hour else 0
-        return line
+        return dict(line, subagent_stats={"spawned": self.spawned})
 
     def mark(self) -> None:
         """A cycle ends here: the next result line counts from this point."""
@@ -983,6 +985,7 @@ class FileSession(Session):
 
     def launch(self, tool_id: str, args: dict, helper: dict) -> None:
         """Start a helper: the lines that say so, and its whole work when its shape is `early`."""
+        self.spawned += 1
         self.helper = dict({"shape": "early", "pause": 0, "model": self.model}, **helper, parent=tool_id)
         task = {"task_id": f"task-{tool_id}", "task_type": "local_agent", "subagent_type": "Explore",
                 "description": "Read the file"}

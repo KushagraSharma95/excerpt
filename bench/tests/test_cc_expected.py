@@ -88,10 +88,41 @@ def test_a_session_that_shows_what_the_lists_name_passes(arm):
 
 
 @pytest.mark.parametrize("arm", ALL)
-def test_a_session_may_show_less_than_the_lists_but_not_less_than_the_arms_own_tools(arm):
-    p = parser(arm)
-    assert p.feed(init_of(arm, tools=list(reversed(OWN[arm])), plugins=[])) is None
-    assert p.finish().flags == []
+def test_a_session_shows_all_that_the_lists_name(arm):
+    """In any order; what is missing is named, its own tools by a reason of their own."""
+    listed = LISTS[arm]
+    assert parser(arm).feed(init_of(arm, tools=list(reversed(listed["tools"])))) is None
+    start = "in the lists of this arm and not in the init line: "
+    stop = parser(arm).feed(init_of(arm, tools=list(reversed(OWN[arm])), plugins=[]))
+    others = sorted(set(listed["tools"]) - set(OWN[arm]))
+    tools = f"tools: {', '.join(others)}; " if others else ""
+    assert (stop.reason, stop.detail) == ("init_missing", f"{start}{tools}plugins: {', '.join(listed['plugins'])}")
+    for tool in others:
+        stop = parser(arm).feed(init_of(arm, tools=[t for t in listed["tools"] if t != tool]))
+        assert (stop.reason, stop.detail) == ("init_missing", f"{start}tools: {tool}")
+    for name in listed["servers"]:
+        stop = parser(arm).feed(init_of(arm, mcp_servers=[]))
+        assert (stop.reason, stop.detail) == ("init_missing", f"{start}servers: {name}")
+    first = parser(arm)
+    assert first.feed(init_of(arm)) is None  # the init line of a further cycle is held to the lists as well
+    assert first.feed(init_of(arm, plugins=[])).reason == "init_missing"
+
+
+def test_a_missing_name_goes_through_the_name_test():
+    stop = parser("builtin", plugins=["cc-plugin-flag", "me@example.com"]).feed(init_of("builtin"))
+    assert stop.detail.endswith("not in the init line: plugins: [withheld]")
+
+
+def test_what_is_missing_comes_after_every_other_check():
+    less = {"plugins": []}
+    for change, reason in (({"model": OTHER}, "wrong_model"), ({"mcp_servers": ["x"]}, "foreign_server"),
+                           ({"tools": ["Read"]}, "missing_tool"), ({"apiKeySource": "env"}, "api_key")):
+        assert parser("builtin").feed(init_of("builtin", **dict(less, **change))).reason == reason
+
+
+def test_the_new_reason_is_not_one_of_cc_1():
+    assert stream.LIST_STOP == "init_missing" and stream.LIST_STOP not in stream.STOP_REASONS
+    assert Parser(MODEL, tolerated=("EndConversation",)).feed(init(tools=STUDY)) is None
 
 
 # ---------------------------------------------------------------- stops
@@ -167,7 +198,8 @@ def test_a_server_of_the_arm_that_is_not_connected_is_a_flag(arm, servers):
     named = LISTS[arm]["servers"]
     shown = [] if servers == "absent" else [{"name": n, "status": servers} for n in named]
     p = parser(arm)
-    assert p.feed(init_of(arm, mcp_servers=shown)) is None
+    stop = p.feed(init_of(arm, mcp_servers=shown))
+    assert (stop and stop.reason) == ("init_missing" if named and servers == "absent" else None)
     assert p.finish().flags == (["server_not_connected"] if named else [])
 
 
@@ -335,9 +367,11 @@ def test_an_alias_of_a_tool_that_is_not_listed_is_no_alias():
 
 
 def test_a_tool_that_the_lists_name_but_this_session_does_not_is_unlisted():
-    fewer = [t for t in LISTS["plugin"]["tools"] if t != "WebFetch"]
-    p, stop = call("plugin", "WebFetch", tools=fewer)
-    assert stop is None and p.finish().flags == ["unlisted_tool_call"]
+    p = parser("plugin")  # the session is over at its init line; what is read after it is still told apart
+    assert p.feed(init_of("plugin", tools=[t for t in LISTS["plugin"]["tools"] if t != "WebFetch"])) is not None
+    assert p.feed(start("m1", usage())) is None
+    assert p.feed(TOOL_LINES["assistant"](block("tool_use", "WebFetch"))) is None
+    assert p.finish().flags == ["unlisted_tool_call"]
     p, stop = call("plugin", "WebFetch")
     assert stop is None and p.finish().flags == []
 
@@ -345,7 +379,7 @@ def test_a_tool_that_the_lists_name_but_this_session_does_not_is_unlisted():
 def test_the_last_init_line_says_what_is_listed():
     p = parser("builtin")
     assert p.feed(init_of("builtin")) is None
-    assert p.feed(init_of("builtin", tools=["Bash", "Read"])) is None
+    assert p.feed(init_of("builtin", tools=["Bash", "Read"])).reason == "init_missing"
     assert p.feed(TOOL_LINES["assistant"](block("tool_use", "WebFetch"))) is None
     assert p.finish().flags == ["init_repeated", "unlisted_tool_call"] and p.finish().listed == ("Bash", "Read")
 
@@ -424,6 +458,136 @@ def test_a_subagents_call_on_another_model_stops_at_once(arm):
     assert p.feed(side(MODEL)) is None and p.feed(side(stream.SYNTHETIC)) is None
     assert p.feed(side(DATED)).detail == ("a subagent's call ran on model 'claude-sonnet-5-5-20261101', which is "
                                           "neither claude-haiku-5-5 nor a helper model of the configuration")
+
+
+# ---------------------------------------------------------------- the names in the totals
+
+def told(models, helpers=("claude-sonnet-5-5",), arm="builtin", **kw):
+    """(the parser, what it says to a result line with these totals)."""
+    p = Parser(MODEL, helper_models=helpers, expected=arms.expected(arm, LISTS[arm]))
+    assert p.feed(init_of(arm)) is None
+    return p, p.feed(result(modelUsage=models, **kw))
+
+
+@pytest.mark.parametrize("arm", ALL)
+def test_the_sessions_model_with_a_suffix_is_its_model(arm):
+    p, stop = told({MODEL + "[1m]": {"inputTokens": 7, "costUSD": 0.25, "contextWindow": 1000000}}, arm=arm)
+    got = p.finish()
+    assert stop is None and got.flags == ["model_suffix"]
+    assert got.result["model_usage"] == {MODEL: {"inputTokens": 7, "costUSD": 0.25, "contextWindow": 1000000}}
+    p, stop = told({MODEL: {"inputTokens": 7}}, arm=arm)
+    assert stop is None and p.finish().flags == []
+
+
+def test_several_names_of_one_model_are_added_up():
+    p, stop = told({MODEL: {"inputTokens": 7, "outputTokens": 1, "contextWindow": 200000, "maxOutputTokens": 5},
+                    MODEL + "[1m]": {"inputTokens": 30, "contextWindow": 1000000, "costUSD": 0.5, "maxOutputTokens": 4},
+                    MODEL + " me@example.com": {"inputTokens": 100, "cacheCreationEphemeral1hInputTokens": 9},
+                    DATED: {"inputTokens": 2}, "claude-sonnet-5-5[1m]": {"inputTokens": 3}})
+    got = p.finish()
+    assert stop is None and got.flags == ["model_suffix"]
+    assert got.result["model_usage"] == {
+        MODEL: {"inputTokens": 137, "outputTokens": 1, "contextWindow": 1000000, "maxOutputTokens": 5, "costUSD": 0.5,
+                "cacheCreationEphemeral1hInputTokens": 9},
+        "claude-sonnet-5-5": {"inputTokens": 5}}
+
+
+def test_a_helper_model_with_a_suffix_is_stored_under_its_entry():
+    p, stop = told({MODEL: {}, DATED + "[1m]": {"inputTokens": 1}}, ("claude-sonnet-5-5", DATED))
+    assert stop is None and p.finish().result["model_usage"] == {MODEL: {}, DATED: {"inputTokens": 1}}
+    assert p.finish().flags == []  # the flag is about the session's own model
+
+
+def test_any_other_name_in_the_totals_stops_the_run():
+    for name in (OTHER, "x", "claude-haiku", " " + MODEL, "me@example.com"):
+        p, stop = told({MODEL: {"inputTokens": 1}, name: {"inputTokens": 1}})
+        assert stop.reason == "model_changed" and "@" not in stop.detail
+        assert p.finish().result["model_usage"] == {MODEL: {"inputTokens": 1}}
+    p, stop = told({MODEL: {"inputTokens": 1}, stream.SYNTHETIC: {"inputTokens": 0, "costUSD": 0}})
+    assert stop is None and list(p.finish().result["model_usage"]) == [MODEL]
+    assert told({MODEL: {}, stream.SYNTHETIC: {"inputTokens": 1}})[1].reason == "model_changed"
+
+
+def test_a_helpers_call_on_a_model_with_a_suffix_keeps_its_model():
+    p, _ = told({MODEL: {}})
+    for mid, model in (("s1", MODEL + "[1m]"), ("s2", "claude-sonnet-5-5[1m]"), ("s3", DATED)):
+        assert p.feed(assistant(mid, [], usage(), model=model, parent="p1")) is None
+    assert [c["model"] for c in p.finish().side] == [MODEL, "claude-sonnet-5-5", DATED]
+
+
+# ---------------------------------------------------------------- the ends of a stream, and ids
+
+def test_the_totals_are_those_of_the_line_with_the_largest_cost():
+    def lines(*costs):
+        p = parser("builtin")
+        p.feed(init_of("builtin"))
+        for i, cost in enumerate(costs, 1):
+            assert p.feed(result(total_cost_usd=cost, usage={"input_tokens": i}, subagent_stats={"spawned": i},
+                                 modelUsage={MODEL: {"inputTokens": 10 * i}})) is None
+        got = p.finish()
+        return got.result, "totals_order" in got.flags
+    for costs, best in (((0.1, 0.3, 0.2), 2), ((0.1, 0.2, 0.3), 3), ((0.3, 0.3, 0.1), 2), ((0.2, 0.2), 2),
+                        ((0.3, None, 0.1), 3), ((0.3, None), 2), ((0.5,), 1)):
+        got, flagged = lines(*costs)
+        assert (got["total_cost_usd"], got["spawned"]) == (costs[best - 1], best)
+        assert got["model_usage"][MODEL]["inputTokens"] == 10 * best and flagged is (best != len(costs))
+        assert got["usage"]["input_tokens"] == sum(range(1, len(costs) + 1))  # a cycle's own, so added up
+
+
+@pytest.mark.parametrize("arm", ["whole", "nodes"])
+def test_the_largest_totals_count_in_the_arms_of_one_cycle_too(arm):
+    p = parser(arm)
+    p.feed(init_of(arm))
+    for cost, turns in ((0.3, 2), (0.1, 1)):
+        p.feed(result(total_cost_usd=cost, num_turns=turns, modelUsage={MODEL: {"inputTokens": turns}}))
+    got = p.finish()
+    assert got.flags == ["result_repeated", "totals_order"] and got.result["num_turns"] == 1  # the last line's own
+    assert (got.result["total_cost_usd"], got.result["model_usage"]) == (0.3, {MODEL: {"inputTokens": 2}})
+
+
+def test_the_agents_own_count_of_helpers():
+    for stats, count in (({"spawned": 3, "requested": {"unset": 3}}, 3), ({"spawned": 0}, 0), ({"spawned": True}, None),
+                         ({"spawned": "3"}, None), ({}, None), (None, None), ([1], None)):
+        assert told({}, subagent_stats=stats)[0].finish().result["spawned"] == count
+    p = Parser(MODEL)
+    p.feed(init())
+    p.feed(result(subagent_stats={"spawned": 1}))
+    assert "spawned" not in p.finish().result
+
+
+def test_a_stream_that_ends_unfinished_has_a_flag():
+    def flags(*fed, arm="builtin"):
+        p = parser(arm)
+        for text in (init_of(arm), *fed):
+            p.feed(text)
+        return set(p.finish().flags) - {"init_repeated", "result_repeated"}
+
+    def tasks(*names):
+        return line({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": n} for n in names]})
+    again = init_of("builtin")
+    assert flags(result()) == set() == flags(result(), again, result()) == flags(again, result(), result())
+    assert flags(result(), again) == {"cycle_open"} == flags(result(), result(), again)
+    assert flags(tasks("a"), result()) == {"task_open"} and flags(tasks("a"), tasks(), result()) == set()
+    assert flags(tasks("a"), tasks(), result(), tasks("a", "b"), again) == {"cycle_open", "task_open"}
+    assert flags() == set() == flags(again)  # no result line: the session's status says that
+    p = Parser(MODEL)
+    for text in (init(), result(), init(), tasks("a")):
+        p.feed(text)
+    assert p.finish().flags == ["init_repeated"]  # cc-1 has no such flags
+
+
+def test_a_helpers_tool_id_is_not_the_main_loops():
+    def used(p, first):
+        p.feed(first)
+        p.feed(assistant("s1", [tool_use("t1", "Read")], usage(), parent="p1"))
+        p.feed(assistant("s2", [tool_use("t1", "Read")], usage(), parent="p2"))
+        for uuid in ("a", "b"):  # the same block sent again
+            p.feed(assistant("m1", [tool_use("t1", "Bash")], usage(), uuid=uuid))
+        got = p.finish()
+        return [u["name"] for u in got.tool_uses], [c["tools"] for c in got.calls + got.side]
+    assert used(parser("builtin"), init_of("builtin")) == (["Bash"], [["Bash"], ["Read"], ["Read"]])
+    own = Parser(MODEL, tolerated=("Read", "Bash"))
+    assert used(own, init()) == ([], [[], ["Read"], []])  # as cc-1 reads it
 
 
 def test_helper_models_in_cc_1_are_as_they_were():

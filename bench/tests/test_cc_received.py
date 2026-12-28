@@ -259,6 +259,24 @@ def test_evidence_in_two_results_counts_by_the_end():
     assert m["first"]["judgement"] == HALF and m["end"]["judgement"] == HIT
 
 
+def test_evidence_by_the_end_is_that_of_the_reads():
+    """A result that is no read holds no evidence, though its lines count for the share of the file."""
+    short, _ = datasets.prepare(Question("q", "d", "?", [[B]], []), datasets.canon(FILE))
+    m = measure(FILE, short, [Call("Bash", {"command": "grep cats x.md"}, B)])
+    assert m["first"] is None and m["end"] == {"share": 6 / 40, "whole": False, "judgement": MISS, "reads": 0}
+    m = measure(FILE, short, [Call("Bash", {"command": "grep cats x.md"}, B), Call("Read", {}, numbered(A))])
+    assert m["end"] == {"share": 16 / 40, "whole": False, "judgement": MISS, "reads": 1}
+    m = measure(FILE, short, [Call("Read", {}, numbered(A)), Call("Read", {}, numbered(A + "\n" + B))])
+    assert m["first"]["judgement"] == MISS and m["end"]["judgement"]["hit"] is True
+
+
+def test_only_the_plugins_own_skill_is_counted():
+    def uses(*names):
+        return measure(FILE, ITEM, [Call("Skill", {"skill": n}, "ok") for n in names])["skill_plugin"]
+    assert [uses("other"), uses("excerpt"), uses("other", "pdf", received.PLUGIN_SKILL)] == [0, 1, 1]
+    assert uses("excerpt", "excerpt", "other") == 2
+
+
 def test_a_line_that_two_results_hold_in_two_halves_is_not_received():
     m = measure(FILE, ITEM, [Call("Bash", {}, "The mill on the hill"), Call("Bash", {}, "was shut in May.")])
     assert m["end"]["share"] == 0.0

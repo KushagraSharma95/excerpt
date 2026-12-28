@@ -13,13 +13,18 @@ the tool server's log. Every difference is `nodes` minus `whole`. An export
 line of protocol cc-1 does not name its model, so its prices do: the `units`
 and the `usd` of every line that is used must be those of the plan's model.
 
+An export line has no date, so the day of the earlier run is what the author
+states when the record is made (`ran_on`).
+
 With a `subset`, another plan, only the questions that it holds are looked up
 (`compare.within`), and the record names that plan by its hash.
 """
 from __future__ import annotations
 
+import datetime
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -34,13 +39,34 @@ EARLIER_JSON = "earlier.json"
 EARLIER_MD = "earlier.md"
 MEASURES = ("calls", "seconds", "f1", "whole_by_end")
 ROUNDED = 1e-8  # an export line's usd is rounded to eight decimals
-KEYS = ("record", "plan_sha256", "model", "profile", "resamples", "seed", "questions", "all", "by_stratum",
-        "per_question", "export_sha256")
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+          "November", "December")
+KEYS = ("record", "ran_on", "plan_sha256", "model", "profile", "resamples", "seed", "questions", "all",
+        "by_stratum", "per_question", "export_sha256")
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 KEYS_SUBSET = ("subset_sha256", "subset_questions")  # more keys of a record made with a subset
 
 
 class EarlierError(InputError):
     """The earlier run is not one of the plan's model, or a record of it cannot be read."""
+
+
+def date_of(text: object) -> Optional[datetime.date]:
+    """The calendar date that a text YYYY-MM-DD names, or None."""
+    if not isinstance(text, str) or not _DATE.fullmatch(text):
+        return None
+    try:
+        return datetime.date(*map(int, text.split("-")))
+    except ValueError:
+        return None
+
+
+def stated(d: Record) -> str:
+    """The sentence on the day of the earlier run and on its intervals, from a record or the part of it that
+    `compare.json` keeps."""
+    day = date_of(d["ran_on"])
+    return f"The earlier run ran on {day.day} {MONTHS[day.month - 1]} {day.year}, as stated when the record was " \
+           f"made. Its intervals are 95%, from {d['resamples']} draws of the documents with the seed {d['seed']}."
 
 
 def session(rec: Record, model: str) -> Session:
@@ -55,10 +81,12 @@ def session(rec: Record, model: str) -> Session:
                    len(rec["calls"]), rec.get("wall_s"), analyse.score(rec), analyse.whole_by_end(rec))
 
 
-def earlier(records: Dict[forecast.Key, Record], plan: Dict[str, Any], resamples: int, seed: int,
-            subset: Optional[Dict[str, Any]] = None) -> Record:
-    """The record of the earlier run. EarlierError when no question of the plan, or of the subset, has both
-    sessions."""
+def earlier(records: Dict[forecast.Key, Record], plan: Dict[str, Any], ran_on: str, resamples: int,
+            seed: int, subset: Optional[Dict[str, Any]] = None) -> Record:
+    """The record of the earlier run, which ran on the day `ran_on` (YYYY-MM-DD). EarlierError for no such date, and
+    when no question of the plan, or of the subset, has both sessions."""
+    if date_of(ran_on) is None:
+        raise EarlierError(f"{ran_on!r} is no calendar date of the form YYYY-MM-DD")
     whole_plan, plan = plan, compare.within(plan, subset)
     model, questions = plan["model"], study.plan_questions(plan)
     found = {q: [records[(q, a)] for a in ARMS if (q, a) in records] for q in questions}
@@ -74,7 +102,8 @@ def earlier(records: Dict[forecast.Key, Record], plan: Dict[str, Any], resamples
     def of(group: List[str]) -> Record:
         return compare.comparison("nodes", "whole", by_arm, group, model, draws, MEASURES)
     return {
-        "record": "earlier", "plan_sha256": plans.plan_hash(whole_plan), **compare.subset_keys(subset),
+        "record": "earlier", "ran_on": ran_on, "plan_sha256": plans.plan_hash(whole_plan),
+        **compare.subset_keys(subset),
         "model": model, "profile": profile(model).name, "resamples": resamples, "seed": seed,
         "questions": {"planned": len(questions), "compared": len(pairs),
                       "not_found": sum(1 for q in questions if not found[q]),
@@ -92,8 +121,29 @@ def _interval(value: Any) -> bool:
     return value is None or (isinstance(value, list) and len(value) == 2 and all(map(forecast._number, value)))
 
 
+def _whole_number(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _maybe(value: Any) -> bool:
     return value is None or forecast._number(value)
+
+
+def _block_absent(b: Any, at: str) -> Optional[str]:
+    """What to say of a key that a value in the place of a `compare.comparison` with MEASURES does not have."""
+    if not isinstance(b, dict):
+        return None
+    inner = (("mean", ("x", "y")), ("mean.x", ("units", "cents")), ("mean.y", ("units", "cents")),
+             ("difference", ("units", "units_interval", "cents", "cents_interval"))) \
+        + tuple((m, ("pairs", "x", "y", "difference", "interval")) for m in MEASURES)
+    found = compare.absent(b, ("x", "y", "pairs", "mean", "relative", "interval", "difference", "x_cheaper", "ties")
+                           + MEASURES, at)
+    for way, keys in inner:
+        part: Any = b
+        for key in way.split("."):
+            part = part.get(key) if isinstance(part, dict) else None
+        found = found or (compare.absent(part, keys, f"{at}{way}.") if isinstance(part, dict) else None)
+    return found
 
 
 def _is_block(b: Any) -> bool:
@@ -124,8 +174,14 @@ def load(path: Path, plan: Dict[str, Any], subset: Optional[Dict[str, Any]] = No
     except ValueError as e:  # not UTF-8 or not strict JSON
         raise EarlierError(f"{path}: not a record of cc earlier ({e})") from None
     keys = KEYS + (KEYS_SUBSET if isinstance(data, dict) and KEYS_SUBSET[0] in data else ())
-    if not isinstance(data, dict) or sorted(data) != sorted(keys) or data["record"] != "earlier":
+    if not isinstance(data, dict) or data.get("record") != "earlier" or set(data) - set(keys):
         raise EarlierError(f"{path}: not a record of cc earlier")
+    counts = ("planned", "compared", "not_found", "not_complete") \
+        + (("outside_subset",) if KEYS_SUBSET[0] in data else ())
+    lacks = compare.absent(data, keys) or _block_absent(data["all"], "all.") or (
+        compare.absent(data["questions"], counts, "questions.") if isinstance(data["questions"], dict) else None)
+    if lacks:
+        raise EarlierError(f"{path}: not a record of cc earlier: {lacks}")
     sha = plans.plan_hash(plan)
     if data["plan_sha256"] != sha or data["model"] != plan["model"]:
         raise EarlierError(f"{path}: made for the plan {forecast.short(data['plan_sha256'])}, not "
@@ -133,10 +189,10 @@ def load(path: Path, plan: Dict[str, Any], subset: Optional[Dict[str, Any]] = No
     mine = compare.subset_keys(subset)
     if {k: data[k] for k in KEYS_SUBSET if k in data} != mine:
         raise EarlierError(f"{path}: made for {_subset_named(data)}, not for {_subset_named(mine)}")
-    counts = ("planned", "compared", "not_found", "not_complete") + (("outside_subset",) if mine else ())
     known = set(study.plan_questions(compare.within(plan, subset)))
     rows, asked = data["per_question"], data["questions"]
-    if not (_is_block(data["all"]) and isinstance(asked, dict)
+    if not (date_of(data["ran_on"]) and forecast._is_count(data["resamples"]) and _whole_number(data["seed"])
+            and _is_block(data["all"]) and isinstance(asked, dict)
             and all(forecast._is_count(asked.get(k)) for k in counts)
             and isinstance(rows, list) and all(isinstance(r, list) and len(r) == 1 + len(ARMS)
                                                and isinstance(r[0], str) and r[0] in known
@@ -202,13 +258,13 @@ def markdown(d: Record) -> str:
              f"Plan {d['plan_sha256']}, model {d['model']}. These sessions ran before the test of the plugin was "
              "designed. They are the study's two arms: its own tool giving the whole file, and its own tool giving "
              "the sections that fit the question. No session of the plugin is in this file, and nothing in it is a "
-             "verdict.", "",
+             "verdict.", "", stated(d), "",
              f"Of the {within}'s {asked['planned']} questions, {asked['compared']} have a usable session in both arms; "
              f"{asked['not_found']} were not found and {asked['not_complete']} are not complete. "
              + (f"{asked['outside_subset']} lines belong to questions of the plan outside the subset. "
                 if "outside_subset" in asked else "") + "A difference is "
              "sections minus whole file: below zero, the sections cost less. A unit is the price of one uncached input "
-             f"token. Intervals are 95%, from {d['resamples']} draws of the documents with the seed {d['seed']}.", "",
+             "token.", "",
              "## All questions", ""] + table(d["all"]) + [""]
     for k, block in d["by_stratum"].items():
         lines += [f"## Size group {k}: {block['pairs']} questions", ""] + table(block) + [""]

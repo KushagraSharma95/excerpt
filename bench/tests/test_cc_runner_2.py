@@ -436,6 +436,7 @@ GUARDED = [
     ({"plugins": [{"name": "superpowers"}]}, "plugins_loaded", "superpowers"),
     ({"missing_tools": [P + "excerpt_read"]}, "missing_tool", P + "excerpt_read"),
     ({"missing_tools": ["Read"]}, "missing_tool", "Read"),
+    ({"missing_tools": ["ToolSearch"]}, "init_missing", "tools: ToolSearch"),
     ({"api_key_source": "user"}, "api_key", "apiKeySource"),
     ({"model_override": "claude-opus-5-5"}, "wrong_model", "claude-opus-5-5"),
     ({"overage": True}, "overage", ""),
@@ -557,6 +558,8 @@ def test_the_arms_of_the_study_keep_the_records_of_cc_1(five, tmp_path):
         for key in set(old[arm]) - varies:
             if key == "init":  # its names are kept as one hash too
                 new[arm][key].pop("names_sha256")
+            if key == "result":  # with the agent's own count of helpers, which this stand-in does not give
+                assert new[arm][key].pop("spawned") is None
             assert new[arm][key] == old[arm][key], key
         assert new[arm]["denials"] == 0 and new[arm]["cwd_changes"] == []
 
