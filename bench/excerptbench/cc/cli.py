@@ -1,8 +1,8 @@
 """Command line of the sessions with the command-line agent: python -m excerptbench cc <command> ...
 
 Commands: check, init-config, smoke, plan-trial, offline-rows, plan-study,
-check-plan, run, status, export, calibrate, params, predict, analyse, picks,
-review.
+plan-installed, check-plan, run, status, export, calibrate, params, predict,
+analyse, picks, review.
 A usage error is one line on stderr with exit code 2, and so is a refused
 input. `check` exits 3 when a preflight check fails (for example, the login
 is not a subscription); `smoke` and `run` return the runner's exit code (0
@@ -30,8 +30,8 @@ from ..files import InputError
 from . import analyse, forecast, guard, journal, picks, report, review, runner, stream, study
 from . import plan as plans
 from .command import CommandError
-from .spec import (ARMS, CACHE_TTLS, DEFAULT_VARIANT, INSTRUCTION_VARIANTS, ISOLATIONS, MODELS, PROTOCOL, Config,
-                   ConfigError, validate)
+from .spec import (ARMS, ARMS_2, CACHE_TTLS, DEFAULT_VARIANT, INSTRUCTION_VARIANTS, ISOLATIONS, KINDS_2, MODELS,
+                   PROTOCOL, Config, ConfigError, validate)
 
 # The built-in document of `smoke`: plain prose in six sections; the answer is in "History".
 SMOKE_DOC_ID = "harbour-library"
@@ -159,6 +159,21 @@ def _parser() -> argparse.ArgumentParser:
                    help="leave out the questions of these plans")
     s.add_argument("--within", type=Path, default=None, metavar="PLAN",
                    help="draw only from this plan's questions, in its order")
+    s.add_argument("--out", type=Path, required=True)
+
+    s = sub.add_parser("plan-installed", help="write a plan of protocol cc-2 (the plugin as installed) on questions "
+                                              "of a cc-1 plan")
+    s.add_argument("--base", type=Path, required=True, metavar="PLAN",
+                   help="the cc-1 plan whose questions are drawn from; its split must fit --kind")
+    s.add_argument("--first", type=Path, default=None, metavar="PLAN",
+                   help="a cc-1 plan on some of those questions: all of them are taken before any is drawn")
+    s.add_argument("--per-stratum", type=_positive, required=True, metavar="N", help="questions per size stratum")
+    s.add_argument("--seed", type=int, required=True)
+    s.add_argument("--arms", nargs="+", action="extend", required=True, choices=ARMS_2, metavar="ARM",
+                   help=f"one session per question in each of these arms ({', '.join(ARMS_2)})")
+    s.add_argument("--model", required=True, choices=sorted(MODELS))
+    s.add_argument("--kind", required=True, choices=KINDS_2,
+                   help="rehearsal: the split train; installed: the split test")
     s.add_argument("--out", type=Path, required=True)
 
     s = sub.add_parser("check-plan", help="check a plan against the data (and its predictions) without running")
@@ -428,6 +443,21 @@ def _plan_study(args: argparse.Namespace) -> int:
     return 0
 
 
+def _plan_installed(args: argparse.Namespace) -> int:
+    if args.out.exists():
+        raise InputError(f"{args.out} exists; a file is never overwritten, choose another name")
+    base = _sample(args.base, "--base")
+    first = None if args.first is None else _sample(args.first, "--first")
+    plan = plans.installed(base, args.seed, args.per_stratum, args.arms, MODELS[args.model], args.kind, first)
+    study.write_new(args.out, plans.dumps(plan))
+    source, sessions = plan["source"], plan["sessions"]
+    counts = [sum(1 for s in sessions if s["stratum"] == k) // len(plan["arms"]) for k in range(3)]
+    _say(f"{args.out}: {sum(counts)} questions ({source['first']} from the first plan, {source['drawn']} drawn), "
+         f"{len(sessions)} sessions in the arms {', '.join(plan['arms'])}, questions per stratum {counts}, "
+         f"plan sha256 {plans.plan_hash(plan)}")
+    return 0
+
+
 def _load_split(plan: Dict[str, Any], data: Path) -> Split:
     try:
         return datasets.load(plan["dataset"], data, plan["split"])
@@ -436,7 +466,7 @@ def _load_split(plan: Dict[str, Any], data: Path) -> Split:
 
 
 def _check_plan(args: argparse.Namespace) -> int:
-    plan = plans.load(args.plan)
+    plan = plans.load(args.plan, plans.PROTOCOLS)
     if args.predictions is not None and plan["kind"] not in plans.MAIN_KINDS:
         raise InputError(f"--predictions is only for plans of the kinds {list(plans.MAIN_KINDS)}, not for a "
                          f"{plan['kind']} plan")
@@ -557,14 +587,15 @@ def _picks(args: argparse.Namespace) -> int:
     return 0
 
 
-def _sample(path: Path) -> Dict[str, Any]:
-    """A plan of `--samples`; a refusal names its file, since the command takes several plans. That of a file that
-    cannot be read begins by naming it (`plans.load`), so the path is not put in front of it once more."""
+def _sample(path: Path, option: str = "--samples") -> Dict[str, Any]:
+    """A plan of `--samples` (or of another `option` of a command that takes several plans); a refusal names the
+    option and the file. That of a file that cannot be read begins by naming it (`plans.load`), so the path is not
+    put in front of it once more."""
     try:
         return plans.load(path)
     except plans.PlanError as e:
         named = str(e).startswith(f"cannot read the plan {path}: ")
-        raise plans.PlanError(f"--samples: {e}" if named else f"--samples {path}: {e}") from None
+        raise plans.PlanError(f"{option}: {e}" if named else f"{option} {path}: {e}") from None
 
 
 def _review(args: argparse.Namespace) -> int:
@@ -595,6 +626,6 @@ def _review(args: argparse.Namespace) -> int:
 
 
 COMMANDS = {"check": _check, "init-config": _init_config, "smoke": _smoke, "plan-trial": _plan_trial,
-            "offline-rows": _offline_rows, "plan-study": _plan_study, "check-plan": _check_plan, "run": _run,
-            "status": _status, "export": _export, "calibrate": _calibrate, "params": _params, "predict": _predict,
-            "analyse": _analyse, "picks": _picks, "review": _review}
+            "offline-rows": _offline_rows, "plan-study": _plan_study, "plan-installed": _plan_installed,
+            "check-plan": _check_plan, "run": _run, "status": _status, "export": _export, "calibrate": _calibrate,
+            "params": _params, "predict": _predict, "analyse": _analyse, "picks": _picks, "review": _review}

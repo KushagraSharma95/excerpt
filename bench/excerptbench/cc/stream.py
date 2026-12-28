@@ -500,9 +500,44 @@ class Stop:
     detail: str
 
 
+@dataclass(frozen=True)
+class Expected:
+    """What a session's stream may show: the names that the parser's guard compares with.
+
+    The default is protocol cc-1 with the tolerated names of `spec`. In
+    protocol cc-2 the names come from the lists file (`arms.expected`).
+    Names are compared as the agent gave them, not as `safe_name` shows them:
+    a name that a lists file can hold only as "[withheld]" matches nothing.
+    """
+
+    tools: Tuple[str, ...] = TOOL_NAMES + TOLERATED_TOOLS  # tools the init line may list
+    own_tools: Tuple[str, ...] = TOOL_NAMES  # tools it must list
+    servers: Tuple[str, ...] = (SERVER,)  # MCP servers it may list
+    own_server: Optional[str] = SERVER  # the server that must be connected; None: the session has none of its own
+    plugins: Tuple[str, ...] = TOLERATED_PLUGINS  # plugins it may list
+    from_lists: bool = False  # cc-2: the model may call only what the init line lists; stops speak of the lists
+    flag_other_calls: bool = True  # a call of a tool that is not in `own_tools` sets `tolerated_tool_called`
+
+
+# What a stop says before the names it found: under cc-1, and when the names come from a lists file.
+_SAYS = {
+    "foreign_tool": ("tools outside the workspace", "tools outside the lists of this arm"),
+    "missing_tool": ("workspace tools not listed", "tools of this arm not listed"),
+    "foreign_server": ("MCP servers other than the workspace", "MCP servers outside the lists of this arm"),
+    "foreign_tool_call": ("the model called a tool outside the workspace",
+                          "the model called a tool that the init line does not list"),
+}
+
+
 @dataclass
 class Parsed:
-    """Everything the parser read from one session's stream, as whitelisted records."""
+    """Everything the parser read from one session's stream, as whitelisted records.
+
+    Three fields hold text of the session: `tool_uses` (the inputs),
+    `answer_text` and `result_texts`. None of them goes into a session record
+    or an export line, and `result_texts`, which the text measures read, is
+    written nowhere.
+    """
 
     init: Optional[Dict[str, Any]]
     calls: List[Dict[str, Any]]
@@ -521,6 +556,7 @@ class Parsed:
     identity: List[bool]
     stop: Optional[Stop]
     shape: Dict[str, Any]
+    result_texts: List[str] = field(default_factory=list, repr=False)  # the text of each entry of `tool_results`
 
 
 @dataclass
@@ -549,14 +585,16 @@ class Parser:
 
     `feed(line)` returns a Stop the first time a guard decision is made and
     None otherwise; `finish()` returns the Parsed record. Neither raises on
-    odd input.
+    odd input. Without `expected` the guard is that of protocol cc-1 with the
+    tolerated tools and plugins given; with it, `expected` alone says what
+    the session may show, and the two tolerated lists are not used.
     """
 
     def __init__(self, model: str, tolerated: Sequence[str] = TOLERATED_TOOLS, helper_models: Sequence[str] = (),
-                 tolerated_plugins: Sequence[str] = TOLERATED_PLUGINS):
+                 tolerated_plugins: Sequence[str] = TOLERATED_PLUGINS, expected: Optional[Expected] = None):
         self.model = model
-        self.tolerated = tuple(tolerated)
-        self.tolerated_plugins = tuple(tolerated_plugins)
+        self.expected = expected if expected is not None else \
+            Expected(tools=TOOL_NAMES + tuple(tolerated), plugins=tuple(tolerated_plugins))
         self.helper_models = tuple(helper_models)
         self.init: Optional[Dict[str, Any]] = None
         self.stop: Optional[Stop] = None
@@ -570,6 +608,8 @@ class Parser:
         self.rate_limits: List[Dict[str, Any]] = []
         self.tool_uses: List[Dict[str, Any]] = []
         self.tool_results: List[Dict[str, Any]] = []
+        self.result_texts: List[str] = []
+        self._listed: Tuple[str, ...] = ()  # the tools of the last init line, as the agent named them
         self._calls: Dict[Key, _Call] = {}
         self._order: List[Key] = []
         self._open: Dict[Optional[str], Key] = {}  # parent -> the call whose stream events are open
@@ -686,34 +726,35 @@ class Parser:
                 "servers": [[s["name"], s["status"]] for s in init["mcp_servers"]],
                 "plugins": _length(plugins), "agents": init["agents"], "skills": init["skills"],
                 "slash_commands": init["slash_commands"], "version": init["version"]}
-        workspace = [s for n, s in servers if n == SERVER]
-        if not workspace or any(s != "connected" for s in workspace):
+        want = self.expected
+        workspace = [s for n, s in servers if n == want.own_server]
+        if want.own_server is not None and (not workspace or any(s != "connected" for s in workspace)):
             self.flags.add("server_not_connected")
         if obj.get("permissionMode") != "dontAsk":
             self.flags.add("permission_mode_differs")
         source = obj.get("apiKeySource")
         if source != "none":
             return Stop("api_key", f"apiKeySource is {_shown(source)}, not 'none'")
-        for e in errors if isinstance(errors, list) else []:
-            if isinstance(e, dict) and e.get("name") == SERVER:
+        for e in errors if isinstance(errors, list) and want.own_server is not None else []:
+            if isinstance(e, dict) and e.get("name") == want.own_server:
                 return Stop("server_refused", f"the agent refused the tool server: {safe_name(e.get('type'))}")
         if not tools_ok:
             return Stop("shape", "the init line's tools are not a list of names")
-        allowed = set(TOOL_NAMES) | set(self.tolerated)
-        foreign = sorted({safe_name(t) for t in tools if t not in allowed})
+        self._listed = tuple(tools)
+        foreign = sorted({safe_name(t) for t in tools if t not in want.tools})
         if foreign:
-            return Stop("foreign_tool", "tools outside the workspace: " + ", ".join(foreign))
-        missing = sorted(t for t in TOOL_NAMES if t not in tools)
+            return self._names_stop("foreign_tool", foreign)
+        missing = sorted(t for t in want.own_tools if t not in tools)
         if missing:
-            return Stop("missing_tool", "workspace tools not listed: " + ", ".join(missing))
-        other = sorted({safe_name(n) for n, _ in servers if isinstance(n, str) and n != SERVER})
+            return self._names_stop("missing_tool", missing)
+        other = sorted({safe_name(n) for n, _ in servers if isinstance(n, str) and n not in want.servers})
         if other:
-            return Stop("foreign_server", "MCP servers other than the workspace: " + ", ".join(other))
+            return self._names_stop("foreign_server", other)
         if not servers_ok:
             return Stop("shape", "the init line's MCP servers are in a shape the runner does not understand")
         if not isinstance(plugins, list):
             return Stop("shape", "the init line's plugins are not a list")
-        others = sorted({_plugin(p) for p in plugins if _plugin_name(p) not in self.tolerated_plugins})
+        others = sorted({_plugin(p) for p in plugins if _plugin_name(p) not in want.plugins})
         if others:
             return Stop("plugins_loaded", "plugins: " + ", ".join(others))
         model = obj.get("model")
@@ -723,19 +764,26 @@ class Parser:
 
     # -- calls
 
+    def _names_stop(self, reason: str, names: Sequence[str]) -> Stop:
+        """A stop whose detail lists names (see `_SAYS`)."""
+        return Stop(reason, _SAYS[reason][1 if self.expected.from_lists else 0] + ": " + ", ".join(names))
+
     def _tool_blocks(self, blocks: object) -> Optional[Stop]:
-        """The guard on tool calls: every block whose type ends in `tool_use` names a workspace tool."""
+        """The guard on tool calls: every block whose type ends in `tool_use` names a tool the session may call,
+        which is one of its own tools, a tolerated one (cc-1) or one that the init line lists (cc-2)."""
+        may_call = self._listed if self.expected.from_lists else self.expected.tools
         for b in blocks if isinstance(blocks, list) else []:
             if not isinstance(b, dict) or not isinstance(b.get("type"), str) or not b["type"].endswith("tool_use"):
                 continue
             name = b.get("name")
-            if name in TOOL_NAMES:
+            if name in self.expected.own_tools:
                 continue
-            if name in self.tolerated:
-                self.flags.add("tolerated_tool_called")
+            if name in may_call:
+                if self.expected.flag_other_calls:
+                    self.flags.add("tolerated_tool_called")
                 continue
-            return Stop("foreign_tool_call", "the model called a tool outside the workspace: "
-                        + (safe_name(name) if isinstance(name, str) and name else "a tool without a name"))
+            return self._names_stop("foreign_tool_call", [safe_name(name) if isinstance(name, str) and name
+                                                          else "a tool without a name"])
         return None
 
     def _model_stop(self, model: object) -> Optional[Stop]:
@@ -884,6 +932,7 @@ class Parser:
                 self.tool_results.append({"tool_use_id": tid if isinstance(tid, str) else None,
                                           "is_error": block.get("is_error") is True, "chars": len(text),
                                           "sha256": digest(text)})
+                self.result_texts.append(text)
 
     def _result(self, obj: dict) -> Optional[Stop]:
         if self.result is not None:
@@ -988,7 +1037,8 @@ class Parser:
                       tool_results=list(self.tool_results), answer_text=answer, result=self.result,
                       retries=list(self.retries), rate_limits=list(self.rate_limits), other=dict(self.other),
                       events=dict(self.events), unparsed=self.unparsed, side_calls=len(side_calls),
-                      flags=sorted(flags), identity=identity, stop=self.stop, shape=shape)
+                      flags=sorted(flags), identity=identity, stop=self.stop, shape=shape,
+                      result_texts=list(self.result_texts))
 
 
 def _servers(value: object) -> Tuple[List[Tuple[object, Optional[str]]], bool]:

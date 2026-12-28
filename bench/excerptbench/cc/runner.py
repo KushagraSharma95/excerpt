@@ -62,7 +62,8 @@ from ..live.tools import Workspace
 from ..readers import Prepared
 from . import command, guard, journal, score, stream
 from . import plan as plans
-from .spec import INSTRUCTION_VARIANTS, TOOL_NAMES, Config, PriceError, canonical, config_hash, profile, validate
+from .spec import (INSTRUCTION_VARIANTS, PROTOCOL, TOOL_NAMES, Config, PriceError, canonical, config_hash, profile,
+                   validate)
 
 SERVE = Path(__file__).resolve().parent / "serve.py"
 FINAL = ("ok", "no_final_line", "max_turns", "budget")  # never run again
@@ -634,6 +635,8 @@ def run(config: Config, plan: Dict[str, Any], split: Split, run_dir: Path, limit
     """
     validate(config)
     plans.validate(plan)
+    if plan["protocol"] != PROTOCOL:  # the sessions of cc-2 need arms, lists and files that this runner does not have
+        raise PrepareError(f"the runner takes plans of protocol {PROTOCOL} only, not {plan['protocol']}")
     if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
         raise ValueError("the limit must be a positive integer")
     if stop_at is not None and (isinstance(stop_at, bool) or not isinstance(stop_at, (int, float))
