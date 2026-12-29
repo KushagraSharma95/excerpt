@@ -107,3 +107,30 @@ The command, from the folder `bench`, with the configuration of the run and a fi
 ```
 python3 -m excerptbench cc lists --config CONFIG --arms whole nodes builtin plugin plugin-only --out FILE
 ```
+
+## The rehearsals
+
+`rehearsal/` holds what the rehearsals of 29 December 2026 on the author's Mac wrote: the lists that the runs
+use, and the export lines of the sessions on train questions. Note 12 in the last section of
+`prereg/addendum-2.md` says what they showed. The export lines are no results: `cc compare` marks such a file
+as a rehearsal and writes no sentence for it.
+
+| File | What it is | SHA-256 |
+| --- | --- | --- |
+| `rehearsal/lists-haiku.json` | The lists of the five arms, made at 07:58, Dublin time, with the option of note 11. The main part runs with them | `7b5cd9da22f2c725222a84be1e576327d840e68a907c8cb34b51327a4000f0ee` |
+| `rehearsal/haiku.jsonl` | 25 sessions on Haiku: five train questions in the five arms | `7ae510985f62312d65661f33a7a919186fa82f4163b2513eb69965b600f5e609` |
+| `rehearsal/lists-sonnet.json` | The lists of arms 3 and 4 for Sonnet, made at 08:08 | `308b9092e714901df821fd917be85595fef268b43e0245dd06cb1334e4d013c1` |
+| `rehearsal/sonnet.jsonl` | 4 sessions on Sonnet: two train questions in arms 3 and 4 | `2f077f9ccbeffdf1d5c5aa4828c1739203cafb15e192aa0ee422cee1f393f2dc` |
+| `rehearsal/lists-opus.json` | The lists of arms 3 and 4 for Opus, made at 08:09 | `8627bec4c6912da42c12d9279a4f3c6f513601af1d81989d51fb36a8ffd97986` |
+| `rehearsal/opus.jsonl` | 4 sessions on Opus: two train questions in arms 3 and 4 | `5ee9d97713b1ec5c5936d4981b68a8b476e4ea47e5d0aa5e68d1c7cad1d0954e` |
+
+Each lists file was written twice in a row and was the same both times. There is no rehearsal on Fable yet:
+its run stopped at the weekly ceiling before its first session on a train question (note 12).
+
+The commands of a rehearsal, from the folder `bench`: the lists as above, then the run on the rehearsal plan of
+the model and the export. `N` is 25 for Haiku and 4 for the other models, and `USD` is 1 and 3:
+
+```
+python3 -m excerptbench cc run --config CONFIG --plan results/cc-installed/plans/rehearsal-MODEL.plan --data DATA --run-dir DIR --lists LISTS --stop-at-utilization 0.40 --stop-at-usd USD --limit N
+python3 -m excerptbench cc export --run-dir DIR --out results/cc-installed/rehearsal/MODEL.jsonl
+```
