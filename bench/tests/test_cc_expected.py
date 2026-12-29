@@ -515,6 +515,44 @@ def test_a_helpers_call_on_a_model_with_a_suffix_keeps_its_model():
     assert [c["model"] for c in p.finish().side] == [MODEL, "claude-sonnet-5-5", DATED]
 
 
+COUNTED = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "webSearchRequests",
+           "webFetchRequests", "costUSD", "cacheCreationEphemeral5mInputTokens", "cacheCreationEphemeral1hInputTokens")
+
+
+@pytest.mark.parametrize("field", COUNTED)
+def test_a_synthetic_entry_is_passed_over_when_it_counts_nothing(field):
+    zero = dict(dict.fromkeys(COUNTED, 0), contextWindow=200000, maxOutputTokens=32000)
+    for size in ({}, {"contextWindow": 0}, {"maxOutputTokens": 0}):
+        p, stop = told({MODEL: {"inputTokens": 1}, stream.SYNTHETIC: dict(zero, **size)})
+        assert stop is None and p.finish().result["model_usage"] == {MODEL: {"inputTokens": 1}}
+    for entry in (dict(zero, **{field: 1}), {field: 1}):
+        assert told({MODEL: {"inputTokens": 1}, stream.SYNTHETIC: entry})[1].reason == "model_changed"
+
+
+@pytest.mark.parametrize("more, same", [("[1m]", True), ("-20261001", True), (" x", True), ("", True), ("0", False),
+                                        ("0-20261001", False), ("x", False), ("\u0665", False)])
+def test_a_suffix_starts_with_neither_a_letter_nor_a_digit(more, same):
+    def reason(stop):
+        return None if stop is None else stop.reason
+    helper = "claude-sonnet-5-5"
+    for name in (MODEL + more, helper + more):
+        p, stop = told({name: {"inputTokens": 1}})
+        assert reason(stop) == (None if same else "model_changed")
+        assert list(p.finish().result["model_usage"]) == ([name[:len(name) - len(more)]] if same else [])
+        p, _ = told({})  # a helper's call
+        assert reason(p.feed(assistant("s1", [], usage(), model=name, parent="p1"))) == \
+            (None if same else "model_changed")
+        if same:
+            assert p.finish().side_same == int(name.startswith(MODEL))
+    p = parser("builtin")
+    assert reason(p.feed(init_of("builtin", model=MODEL + more))) == (None if same else "wrong_model")
+    for call_line in (start("m1", usage(), model=MODEL + more), assistant("m1", [], usage(), model=MODEL + more)):
+        p = parser("builtin")
+        assert p.feed(init_of("builtin")) is None and reason(p.feed(call_line)) == (None if same else "model_changed")
+    p = Parser(MODEL)  # cc-1 looks at the beginning alone, as it did in the study
+    assert p.feed(init(model=MODEL + more)) is None and p.feed(result(modelUsage={MODEL + more: {}})) is None
+
+
 # ---------------------------------------------------------------- the ends of a stream, and ids
 
 def test_the_totals_are_those_of_the_line_with_the_largest_cost():

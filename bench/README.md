@@ -2799,14 +2799,19 @@ line and result line, and this is how it is read (in the three arms with a real 
   lines. The cost and the tokens per model count from the start of the session and only
   grow, so they are those of the result line with the largest cost (in every arm). When
   that is not the last line, the session has the flag `totals_order`.
-- A name in the tokens per model that starts with the plan's model is that model, whatever
-  follows (a date, `[1m]`): the counts stand under the plan's name, and the session has
-  the flag `model_suffix`. A name that starts with a helper model of the configuration
-  counts as that one. Any other name stops the run (`model_changed`).
+- A name in the tokens per model that is the plan's model with a suffix (a date, `[1m]`)
+  is that model: the counts stand under the plan's name, and the session has the flag
+  `model_suffix`. A suffix starts with neither a letter nor a digit, so
+  `claude-haiku-5-50` is not `claude-haiku-5-5`. A helper model of the configuration with
+  a suffix counts as that one. Any other name stops the run (`model_changed`), but for an
+  entry `<synthetic>` that counts no token and no cost. The same rule holds for the model
+  of the init line and of every call.
 - The answer is the text of the last result line that holds a `Final answer:` line: the
   agent can answer first and then only take note of what its helper reported. When no
   result line holds one, it is the last text that is not empty. `answer_cycle` says which
-  result line it was.
+  result line it was. A `Final answer:` line is what the study's scoring takes for one
+  (`score.final_answer`), so a cycle whose last line has another form
+  (`Final answer : x`) is passed over when another cycle has the plain form.
 - The session is over `exit_grace_s` after its last line, but not while a cycle is open
   or a background task is running. `timeout_s` holds in any case. When the agent ends
   before that, the status stays what the result lines say, and the session has the flag
@@ -2889,7 +2894,10 @@ there were no others. `PLAN` is a plan of `cc-1` or `cc-2` on the same data set 
 one with a question that `--plan` does not have is refused. The questions stand in the
 order of `PLAN`, so the draws are those of a run of `PLAN` itself. The outputs name it
 (`subset_sha256`, `subset_questions`) and count the lines left out (`outside_subset`),
-and an `earlier.json` of another plan or subset is refused.
+and an `earlier.json` of another plan or subset is refused, as is one whose counts,
+questions or figures do not agree with each other or with the plan. `earlier` refuses a
+line of the earlier run without the key `wall_s`, `f1_final`, `whole_by_end`, `num_turns`
+or `has_final`; null is accepted.
 
 ```
 PYTHONPATH=bench:src python3 -m excerptbench cc earlier --plan installed.plan --subset sample.plan --export main.jsonl --ran-on 2026-12-17 --out earlier-sample
@@ -2920,6 +2928,25 @@ What `compare` holds:
   test. A plan of the kind `rehearsal` gets no sentences about costs at all, since its
   numbers are no results. With `--subset` on a plan of five arms the sentences name the
   subset.
+- **How a sentence about a cost begins.** Its number of questions is that of the questions
+  behind the figure, the pairs with a cost in both arms:
+
+  | Plan | All M questions | N of them |
+  | --- | --- | --- |
+  | five arms | "In this test a session ..." | "In this test, on N of its M questions, a session ..." |
+  | five arms, `--subset` | "In this test, on the M questions of the subset, a session ..." | "In this test, on N of the M questions of the subset, a session ..." |
+  | sample | "In this sample of M questions a session ..." | "In this sample, on N of its M questions, a session ..." |
+  | sample, `--subset` | "In this sample of M questions a session ..." | "In this sample, on N of the M questions of the subset, a session ..." |
+
+  When no difference was shown, "no difference in cost was shown; the interval was a to b"
+  takes the place of "a session ..."; without `--subset` and with all questions, and for a
+  sample with all of a subset's, it is "The test showed no difference in cost; the interval
+  was a to b" or "The sample showed ...". The sentence of B has the same beginning with
+  `--subset`, and none without it.
+- **An export that is not complete.** The sentences then come after one in bold: "The
+  export holds N of the plan's M sessions. The sentences below describe those sessions only
+  and are no result of the test as planned." With `--subset` it counts the sessions "on the
+  questions of the subset", and says so.
 - **B**, in the arm `plugin`: in how many sessions the first read came from
   `excerpt_search`, `excerpt_read` or `excerpt_resolve`; beside it, any tool of the
   plugin, any call and any read of it, `ToolSearch`, the skill, sessions without a read,

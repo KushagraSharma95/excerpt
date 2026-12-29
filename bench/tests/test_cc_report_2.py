@@ -112,6 +112,19 @@ def test_what_a_session_showed_is_the_hash_of_its_names(five, tmp_path):
     assert row["init"] == names_hash(block("builtin", tools=fewer)) != five[2]["builtin"]["init"]
 
 
+def test_the_longest_prompts_of_the_helpers_calls():
+    def side(model, *tokens):
+        return dict(zip(("input", "write", "read"), tokens), model=model)
+    small, large = "claude-haiku-5-5", "claude-sonnet-5-5"
+    r = {"key": {"qid": "q", "arm": "builtin"}, "status": "ok", "side": [
+        side(large, 30, 5, 5), side(small, 100, 0, 200), side(small, 1, 2, 697), side(small, 200, 0, 0),
+        side(None, 90, 0, 0)]}
+    row = report.export_record_2(r, "claude", {})
+    assert row["side_prompts"] == [[None, 90], [small, 700], [large, 40]] and row["side_prompt"] == 700
+    row = report.export_record_2(dict(r, side=[]), "claude", {})
+    assert row["side_prompts"] == [] and row["side_prompt"] is None
+
+
 def test_side_calls_and_the_models_of_the_result_line(five):
     _, _, rows, recs = five
     price = recs["builtin"]["price"]

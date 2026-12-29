@@ -230,7 +230,7 @@ def test_a_helper_model_needs_a_price():
     priced = config(claude_cmd=agent, helper_models=("claude-opus-5-5", "claude-sonnet-5-5-20261101"))
     spec.validate(priced)
     arms.check_config(priced, ALL)
-    for name in ("claude-other-1", "claude-", "claude-sonnet-5"):
+    for name in ("claude-other-1", "claude-", "claude-sonnet-5", "claude-sonnet-5-50"):
         words = re.escape(f"helper_models: '{name}' has no price profile")
         for change in ({}, {"files_cwd": None}, {"plugin_dir": None}):
             with pytest.raises(ConfigError, match=words):

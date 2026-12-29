@@ -96,19 +96,33 @@ def is_sample(d: Record) -> bool:
     return not is_rehearsal(d) and len(d["arms"]) < len(ARMS_2)
 
 
-def _where(d: Record) -> str:
-    """How a sentence about a cost begins: with what was run."""
-    n = d["counts"]["questions"]
+def _where(d: Record, n: int) -> str:
+    """How a sentence begins whose figure rests on `n` questions: with what was run, and with the questions behind
+    the figure when they are not all of it."""
+    asked, what = d["counts"]["questions"], "sample" if is_sample(d) else "test"
+    if n != asked:
+        return f"In this {what}, on {n} of " + (f"the {asked} questions of the subset," if "subset_sha256" in d else
+                                                f"its {asked} questions,")
     if is_sample(d):
         return f"In this sample of {n} questions"
     return f"In this test, on the {n} questions of the subset," if "subset_sha256" in d else "In this test"
 
 
-def _no_difference(d: Record) -> str:
-    if is_sample(d):
-        return "The sample showed no difference in cost"
-    return f"{_where(d)} no difference in cost was shown" if "subset_sha256" in d else \
-        "The test showed no difference in cost"
+def _no_difference(d: Record, n: int) -> str:
+    if n == d["counts"]["questions"] and (is_sample(d) or "subset_sha256" not in d):
+        return f"The {'sample' if is_sample(d) else 'test'} showed no difference in cost"
+    return f"{_where(d, n)} no difference in cost was shown"
+
+
+def partial(d: Record) -> Optional[str]:
+    """What stands before the sentences when the export does not hold every session of the plan, with a subset every
+    one on its questions; else None."""
+    c = d["counts"]
+    if c["found"] == c["planned"]:
+        return None
+    return f"The export holds {c['found']} of the plan's {c['planned']} sessions" \
+           f"{' on the questions of the subset' if 'subset_sha256' in d else ''}. The sentences below describe those " \
+           "sessions only and are no result of the test as planned."
 
 
 def sentence(c: Record, d: Record) -> str:
@@ -118,11 +132,11 @@ def sentence(c: Record, d: Record) -> str:
     if c["reading"] is None:
         return "There are too few documents for an interval, so nothing is said about the cost."
     if c["reading"] == "no_difference_shown":
-        said = f"{_no_difference(d)}; the interval was {_side(c['interval'][0])} to " \
+        said = f"{_no_difference(d, c['pairs'])}; the interval was {_side(c['interval'][0])} to " \
                f"{_side(c['interval'][1])}"
     else:
         low, high = sorted(map(abs, c["interval"]))
-        said = f"{_where(d)} {SUBJECT[c['x']]} cost {_percent(c['relative'])} " \
+        said = f"{_where(d, c['pairs'])} {SUBJECT[c['x']]} cost {_percent(c['relative'])} " \
                f"{'less' if c['reading'] == 'cheaper' else 'more'} than {OBJECT[c['y']]} (interval {_percent(low)} " \
                f"to {_percent(high)})"
     return f"{said}. Setting: {setting(d, (c['x'], c['y']))}."
@@ -203,9 +217,11 @@ def _by_tool(b: Record) -> str:
     return ", ".join(f"{tool} {n}" for tool, n in b["first_read_by_tool"]) or "none"
 
 
-def _said_choice(b: Record) -> str:
-    return f"The agent's first read went through the plugin in {b['first_read_through_plugin']['count']} of " \
+def _said_choice(b: Record, where: str = "") -> str:
+    """The signed sentence of B; `where` is what stands before it."""
+    said = f"agent's first read went through the plugin in {b['first_read_through_plugin']['count']} of " \
            f"{b['sessions']} sessions."
+    return f"{where} the {said}" if where else f"The {said}"
 
 
 # ---------------------------------------------------------------- the report
@@ -343,10 +359,10 @@ def _change(c: Record) -> List[str]:
 
 
 def _earlier(d: Record) -> List[str]:
-    e, now = d["earlier"], d["comparisons"].get("F")
+    e, now, asked = d["earlier"], d["comparisons"].get("F"), "subset" if "subset_sha256" in d else "plan"
     then = e["all"]
     lines = ["## The earlier run on the same questions", "",
-             f"{e['questions']['compared']} of the plan's questions have both sessions of the study's two arms in "
+             f"{e['questions']['compared']} of the {asked}'s questions have both sessions of the study's two arms in "
              "the earlier run. Those sessions ran before this test was designed. Whether a session had the whole "
              "file by its end is taken from the tool server's log there and from the text of the results today.", "",
              earlier.stated(e), "", "Sections against whole file, then:", ""] + earlier.table(then) + [""]
@@ -362,9 +378,11 @@ def _earlier(d: Record) -> List[str]:
 
 def _words(d: Record) -> List[str]:
     """The section "In words": a sentence per named comparison, and B's count."""
-    b = [f"- **B. How often does the agent read through the plugin?** {_said_choice(d['choice'])}"] \
-        if "choice" in d else []
-    lines = ["## In words", ""]
+    b, less = [], partial(d)
+    if "choice" in d:
+        where = _where(d, d["choice"]["sessions"]) if "subset_sha256" in d else ""
+        b = [f"- **B. How often does the agent read through the plugin?** {_said_choice(d['choice'], where)}"]
+    lines = ["## In words", ""] + ([] if less is None else [f"**{less}**", ""])
     for name, c in d["comparisons"].items():
         lines += [f"- **{name}. {QUESTION[name]}** {sentence(c, d)}"] + (b if name == "A" else [])
     lines += [] if "A" in d["comparisons"] else b

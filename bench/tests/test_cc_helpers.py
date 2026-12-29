@@ -94,8 +94,16 @@ def test_the_record_of_a_session_with_a_helper(tmp_path, arm, name):
     # the cost: the helper's two calls, at the prices of the session's model
     whole = cost.cost([[c[k] for k in cost.KINDS] for c in r["calls"]], r["totals"], MODEL)
     assert whole.rest == 2 * 3 + Fraction(5, 4) * 5300 + Fraction(5000, 10) + 5 * 65 and whole.extra and not whole.short
-    assert whole.main == Fraction(r["price"]["units"])
+    assert float(whole.main) == r["price"]["units"]
     assert r["price"]["usd"] == pytest.approx(float(whole.units) * 0.10 / 1e6, rel=1e-12)
+
+
+def test_a_model_whose_id_only_begins_alike_is_another():
+    row = [0, 0, 0, 0, None]
+    for name, there in ((MODEL + "0", False), (MODEL + "[1m]", True), (MODEL + "-20261001", True)):
+        got = cost.cost([[10, 0, 0, 0, 0]], [[MODEL, 10, *row], [name, 7, *row]], MODEL)
+        assert got == cost.Cost(Fraction(10), Fraction(7 if there else 0), True, False, not there)
+        assert (cost.totals_usd([[name, 7, *row]]) is not None) is there is cost.over_tier(100001, name)
 
 
 def test_a_session_whose_model_has_a_suffix_has_a_price(tmp_path):

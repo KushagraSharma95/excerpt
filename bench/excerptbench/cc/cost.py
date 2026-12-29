@@ -9,11 +9,11 @@ session's result line hold its real counts. So the rest is priced from those tot
     remainder of a model = its totals minus the main loop's calls on it,
 
 kind by kind (input, 5-minute write, 1-hour write, read, output). The
-session's own model is matched by the start of its id; the main loop runs on
-no other. A kind whose remainder would be negative counts as 0 and the session
-is `short`. A remainder is priced at its model's list prices and turned into
-units of the session's own model, a unit being the price of one uncached
-input token.
+session's own model is known by its id, with or without a suffix
+(`spec.is_model`); the main loop runs on no other. A kind whose remainder
+would be negative counts as 0 and the session is `short`. A remainder is priced
+at its model's list prices and turned into units of the session's own model, a
+unit being the price of one uncached input token.
 
 Totals can come without the split of the writes by lifetime. Then the writes
 of that model are compared as one number, 5-minute and 1-hour together, and
@@ -33,7 +33,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..live import meter
 from . import forecast, stream
-from .spec import PriceError, profile
+from .spec import PriceError, is_model, profile_2
 
 KINDS = ("input", "write_5m", "write_1h", "read", "output")  # the five counts of a call, in this order
 _KEYS = ("inputTokens", "cacheReadInputTokens", "outputTokens", "cacheCreationInputTokens") + stream.MODEL_SPLIT_FIELDS
@@ -76,14 +76,14 @@ def totals(model_usage: Dict[str, Dict[str, Any]], ttl: str) -> List[List[Any]]:
 
 def base_units(counts: Sequence[int], model: str) -> Fraction:
     """The price of token counts in units of their own model, at its base prices. PriceError without a profile."""
-    p = profile(model).exact()
+    p = profile_2(model).exact()
     inp, w5, w1, read, output = counts
     return Fraction(inp + p.w * w5 + meter.HOUR_WRITE * w1 + p.r * read + p.o * output)
 
 
 def _unit_price(model: str) -> Fraction:
     """USD per million units of a model."""
-    return Fraction(str(profile(model).usd_per_mtok))
+    return Fraction(str(profile_2(model).usd_per_mtok))
 
 
 def remainders(calls: Sequence[Sequence[int]], rows: Totals, model: str) -> Tuple[Dict[str, Counts], bool]:
@@ -93,7 +93,7 @@ def remainders(calls: Sequence[Sequence[int]], rows: Totals, model: str) -> Tupl
     five, hour = KINDS.index("write_5m"), KINDS.index("write_1h")
     lifetime: Dict[str, int] = {}  # of the writes of a model whose totals do not split them
     for name, *counts in rows:
-        of = model if name.startswith(model) else name
+        of = model if is_model(name, model) else name
         mine = left.setdefault(of, [0] * len(KINDS))
         for i in range(len(KINDS)):
             mine[i] += counts[i] or 0
@@ -140,6 +140,6 @@ def over_tier(prompt: Optional[int], model: Optional[str]) -> bool:
     """Whether a prompt of this length pays more than the base prices of its model; never for a model without a list
     price."""
     try:
-        return prompt is not None and profile(model).factor(prompt) != 1
+        return prompt is not None and profile_2(model).factor(prompt) != 1
     except PriceError:
         return False

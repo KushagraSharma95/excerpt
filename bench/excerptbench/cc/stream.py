@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import score
 from .spec import (CALL_ALIASES, KNOWN_CALLS, PLUGIN_NAME, SERVER, TOLERATED_PLUGINS, TOLERATED_TOOLS, TOOL_NAMES,
-                   UNLISTED, canonical)
+                   UNLISTED, canonical, is_model)
 
 REDACTED = "[redacted]"
 WITHHELD = "[withheld]"
@@ -872,7 +872,7 @@ class Parser:
         if others:
             return Stop("plugins_loaded", "plugins: " + ", ".join(others))
         model = obj.get("model")
-        if not isinstance(model, str) or not model.startswith(self.model):
+        if not self._own(model):
             return Stop("wrong_model", f"the session runs model {_shown(model)}, not {self.model}")
         return self._missing(tools, [n for n, _ in servers], [_plugin_name(p) for p in plugins])
 
@@ -976,25 +976,30 @@ class Parser:
                                                  + self._foreign[tid])
         return None
 
+    def _own(self, model: object) -> bool:
+        """Whether a name is that of the session's own model: in cc-1 when it starts with its id, in cc-2 by
+        `spec.is_model`."""
+        if self.expected.from_lists:
+            return is_model(model, self.model)
+        return isinstance(model, str) and model.startswith(self.model)
+
     def _model_stop(self, model: object) -> Optional[Stop]:
-        if isinstance(model, str) and model.startswith(self.model):
+        if self._own(model):
             return None
         return Stop("model_changed", f"a call of the main loop ran on model {_shown(model)}, not {self.model}")
 
     def _helper(self, model: object) -> bool:
-        """Whether a model is a helper of the configuration: its id is named there or, in cc-2, starts with one that
-        is (the agent reports ids with a date at the end)."""
+        """Whether a model is a helper of the configuration: its id is named there or, in cc-2, is one that is, with
+        a suffix (the agent reports ids with a date at the end)."""
         return model in self.helper_models or \
-            (self.expected.from_lists and isinstance(model, str) and model.startswith(self.helper_models))
+            (self.expected.from_lists and any(is_model(model, h) for h in self.helper_models))
 
     def _counted_as(self, model: object) -> Optional[str]:
-        """The id under which cc-2 counts a model: the session's own when the name starts with it, else the longest
-        entry of the helper models that the name starts with, else None."""
-        if not isinstance(model, str):
-            return None
-        if model.startswith(self.model):
+        """The id under which cc-2 counts a model: the session's own when the name is that with or without a suffix
+        (`spec.is_model`), else the longest entry of the helper models of which this is true, else None."""
+        if self._own(model):
             return self.model
-        return max((h for h in self.helper_models if model.startswith(h)), key=len, default=None)
+        return max((h for h in self.helper_models if is_model(model, h)), key=len, default=None)
 
     def _model_name(self, model: Optional[str]) -> Optional[str]:
         """A call's model as records show it: through `safe_name`. In cc-2 a name that fails there stands as
@@ -1004,8 +1009,7 @@ class Parser:
 
     def _side_stop(self, model: object) -> Optional[Stop]:
         """In cc-2, the guard on a subagent's call. In cc-1 only the result line tells of another model there."""
-        if not self.expected.from_lists or self._helper(model) or \
-                (isinstance(model, str) and model.startswith(self.model)):
+        if not self.expected.from_lists or self._helper(model) or self._own(model):
             return None
         return Stop("model_changed", f"a subagent's call ran on model {_shown(model)}, which is neither {self.model} "
                                      "nor a helper model of the configuration")
@@ -1198,7 +1202,7 @@ class Parser:
             return Stop("shape", "the result's modelUsage is not an object")
         for name in foreign if self.expected.from_lists else models:
             if self.expected.from_lists or not (
-                    isinstance(name, str) and (name.startswith(self.model) or name == SYNTHETIC or self._helper(name))):
+                    self._own(name) or name == SYNTHETIC or self._helper(name)):
                 return Stop("model_changed", f"the result reports use of model {_shown(name)}, which is neither "
                             f"{self.model} nor a helper model of the configuration")
         return None
@@ -1209,7 +1213,7 @@ class Parser:
 
         Several names of one id are added up; of `contextWindow` and `maxOutputTokens`, which count nothing, the
         largest stands. The flag `model_suffix` says that a name was the session's own model with something after
-        it. SYNTHETIC, which is no model, is passed over when it counts nothing.
+        it. SYNTHETIC, which is no model, is passed over when it counts nothing, whatever sizes it names.
         """
         out: Dict[str, Any] = {}
         dropped = 0
@@ -1219,7 +1223,7 @@ class Parser:
             dropped += n
             of = self._counted_as(name)
             if of is None:
-                if name != SYNTHETIC or any(kept.values()):
+                if name != SYNTHETIC or any(v for k, v in kept.items() if k not in SIZES):
                     foreign.append(name)
                 continue
             if of == self.model and name != of:
@@ -1357,7 +1361,7 @@ class Parser:
                       flags=sorted(flags), identity=identity, stop=self.stop, shape=shape,
                       result_texts=list(self.result_texts), listed=self._listed, cycles=self.cycles,
                       answer_cycle=self._answer_cycle,
-                      side_same=sum(1 for k in side if (self._calls[k].model or "").startswith(self.model)))
+                      side_same=sum(1 for k in side if self._own(self._calls[k].model)))
 
 
 def _added(lines: Sequence[Dict[str, Any]]) -> Dict[str, Any]:

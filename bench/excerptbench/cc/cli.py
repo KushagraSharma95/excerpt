@@ -691,6 +691,9 @@ def _compare(args: argparse.Namespace) -> int:
     if compare_text.is_rehearsal(result):
         _say(compare_text.REHEARSAL)
         return 0
+    less = compare_text.partial(result)
+    if less is not None:
+        _say(less)
     for name, c in analyse.rounded(result["comparisons"]).items():
         _say(f"{name}: {compare_text.sentence(c, result)}")
     if compare_text.is_sample(result):
@@ -702,7 +705,7 @@ def _earlier(args: argparse.Namespace) -> int:
     earlier.refuse_existing(args.out)
     plan = plans.load(args.plan, (PROTOCOL_2,))
     subset = _subset(args.subset, plan)
-    records, shas = forecast.read_exports(args.export, args.allow_stand_in)
+    records, shas = earlier.read(args.export, args.allow_stand_in)
     result = dict(earlier.earlier(records, plan, args.ran_on, args.resamples, args.seed, subset),
                   export_sha256=shas)
     json_sha, md_sha = earlier.write(result, args.out)

@@ -139,6 +139,19 @@ def profile(model: object) -> costs.Profile:
     return costs.PROFILES[PROFILE_OF[max(found, key=len)]]
 
 
+def is_model(name: object, model: str) -> bool:
+    """Whether a name is that of a model in protocol cc-2: its id, alone or with a suffix. A suffix starts with
+    neither a letter nor a digit (`[1m]`, `-20261001`), so `claude-haiku-5-50` is not `claude-haiku-5-5`."""
+    return isinstance(name, str) and name.startswith(model) and not name[len(model):len(model) + 1].isalnum()
+
+
+def profile_2(model: object) -> costs.Profile:
+    """`profile` in protocol cc-2, which knows a model by `is_model`. PriceError for any other."""
+    if not any(is_model(model, m) for m in PROFILE_OF):
+        raise PriceError("the model has no price profile")
+    return profile(model)
+
+
 @dataclass(frozen=True)
 class Config:
     """How every session of a run is started. See `validate` for the rules of each field."""
@@ -258,7 +271,7 @@ def check_helpers(config: Config) -> None:
     session could be let through and not be priced."""
     for name in config.helper_models:
         try:
-            profile(name)
+            profile_2(name)
         except PriceError:
             raise ConfigError(f"helper_models: {name!r} has no price profile; protocol cc-2 takes none without one") \
                 from None
