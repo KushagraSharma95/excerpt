@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..files import InputError
 from . import arms, stream, strictjson
-from .spec import ARMS_2, PROTOCOL_2, Config, canonical
+from .spec import ARMS_2, KEPT_OUT_TOOLS, PROTOCOL_2, Config, canonical
 
 AGENTS = ("claude", "stand-in")
 KEYS = ("protocol", "agent", "version", "model", "arms", "problems")
@@ -59,13 +59,18 @@ def problems(config: Config, name: str, listed: Dict[str, Any]) -> List[str]:
     only parts of the agent: built-in tools and built-in plugins, but no
     server. The arms of the study and `plugin-only` switch the built-in tools
     off, so there only the configuration's `tolerated_tools` may still be
-    listed, as in cc-1.
+    listed, as in cc-1. The arms of `arms.DEFAULT_FAMILY` tell the agent to
+    leave out the tools of KEPT_OUT_TOOLS; one that they list all the same is
+    named under a heading of its own. In the other arms it is a tool like any
+    other that is neither the arm's own nor built in.
     """
     arm = arms.get(name)
-    others = [t for t in listed["tools"] if t not in arm.tools]
+    kept_out = KEPT_OUT_TOOLS if arm.family == arms.DEFAULT_FAMILY else ()
+    others = [t for t in listed["tools"] if t not in arm.tools + kept_out]
     off = arm.family != arms.DEFAULT_FAMILY
     found = [
         ("does not list its own tools", [t for t in arm.tools if t not in listed["tools"]]),
+        ("lists tools that its command line keeps out", [t for t in listed["tools"] if t in kept_out]),
         ("lists tools that are neither its own nor built in", [t for t in others if not stream.built_in_tool(t)]),
         ("lists built-in tools although they are switched off",
          [t for t in others if off and stream.built_in_tool(t) and t not in config.tolerated_tools]),

@@ -2731,6 +2731,15 @@ turn, the same `neutral` instruction and the same model.
   by `--plugin-dir` and by `--allowedTools`, which approves the plugin's four tools and
   nothing else. `plugin-only` has the study's settings, `--tools ""` and
   `--disable-slash-commands`.
+- `builtin` and `plugin` both pass
+  `--disallowedTools mcp__claude-code-remote__list_events`. Under a subscription sign-in,
+  version 2.1.358 of the agent lists this tool, which reads the events of the account's
+  cloud sessions, with no server for it. The lists file (see below) allows no tool with a
+  server's prefix beside an arm's own. The option is the agent's own way of leaving a
+  tool out. In the checks it kept a named tool off the session's first line, and it
+  changed nothing where the agent did not have the tool. If a session shows it all the
+  same, `cc lists` still reports it as a problem. See note 11 of
+  [`prereg/addendum-2.md`](prereg/addendum-2.md).
 - In all of them `--setting-sources ""` keeps the user's own settings out and
   `--permission-mode dontAsk` denies what would need an approval.
 - `files_cwd` is a directory of its own, empty at the start. Before a session the runner
@@ -2983,6 +2992,14 @@ took the place of a model: no model was called and nothing was spent. These chec
   `--setting-sources ""` none of them was loaded; without it all were, except
   `AGENTS.md`. Another version of the agent, or another system, can differ; the lists
   file and the flag `names_changed` are there to show it.
+- A tool named after `--disallowedTools` is left off the session's first line. This was
+  tried with a built-in tool and with a tool of the plugin's server, named in full. A
+  name that the session does not have changes nothing: the same tools are listed and the
+  session starts as before. The tool that `builtin` and `plugin` keep out was never
+  listed in these sessions on Linux, which have no sign-in. It was seen on the author's
+  Mac under the subscription, when the lists were first made there on 29 December 2026
+  (`results/cc-installed/lists/mac-first.json`). Whether the option keeps it out there is
+  what the lists file made on the Mac with the option shows.
 
 The stand-in agent of this package (`fake_claude.py`) writes sessions of these shapes for
 the tests. It says nothing about what a model would choose to do.

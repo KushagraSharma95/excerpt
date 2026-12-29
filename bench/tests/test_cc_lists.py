@@ -2,6 +2,7 @@
 (`installed.make_lists`), and the command `cc lists`."""
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -24,6 +25,7 @@ from excerptbench.cc.guard import GuardError
 from excerptbench.cc.lists import ListsError
 
 BENCH = Path(__file__).resolve().parent.parent
+KEPT_OUT = "mcp__claude-code-remote__list_events"  # written out here on purpose, as in test_cc_arms
 
 
 # ---------------------------------------------------------------- what an arm must show
@@ -67,6 +69,24 @@ def test_tools_beside_the_arms_own(config):
             [f"{name}: lists built-in tools although they are switched off: Bash, ToolSearch"]
     assert found(config, "builtin", tools=block("builtin")["tools"] + [P + "excerpt_read"]) == \
         [f"builtin: lists tools that are neither its own nor built in: {P}excerpt_read"]
+
+
+def test_a_tool_that_the_command_line_keeps_out_is_a_problem_of_its_own(config):
+    """In builtin and plugin, whose command line has the option; in the other arms it is a foreign tool like any
+    other. Every arm names it once, and no configuration tolerates it."""
+    kept_out = "lists tools that its command line keeps out"
+    foreign = "lists tools that are neither its own nor built in"
+    heading = {"whole": foreign, "nodes": foreign, "builtin": kept_out, "plugin": kept_out, "plugin-only": foreign}
+    lenient = dataclasses.replace(config, tolerated_tools=config.tolerated_tools + (KEPT_OUT,))
+    for name in ALL:
+        shown = block(name)["tools"]
+        assert found(config, name, tools=shown) == []
+        for cfg in (config, lenient):
+            assert found(cfg, name, tools=shown + [KEPT_OUT]) == [f"{name}: {heading[name]}: {KEPT_OUT}"]
+        assert found(config, name, tools=shown + [KEPT_OUT, "mcp__other__x"]) == (
+            [f"{name}: {kept_out}: {KEPT_OUT}", f"{name}: {foreign}: mcp__other__x"] if heading[name] == kept_out else
+            [f"{name}: {foreign}: {KEPT_OUT}, mcp__other__x"])
+        assert found(config, name, tools=shown + [KEPT_OUT + "_2"]) == [f"{name}: {foreign}: {KEPT_OUT}_2"]
 
 
 def test_servers(config):
@@ -277,6 +297,8 @@ def test_the_order_and_the_choice_of_arms(tmp_path):
      ["builtin: lists tools that are neither its own nor built in: mcp__other__x"]),
     ({"extra_tools": ["mcp__" + "q" * 24]}, "plugin-only",
      ["plugin-only: lists tools that are neither its own nor built in: [withheld]"]),
+    ({"extra_tools": [KEPT_OUT]}, "plugin-only",  # whose command line does not keep it out
+     [f"plugin-only: lists tools that are neither its own nor built in: {KEPT_OUT}"]),
     ({"extra_tools": ["Bash"]}, "plugin-only",
      ["plugin-only: lists built-in tools although they are switched off: Bash"]),
     ({"extra_tools": ["Bash"]}, "whole", ["whole: lists built-in tools although they are switched off: Bash"]),
@@ -430,6 +452,34 @@ def test_the_command_with_a_problem(tmp_path, capsys):
     problems = [f"{n}: lists tools that are neither its own nor built in: mcp__other__x" for n in ("nodes", "builtin")]
     assert code == 3 and err == "".join(f"problem: {p}\n" for p in problems)
     assert lists.load(out)[0]["problems"] == problems and "2 arms" in printed and "problems 2" in printed
+
+
+def with_the_tool(tmp_path, **more):
+    """A configuration of all arms whose agent has the tool of KEPT_OUT where it runs as it comes."""
+    config = config_2(tmp_path, {"sessions": {n: dict(more, extra_tools=[KEPT_OUT]) for n in ("builtin", "plugin")}})
+    (tmp_path / "config.json").write_text(config.to_json(), encoding="utf-8")
+    return config
+
+
+def test_the_command_when_the_agent_leaves_the_tool_out(tmp_path, capsys):
+    """The lists are those of an agent without the tool, and a run may use them."""
+    config, out = with_the_tool(tmp_path), tmp_path / "made.json"
+    code, printed, err = call(capsys, "lists", "--config", tmp_path / "config.json", "--arms", *ALL, "--out", out)
+    assert (code, err) == (0, "") and "problems 0; sha256" in printed and lists.load(out)[0] == lists_data()
+    assert run_2(tmp_path, names=["builtin", "plugin"], config=config, lists=out)[0] == 0
+
+
+def test_the_command_when_the_agent_lists_the_tool_all_the_same(tmp_path, capsys):
+    config, out = with_the_tool(tmp_path, ignore_disallowed=True), tmp_path / "made.json"
+    code, printed, err = call(capsys, "lists", "--config", tmp_path / "config.json", "--arms", *ALL, "--out", out)
+    problems = [f"{n}: lists tools that its command line keeps out: {KEPT_OUT}" for n in ("builtin", "plugin")]
+    assert code == 3 and err == "".join(f"problem: {p}\n" for p in problems)
+    data = lists.load(out)[0]
+    assert data["problems"] == problems and "problems 2; sha256" in printed
+    assert [n for n in ALL if KEPT_OUT in data["arms"][n]["tools"]] == ["builtin", "plugin"]
+    for refused in (data, dict(data, problems=[])):  # also when the problems are taken out of the file by hand
+        with pytest.raises(ListsError, match=f"the lists have problems: {'; '.join(problems)}"):
+            lists.check(refused, config, ["whole"], "stand-in")
 
 
 def test_the_command_writes_nothing_after_a_stop(tmp_path, capsys):

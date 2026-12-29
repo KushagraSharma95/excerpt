@@ -432,6 +432,7 @@ def test_anything_else_at_the_start_stops_the_run(tmp_path, path, text):
 GUARDED = [
     ({"extra_tools": ["NewTool"]}, "foreign_tool", "NewTool"),
     ({"extra_tools": ["mcp__gmail__send"]}, "foreign_tool", "mcp__gmail__send"),
+    ({"extra_tools": [spec.KEPT_OUT_TOOLS[0]], "ignore_disallowed": True}, "foreign_tool", spec.KEPT_OUT_TOOLS[0]),
     ({"extra_servers": ["gmail"]}, "foreign_server", "gmail"),
     ({"plugins": [{"name": "superpowers"}]}, "plugins_loaded", "superpowers"),
     ({"missing_tools": [P + "excerpt_read"]}, "missing_tool", P + "excerpt_read"),

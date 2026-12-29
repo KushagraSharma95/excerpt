@@ -1,9 +1,11 @@
 # The plugin as installed: plans and the figures of 17 December
 
 Files of the test that `prereg/addendum-2.md` describes (protocol `cc-2`). Everything here was made on
-28 and 29 December 2026, before any session of that test. Nothing in this folder is a result of the test: the plans
-say which sessions will run, and the folder `earlier/` holds what the study's two arms gave on the same
-questions on 17 December 2026, computed from the export lines of that day in `../cc-study/exports/`.
+28 and 29 December 2026, before any session of that test on a train question or a test question. Nothing in this
+folder is a result of the test: the plans say which sessions will run, the folder `earlier/` holds what the
+study's two arms gave on the same questions on 17 December 2026, computed from the export lines of that day in
+`../cc-study/exports/`, and the folder `lists/` holds what a session's first line named when the lists of the
+guard were first made on the Mac.
 
 Session records of the test come later, as export lines, in a folder `exports/` beside these, and the analysis
 in `analysis/`.
@@ -85,3 +87,23 @@ python3 -m excerptbench cc earlier --plan results/cc-installed/plans/installed-h
 ```
 
 For Opus and Fable the third command takes `opus` or `fable` in the three places where it says `sonnet`.
+
+## The lists first made on the Mac
+
+`lists/mac-first.json` is the file that `cc lists` wrote on the author's Mac on 29 December 2026 at 06:09, Dublin
+time, with Claude Code 2.1.358 under the subscription sign-in: the tools, plugins and servers that a session's
+first line named in each arm, and how many skills, slash commands and helper agents. The command ran twice and
+wrote the same file both times. The copy here was written out from what that step printed; its SHA-256 is the
+one that the Mac gave for its own file, `37011b72a885a08f92b34899bd042d4fe76e0dd3a3dc9551708cd397d432fb07`.
+
+No run uses this file, and none could: it names two problems. `builtin` and `plugin` listed the tool
+`mcp__claude-code-remote__list_events`, which is neither an arm's own nor built in by its name. Note 11 in the
+last section of `prereg/addendum-2.md` says what the tool is taken to be and what was changed: both arms now
+pass `--disallowedTools` with that name. The lists that the runs use are made again with the option. They come
+with the rehearsal, in a folder `rehearsal/` beside these.
+
+The command, from the folder `bench`, with the configuration of the run and a file to write:
+
+```
+python3 -m excerptbench cc lists --config CONFIG --arms whole nodes builtin plugin plugin-only --out FILE
+```

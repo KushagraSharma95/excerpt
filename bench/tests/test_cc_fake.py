@@ -39,7 +39,7 @@ def session_argv(tmp_path, scenario=None):
 
 @pytest.mark.parametrize("extra", [["--bare"], ["--dangerously-skip-permissions"], ["--settings", "/x"],
                                    ["--add-dir", "/x"], ["--plugin-dir", "/x"], ["--agents", "{}"], ["--continue"],
-                                   ["--resume", "id"], ["--print"], ["-c"]])
+                                   ["--resume", "id"], ["--print"], ["-c"], ["--disallowedTools", "x"]])
 def test_unknown_flags_are_refused_without_output(tmp_path, extra):
     argv = session_argv(tmp_path)
     done = run(argv[:-2] + extra + argv[-2:])

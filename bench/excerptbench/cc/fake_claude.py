@@ -83,17 +83,21 @@ A session whose document is a real file (the arms builtin, plugin and
 plugin-only of protocol cc-2) has no MCP config and no directory of its own.
 It runs where the document lies, lists the tools and plugins of the agent
 (AGENT_TOOLS, AGENT_PLUGINS; the arm plugin-only no tools but the plugin's)
-and those of the plugin in `--plugin-dir`. The plugin's tools are answered by
-its own server, started from its `.mcp.json` in the session's directory. The
-prefix is larger by default (FILE_PREFIX). In these sessions `sessions` maps
+and those of the plugin in `--plugin-dir`. The tools named after
+`--disallowedTools` (builtin and plugin) are left off the init line, those of
+`extra_tools` included. The plugin's tools are answered by its own server,
+started from its `.mcp.json` in the session's directory. The prefix is larger
+by default (FILE_PREFIX). In these sessions `sessions` maps
 "<arm> <path> <k>" (the k-th session of the arm on the document at that path,
 as counted in `observed`), "<arm> <path>" or "<arm>" to a scenario; the first
-that fits counts. Two more keys, and one more kind of step:
+that fits counts. Three more keys, and one more kind of step:
 
   observed           a directory: each session writes what it was given to
                      `<arm>-<path, each / as _>-<k>.json` there, with the
                      SHA-256 of every file in the directory it runs in
   missing_tools      names left out of the init line's tools
+  ignore_disallowed  true: `--disallowedTools` does nothing, so the init line
+                     lists the tools that it names
   steps              {"use": "ToolName", "input": {...}}: a call of any tool.
                      Texts in the input may also hold $CWD, the session's
                      directory. `Read` (numbered lines, `offset`, `limit`),
@@ -192,7 +196,8 @@ SCENARIO_KEYS = {"auth", "version", "init_version", "steps", "warm", "prefix_tok
                  "ignore_signals", "crash_after", "error_result", "max_turns", "alter_tool_result", "no_partial",
                  "break_identity", "garbage_line", "side_call", "helper_usage", "server_failed", "server_error",
                  "retry_events", "weekly",
-                 "lines", "child", "stderr", "linger", "exit_code", "sessions", "observed", "missing_tools"}
+                 "lines", "child", "stderr", "linger", "exit_code", "sessions", "observed", "missing_tools",
+                 "ignore_disallowed"}
 STEP_KEYS = {"use", "input", "result", "error", "denied", "allowed", "pointer", "no_result", "side", "helper"}
 HELPER_REPORT = "The helper's report: the file was read from its first line to its last."
 HELPER_KEYS = {"shape", "model", "answer", "pause"}
@@ -219,14 +224,15 @@ PRICES = (1.0, 1.25, 2.0, 0.1, 5.0)
 ANY = None
 _FIRST = ("--model", ANY, "--output-format", "stream-json", "--verbose", "--include-partial-messages")
 _PLUGIN = ("--plugin-dir", ANY, "--allowedTools", ANY)
+_KEPT_OUT = ("--disallowedTools", ANY)
 _LAST = ("--permission-mode", "dontAsk", "--append-system-prompt", ANY, "--max-turns", ANY, "--max-budget-usd", ANY,
          "--no-session-persistence")
 FILE_SHAPES = {
-    "builtin": _FIRST + _LAST + ("--setting-sources", ""),
-    "plugin": _FIRST + _PLUGIN + _LAST + ("--setting-sources", ""),
+    "builtin": _FIRST + _KEPT_OUT + _LAST + ("--setting-sources", ""),
+    "plugin": _FIRST + _PLUGIN + _KEPT_OUT + _LAST + ("--setting-sources", ""),
     "plugin-only": _FIRST + ("--tools", "") + _PLUGIN + _LAST + ("--disable-slash-commands", "--setting-sources", ""),
 }
-# The agent's tools, plugins and a few of its skills and subagents, as version 2.1.358 lists them.
+# The agent's tools, plugins and a few of its skills and subagents, as version 2.1.358 lists them without a sign-in.
 AGENT_TOOLS = ("Task", "Bash", "CronCreate", "CronDelete", "CronList", "Edit", "EnterWorktree", "ExitWorktree",
                "ListAgents", "Monitor", "NotebookEdit", "Read", "ReportFindings", "ScheduleWakeup", "SendMessage",
                "Skill", "TaskStop", "ToolSearch", "WebFetch", "WebSearch", "Workflow", "Write")
@@ -291,6 +297,8 @@ def check_scenario(sc: object, nested: bool = False) -> dict:
     for key in ("extra_tools", "extra_servers", "missing_tools"):
         if key in sc and not (isinstance(sc[key], list) and all(isinstance(x, str) for x in sc[key])):
             raise BadScenario(f"{key} must be a list of names")
+    if not isinstance(sc.get("ignore_disallowed", False), bool):
+        raise BadScenario("ignore_disallowed must be true or false")
     if "lines" in sc and not (isinstance(sc["lines"], list) and all(isinstance(x, (dict, str)) for x in sc["lines"])):
         raise BadScenario("lines must be a list of objects and strings")
     if "child" in sc and sc["child"] not in CHILD_SIGNALS:
@@ -793,7 +801,8 @@ class FileSession(Session):
                     for t in (s.tools if s.status == "connected" else PLUGIN_TOOLS)}
         self.found = set() if self.default else set(self.own)  # the deferred tools that `ToolSearch` has found
         tools = (list(AGENT_TOOLS) if self.default else []) + list(self.own) + list(sc.get("extra_tools", []))
-        self.tools = [t for t in tools if t not in sc.get("missing_tools", [])]
+        disallowed = [] if sc.get("ignore_disallowed") else self.opts.get("--disallowedTools", "").split(",")
+        self.tools = [t for t in tools if t not in sc.get("missing_tools", []) and t not in disallowed]
 
     def init_line(self) -> None:
         sc, plugin = self.sc, self.plugin
@@ -1123,8 +1132,8 @@ def session(scenario: dict, args: list) -> int:
     mcp_path = os.path.abspath(opts["--mcp-config"][0])
     sdir = os.path.dirname(mcp_path)
     sc = scenario.get("sessions", {}).get(os.path.basename(sdir), scenario)
-    if any("use" in step for step in sc.get("steps", [])) or "missing_tools" in sc:
-        raise BadScenario("use and missing_tools are for the sessions whose document is a real file")
+    if any("use" in step for step in sc.get("steps", [])) or "missing_tools" in sc or "ignore_disallowed" in sc:
+        raise BadScenario("use, missing_tools and ignore_disallowed are for the sessions whose document is a real file")
     env = environment()
     state = stdin_state()
     try:

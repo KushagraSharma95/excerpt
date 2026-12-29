@@ -68,6 +68,11 @@ PLUGIN_TOOLS = ("excerpt_search", "excerpt_index", "excerpt_resolve", "excerpt_r
 PLUGIN_TOOL_NAMES = tuple(PLUGIN_TOOL_PREFIX + t for t in PLUGIN_TOOLS)
 PLUGIN_READ_TOOLS = ("excerpt_search", "excerpt_read", "excerpt_resolve")  # they return text of the file
 PLUGIN_SKILL = "excerpt:excerpt"
+# Tools that the arms which run the agent as it comes (`arms.DEFAULT_FAMILY`: `builtin` and `plugin`) tell the agent to
+# leave out, with `--disallowedTools`. The one name is a tool that version 2.1.358 lists under a subscription sign-in
+# with no server for it; the lists allow no tool with a server's prefix beside an arm's own. See note 11 of
+# `prereg/addendum-2.md`.
+KEPT_OUT_TOOLS: Tuple[str, ...] = ("mcp__claude-code-remote__list_events",)
 # Names under which the model calls a tool that the agent's init line lists under another name.
 CALL_ALIASES: Dict[str, str] = {"Agent": "Task"}
 SUBAGENT_TOOLS = ("Task", "Agent")  # the tool that starts a subagent, under either name

@@ -10,7 +10,9 @@ other three run in `files_cwd`, where the question's document is a real file.
 A command line of those three is checked against `FLAGS` and the
 configuration: every flag in its place, with its one value, and nothing else.
 The builder writes the same line out a second time on purpose, so that a
-change to one of the two alone is refused.
+change to one of the two alone is refused. The lines of `builtin` and
+`plugin`, which run the agent as it comes, tell it to leave out the tools of
+KEPT_OUT_TOOLS (`--disallowedTools`); no other line has that option.
 
 The plugin's folder is known by a digest over the files that make up the
 plugin (`plugin_digest`), and it may hold nothing else that the agent would
@@ -29,7 +31,7 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 from ..files import InputError
 from . import command, strictjson, stream
 from .command import CommandError
-from .spec import (ARMS_2, FAMILY, FILE_ARMS, INSTRUCTIONS, PLUGIN_NAME, PLUGIN_SERVER, PLUGIN_SHA256,
+from .spec import (ARMS_2, FAMILY, FILE_ARMS, INSTRUCTIONS, KEPT_OUT_TOOLS, PLUGIN_NAME, PLUGIN_SERVER, PLUGIN_SHA256,
                    PLUGIN_TOOL_NAMES, PLUGIN_VERSION, SERVER, TOOL_NAMES, Config, ConfigError, check_helpers)
 
 DEFAULT_FAMILY = "default"  # the arms that run the agent as it comes: built-in tools, tool search, result limits
@@ -46,11 +48,11 @@ OTHER_PARTS = ("commands", "agents", "hooks", "output-styles", "workflows", "the
 MANIFEST_KEYS = ("name", "version", "description", "license", "keywords", "author", "repository", "homepage")
 _START = ("--model", "--output-format", "--verbose", "--include-partial-messages")
 _END = ("--permission-mode", "--append-system-prompt", "--max-turns", "--max-budget-usd", "--no-session-persistence")
-# The flags of each arm of FILE_ARMS after `-p <prompt>`, in order. `--tools` and `--allowedTools` take several values
-# in the agent's own reading, so neither is ever last.
+# The flags of each arm of FILE_ARMS after `-p <prompt>`, in order. `--tools`, `--allowedTools` and `--disallowedTools`
+# take several values in the agent's own reading, so none of them is ever last.
 FLAGS: Dict[str, Tuple[str, ...]] = {
-    "builtin": _START + _END + ("--setting-sources",),
-    "plugin": _START + ("--plugin-dir", "--allowedTools") + _END + ("--setting-sources",),
+    "builtin": _START + ("--disallowedTools",) + _END + ("--setting-sources",),
+    "plugin": _START + ("--plugin-dir", "--allowedTools", "--disallowedTools") + _END + ("--setting-sources",),
     "plugin-only": _START + ("--tools", "--plugin-dir", "--allowedTools") + _END + ("--disable-slash-commands",
                                                                                     "--setting-sources"),
 }
@@ -145,6 +147,7 @@ def _values(config: Config) -> Dict[str, Optional[str]]:
     """The one value that each flag of FLAGS may have; a flag without an entry takes none."""
     return {"--model": config.model, "--output-format": "stream-json", "--tools": "",
             "--plugin-dir": config.plugin_dir, "--allowedTools": ",".join(PLUGIN_TOOL_NAMES),
+            "--disallowedTools": ",".join(KEPT_OUT_TOOLS),
             "--permission-mode": "dontAsk", "--append-system-prompt": INSTRUCTIONS,
             "--max-turns": str(config.max_turns_files), "--max-budget-usd": command.budget_text(config.max_budget_usd),
             "--setting-sources": ""}
@@ -209,6 +212,8 @@ def argv(config: Config, name: str, prompt: str, mcp_config_path: Optional[str] 
         out += ["--tools", ""]
     if arm.plugins:
         out += ["--plugin-dir", _need(config, arm, "plugin_dir"), "--allowedTools", ",".join(PLUGIN_TOOL_NAMES)]
+    if arm.family == DEFAULT_FAMILY:
+        out += ["--disallowedTools", ",".join(KEPT_OUT_TOOLS)]
     out += ["--permission-mode", "dontAsk", "--append-system-prompt", INSTRUCTIONS,
             "--max-turns", str(config.max_turns_files), "--max-budget-usd", command.budget_text(config.max_budget_usd),
             "--no-session-persistence"]

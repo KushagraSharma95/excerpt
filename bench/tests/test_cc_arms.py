@@ -28,6 +28,7 @@ FILES_CWD, PLUGIN_DIR = "/work/files", "/work/excerpt-0.2.0"
 STUDY_TOOLS = ("mcp__docstore__read_file", "mcp__docstore__read_more")
 PLUGIN_TOOLS = ("mcp__plugin_excerpt_excerpt__excerpt_search", "mcp__plugin_excerpt_excerpt__excerpt_index",
                 "mcp__plugin_excerpt_excerpt__excerpt_resolve", "mcp__plugin_excerpt_excerpt__excerpt_read")
+KEPT_OUT = "mcp__claude-code-remote__list_events"
 ALL = ("whole", "nodes", "builtin", "plugin", "plugin-only")
 
 
@@ -52,6 +53,7 @@ def test_names_of_protocol_cc_2():
     assert spec.FAMILY == {"whole": "study", "nodes": "study", "builtin": "default", "plugin": "default",
                            "plugin-only": "plugin-only"}
     assert spec.KINDS_2 == ("rehearsal", "installed")
+    assert spec.KEPT_OUT_TOOLS == (KEPT_OUT,)
 
 
 def test_names_of_the_plugin():
@@ -258,8 +260,9 @@ START = [AGENT, "-p", PROMPT, "--model", MODEL, "--output-format", "stream-json"
 END = ["--permission-mode", "dontAsk", "--append-system-prompt", INSTRUCTIONS, "--max-turns", "16",
        "--max-budget-usd", "0.25", "--no-session-persistence"]
 GOLDEN = {
-    "builtin": START + END + ["--setting-sources", ""],
-    "plugin": START + ["--plugin-dir", PLUGIN_DIR, "--allowedTools", FOUR] + END + ["--setting-sources", ""],
+    "builtin": START + ["--disallowedTools", KEPT_OUT] + END + ["--setting-sources", ""],
+    "plugin": START + ["--plugin-dir", PLUGIN_DIR, "--allowedTools", FOUR, "--disallowedTools", KEPT_OUT] + END
+    + ["--setting-sources", ""],
     "plugin-only": START + ["--tools", "", "--plugin-dir", PLUGIN_DIR, "--allowedTools", FOUR] + END
     + ["--disable-slash-commands", "--setting-sources", ""],
 }
@@ -331,6 +334,7 @@ NEVER = ["--bare", "--dangerously-skip-permissions", "--allow-dangerously-skip-p
 @pytest.mark.parametrize("flag", NEVER)
 @pytest.mark.parametrize("name", sorted(GOLDEN))
 def test_no_other_flag_is_taken(name, flag):
+    """Nor `--disallowedTools` a second time in the two lines that have it."""
     line = GOLDEN[name]
     for i in range(len(line) + 1):
         for new in ([flag], [flag + "=x"], [flag, "x"]):
@@ -379,12 +383,50 @@ def test_exactly_the_four_plugin_tools_are_approved(name, tools):
     refused(name, line[:at + 1] + [tools] + line[at + 2:])
 
 
+@pytest.mark.parametrize("tools", ["", "Bash", "*", "mcp__claude-code-remote", "mcp__claude-code-remote__*",
+                                   KEPT_OUT + ",", KEPT_OUT + ",Bash", "Bash," + KEPT_OUT, KEPT_OUT + " Bash",
+                                   KEPT_OUT.upper()])
+@pytest.mark.parametrize("name", ["builtin", "plugin"])
+def test_exactly_the_one_tool_is_kept_out(name, tools):
+    line = GOLDEN[name]
+    at = line.index("--disallowedTools")
+    assert refused(name, line[:at + 1] + [tools] + line[at + 2:]) == \
+        f"arm {name}: --disallowedTools must have the value that the configuration gives it, not {tools[:40]!r}"
+    refused(name, line[:at + 2] + [tools] + line[at + 2:])  # a second value
+    refused(name, line[:at] + [f"--disallowedTools={KEPT_OUT}"] + line[at + 2:])
+
+
+@pytest.mark.parametrize("name", ["builtin", "plugin"])
+def test_the_option_that_keeps_a_tool_out_has_one_place(name):
+    line = GOLDEN[name]
+    at = line.index("--disallowedTools")
+    option, others = line[at:at + 2], line[:at] + line[at + 2:]
+    assert refused(name, others) == f"arm {name}: expected --disallowedTools, found '--permission-mode'"
+    for i in range(len(others) + 1):
+        if i != at:
+            refused(name, others[:i] + option + others[i:])
+
+
+@pytest.mark.parametrize("name, words", [
+    ("whole", "unknown argument '--disallowedTools'"), ("nodes", "unknown argument '--disallowedTools'"),
+    ("plugin-only", "arm plugin-only: expected --permission-mode, found '--disallowedTools'"),
+])
+def test_the_other_arms_have_no_option_that_keeps_a_tool_out(name, words):
+    line = arms.argv(config(), name, PROMPT, None if name == "plugin-only" else MCP)
+    assert "--disallowedTools" not in line and KEPT_OUT not in line
+    at, option = line.index("--permission-mode"), ["--disallowedTools", KEPT_OUT]  # where the other two have it
+    assert refused(name, line[:at] + option + line[at:]) == words
+    for i in range(len(line) + 1):
+        refused(name, line[:i] + option + line[i:])
+
+
 @pytest.mark.parametrize("name", sorted(GOLDEN))
 def test_a_flag_that_reads_several_values_is_followed_by_a_flag(name):
     line = GOLDEN[name]
-    assert ("--tools" in line, "--allowedTools" in line) == \
-        {"builtin": (False, False), "plugin": (False, True), "plugin-only": (True, True)}[name]
-    for flag in ("--tools", "--allowedTools"):
+    flags = ("--tools", "--allowedTools", "--disallowedTools")
+    assert tuple(flag in line for flag in flags) == \
+        {"builtin": (False, False, True), "plugin": (False, True, True), "plugin-only": (True, True, False)}[name]
+    for flag in flags:
         assert flag not in line or line[line.index(flag) + 2].startswith("--")
 
 

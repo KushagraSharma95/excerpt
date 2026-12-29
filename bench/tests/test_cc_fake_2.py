@@ -91,12 +91,46 @@ def test_every_other_command_line_is_refused(tmp_path, arm):
     changed += [[("default" if a == "dontAsk" else a) for a in good], good[:at - 1] + ["-x"] + good[at:]]
     if arm != "plugin-only":
         changed.append(good + ["--disable-slash-commands"])
+        changed.append([a for a in good if a not in ("--disallowedTools", *spec.KEPT_OUT_TOOLS)])
     for argv in changed:
         done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         assert done.returncode == 1 and done.stdout == "" and done.stderr.lower().startswith("error: "), argv
     odd = [("many" if a == "16" else a) for a in good]
     done = subprocess.run(odd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     assert done.returncode == 1 and "need numbers" in done.stderr
+
+
+@pytest.mark.parametrize("arm", FILE_ARMS)
+def test_the_one_place_of_the_option_that_keeps_tools_out(tmp_path, arm):
+    """Before `--permission-mode` in builtin and plugin; plugin-only has no place for it."""
+    line = arms.argv(config_2(tmp_path), arm, PROMPT)
+    line, option = line[line.index("-p"):], ["--disallowedTools", "Bash,mcp__other__x"]
+    if arm != "plugin-only":
+        at = line.index("--disallowedTools")
+        del line[at:at + 2]
+        assert fake_claude.file_shape(line) is None  # not without it
+    taken = [i for i in range(len(line) + 1) if fake_claude.file_shape(line[:i] + option + line[i:]) is not None]
+    assert [line[i] for i in taken] == ([] if arm == "plugin-only" else ["--permission-mode"])
+
+
+@pytest.mark.parametrize("arm", ["builtin", "plugin"])
+def test_the_tools_that_the_command_line_keeps_out(tmp_path, arm):
+    """The agent's own and those that the scenario adds: they are not listed and cannot be called, unless the
+    scenario makes the stand-in ignore the option."""
+    names = ["Bash", "WebFetch", "mcp__other__x"]
+
+    def keep_out(argv):
+        at = argv.index("--disallowedTools")
+        return argv[:at + 1] + [",".join(names)] + argv[at + 2:]
+
+    has = block(arm)["tools"] + ["mcp__other__x", "mcp__other__y"]
+    for ignored in (False, True):
+        scenario = {"extra_tools": has[-2:], "ignore_disallowed": ignored,
+                    "steps": [{"use": "Bash", "input": {"command": "ls"}}, ANSWER]}
+        found = [json.loads(x) for x in start(tmp_path, arm, scenario, keep_out).stdout.splitlines()]
+        assert sorted(found[0]["tools"]) == sorted(t for t in has if ignored or t not in names)
+        (text, error), = results(found)
+        assert (text, error) == ("library", False) if ignored else error and "No such tool available: Bash" in text
 
 
 def test_what_a_scenario_can_change_in_the_init_line(tmp_path):
@@ -281,13 +315,15 @@ def test_which_scenario_a_session_plays(tmp_path):
 @pytest.mark.parametrize("bad", [
     {"steps": [{"use": 3}]}, {"steps": [{"use": "Read", "more": 1}]}, {"steps": [{"use": "Read", "input": "x"}]},
     {"steps": [{"use": "Read", "result": 1}]}, {"steps": [{"use": "Agent", "side": True}]}, {"observed": "relative"},
-    {"observed": 1}, {"missing_tools": "Read"}, {"sessions": {"builtin": {"observed": "/x"}}}])
+    {"observed": 1}, {"missing_tools": "Read"}, {"ignore_disallowed": "yes"},
+    {"sessions": {"builtin": {"observed": "/x"}}}])
 def test_a_scenario_that_makes_no_sense(tmp_path, bad):
     done = subprocess.run(list(fake_cmd(tmp_path, bad)) + ["--version"], capture_output=True, text=True, timeout=60)
     assert done.returncode == 2 and "bad scenario" in done.stderr
 
 
-@pytest.mark.parametrize("bad", [{"steps": [{"use": "Read"}, ANSWER]}, {"missing_tools": ["x"]}])
+@pytest.mark.parametrize("bad", [{"steps": [{"use": "Read"}, ANSWER]}, {"missing_tools": ["x"]},
+                                 {"ignore_disallowed": True}])
 def test_the_new_keys_are_for_the_new_sessions(tmp_path, bad):
     cfg = make_config(tmp_path, bad)
     argv = command.argv(cfg, PROMPT, str(tmp_path / "mcp.json"))
