@@ -4,7 +4,8 @@ All three read the journal (and `plan.json`, which the runner writes) and
 build their output from whitelisted fields: numbers, booleans, the runner's
 own names, document and question ids, and names that passed
 `stream.safe_name`. None of them prints free text from a session; export
-and calibrate print no path.
+and calibrate print no path. Status and export also read runs of protocol
+cc-2; calibrate refuses them.
 """
 from __future__ import annotations
 
@@ -13,10 +14,12 @@ import statistics
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import journal, stream
-from .spec import ARMS, TOOL_NAMES
+from . import journal, lists, stream
+from .spec import ARMS, FILE_ARMS, PROTOCOL_2, TOOL_NAMES
 
 KINDS = ("input", "write_5m", "write_1h", "read", "output")
+# The export fields that come from the study's tool server, which the arms of FILE_ARMS do not have.
+SERVER_FIELDS = ("tools", "first_read", "fallback", "tool_tokens", "whole_by_end", "reads")
 
 
 class ReportError(ValueError):
@@ -43,6 +46,14 @@ def _plan(run_dir: Path) -> Optional[Dict[str, Any]]:
 
 def _sessions(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [r for r in records if r.get("type") == "session" and isinstance(r.get("key"), dict)]
+
+
+def _count(values: List[Any]) -> Dict[str, int]:
+    """How often each value (as text) occurs, in the order of first appearance."""
+    out: Dict[str, int] = {}
+    for v in values:
+        out[str(v)] = out.get(str(v), 0) + 1
+    return out
 
 
 def final_sessions(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -79,22 +90,24 @@ def status(run_dir: Path) -> Dict[str, Any]:
     run's spend as the spending ceiling counts it (`journal.spend`).
     `weekly_utilization` is the weekly reading of the last rate-limit
     record (`stream.weekly_utilization`), or "none" when it has none.
-    `complete` is true when every planned session is final.
+    `complete` is true when every planned session is final. The warm-ups of a
+    cc-2 run were spent as well: tokens, price and the last reading include
+    them, and `warmups` counts them by status.
     """
     records, notes = _read(run_dir)
     plan = _plan(run_dir)
     attempts = _sessions(records)
+    warmups = _count([r.get("status") for r in records if r.get("type") == "warmup"])
+    spent = [r for r in records if r.get("type") == "warmup"
+             or (r.get("type") == "session" and isinstance(r.get("key"), dict))]
     finals = final_sessions(records)
     by_status: Dict[str, Dict[str, int]] = {}
     for r in finals:
         arms = by_status.setdefault(str(r.get("status")), {})
         arms[str(r["key"].get("arm"))] = arms.get(str(r["key"].get("arm")), 0) + 1
-    attempt_status: Dict[str, int] = {}
-    for r in attempts:
-        attempt_status[str(r.get("status"))] = attempt_status.get(str(r.get("status")), 0) + 1
-    tokens = {k: sum(int(c.get(k) or 0) for r in attempts for c in _calls(r)) for k in KINDS}
-    priced = [r["price"] for r in attempts if isinstance(r.get("price"), dict)]
-    rate = next((r["rate_limits"][-1] for r in reversed(attempts) if r.get("rate_limits")), None)
+    tokens = {k: sum(int(c.get(k) or 0) for r in spent for c in _calls(r)) for k in KINDS}
+    priced = [r["price"] for r in spent if isinstance(r.get("price"), dict)]
+    rate = next((r["rate_limits"][-1] for r in reversed(spent) if r.get("rate_limits")), None)
     weekly = stream.weekly_utilization(rate)
     stops = [r for r in records if r.get("type") == "run_stop"]
     planned = len(plan["sessions"]) if plan else None
@@ -103,9 +116,10 @@ def status(run_dir: Path) -> Dict[str, Any]:
     return {
         "agent": kinds[-1] if kinds else None,
         "planned": planned, "final": len(finals), "complete": planned is not None and len(finals) == planned,
-        "by_status": by_status, "attempts": attempt_status, "tokens": tokens,
+        "by_status": by_status, "attempts": _count([r.get("status") for r in attempts]),
+        **({"warmups": warmups} if warmups else {}), "tokens": tokens,
         "price": {"usd": journal.spend(records), "units": sum(p.get("units") or 0 for p in priced),
-                  "attempts_without_price": len(attempts) - len(priced)},
+                  "attempts_without_price": len(spent) - len(priced)},
         "last_rate_limit": rate, "weekly_utilization": "none" if weekly is None else weekly,
         "last_stop": {k: stops[-1].get(k) for k in ("reason", "detail", "ts", "needs_ack")} if stops else None,
         "needs_ack": pending["reason"] if pending else None,
@@ -147,6 +161,75 @@ def export_record(r: Dict[str, Any], agent: Optional[str] = None, manifest: Opti
     }
 
 
+def _rounded(value: Any, digits: int) -> Any:
+    """A JSON value with every float in it rounded."""
+    if isinstance(value, dict):
+        return {k: _rounded(v, digits) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_rounded(v, digits) for v in value]
+    return _round(value, digits)
+
+
+def _side_prompts(side: List[Dict[str, Any]]) -> List[List[Any]]:
+    """[model, its longest prompt in tokens] per model of a session's helpers, by name."""
+    longest: Dict[Any, int] = {}
+    for c in side:
+        longest[c.get("model")] = max(longest.get(c.get("model"), 0), c["input"] + c["write"] + c["read"])
+    return [[model, n] for model, n in sorted(longest.items(), key=lambda t: str(t[0]))]
+
+
+def export_record_2(r: Dict[str, Any], agent: Optional[str], start: Dict[str, Any]) -> Dict[str, Any]:
+    """The compact form of one final session of protocol cc-2, given the `run_start` of the invocation that ran it.
+
+    The fields of `export_record`, those of SERVER_FIELDS null in the arms
+    of FILE_ARMS, and then `protocol`, the record's block `received` with
+    shares to six digits, `denials`, `init` (`lists.names_sha256` of what the
+    session showed), `version` (of the agent), `lists_sha256`,
+    `plugin_sha256`, `plan_sha256`, `cycles` (result lines),
+    `answer_cycle` (the result line that the answer is from, counted from 1,
+    null when none has a text), `side_same`
+    (helpers' calls on the session's model), `side_prompt` (the longest
+    prompt of a helper's call in tokens, null without one), `side_prompts`
+    ([model, its longest such prompt] per model of the helpers' calls),
+    `spawned` (the agent's own count of the helpers it started, helpers of
+    helpers included, null when no result line has one), `side_usd`
+    ([model, USD] per side call from its placeholder counts, null for a model
+    without a price), `models` (`cost.totals` of the result line that has the
+    session's totals, `stream.Parser._most`) and
+    `log_end_hit` (whether all reads together held the evidence by the
+    study server's log).
+    """
+    out = export_record(r, agent)
+    if out["arm"] in FILE_ARMS:
+        out.update(dict.fromkeys(SERVER_FIELDS))
+    init, end = r.get("init"), (r.get("all_reads") or {}).get("judgement") or {}
+    prompts = _side_prompts(r.get("side") or [])
+    out.update(
+        protocol=PROTOCOL_2, received=_rounded(r.get("received"), 6), denials=r.get("denials"),
+        init=lists.names_sha256(lists.block(init)) if init else None,
+        version=init.get("version") if init else None,
+        lists_sha256=start.get("lists_sha256"), plugin_sha256=start.get("plugin_sha256"),
+        plan_sha256=start.get("plan_hash"), cycles=r.get("cycles"),
+        answer_cycle=r.get("answer_cycle"), side_same=r.get("side_same"),
+        side_prompt=max((n for _, n in prompts), default=None), side_prompts=prompts,
+        spawned=(r.get("result") or {}).get("spawned"),
+        side_usd=[[x.get("model"), x.get("usd")] for x in (r.get("price") or {}).get("side") or []],
+        models=r.get("totals"), log_end_hit=end.get("hit"))
+    return out
+
+
+def starts(records: List[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
+    """For every session record (by `id`), the `run_start` before it in the journal; {} when there is none."""
+    out: Dict[int, Dict[str, Any]] = {}
+    current: Dict[str, Any] = {}
+    for r in records:
+        if r.get("type") == "run_start":
+            current = r
+        elif r.get("type") == "session":
+            out[id(r)] = current
+    return out
+
+
 def manifests(records: List[Dict[str, Any]]) -> Dict[int, Optional[str]]:
     """For every session record (by `id`), the `manifest_sha256` of the `run_start` before it in the journal:
     that of the invocation that ran it, or None when there is none or it holds no SHA-256 string."""
@@ -163,13 +246,14 @@ def manifests(records: List[Dict[str, Any]]) -> Dict[int, Optional[str]]:
 
 def export_lines(run_dir: Path) -> List[str]:
     """One compact JSON line per final session, in plan order, each with the manifest SHA-256 of the
-    invocation that ran it (`manifests`)."""
+    invocation that ran it (`manifests`), or in protocol cc-2 as `export_record_2` writes it."""
     records, _ = _read(run_dir)
     kinds = agents(records)
     agent = kinds[-1] if kinds else None
-    sha = manifests(records)
-    return [json.dumps(export_record(r, agent, sha.get(id(r))), ensure_ascii=True, separators=(",", ":"))
-            for r in final_sessions(records)]
+    sha, start = manifests(records), starts(records)
+    out = [export_record_2(r, agent, start[id(r)]) if start[id(r)].get("protocol") == PROTOCOL_2
+           else export_record(r, agent, sha.get(id(r))) for r in final_sessions(records)]
+    return [json.dumps(x, ensure_ascii=True, separators=(",", ":")) for x in out]
 
 
 def _spread(values: List[float]) -> Optional[Dict[str, Any]]:
@@ -225,7 +309,8 @@ def calibrate(run_dir: Path, allow_stand_in: bool = False) -> Dict[str, Any]:
     """A summary for sizing a study, per arm and over all final sessions that made model calls.
 
     A run made (in any invocation) with the stand-in agent is refused with
-    ReportError unless `allow_stand_in`, since its numbers are made up.
+    ReportError unless `allow_stand_in`, since its numbers are made up, and a
+    run of protocol cc-2 always.
 
     Medians and ranges of calls, call 1's prompt tokens, tokens written,
     read and output per session; the ratio of real tool-result tokens to the
@@ -234,6 +319,8 @@ def calibrate(run_dir: Path, allow_stand_in: bool = False) -> Dict[str, Any]:
     cache.
     """
     records, _ = _read(run_dir)
+    if any(r.get("type") == "run_start" and r.get("protocol") == PROTOCOL_2 for r in records):
+        raise ReportError(f"this run is of protocol {PROTOCOL_2}; calibrate summarises runs of protocol cc-1 only")
     kinds = agents(records)
     if "claude" not in kinds or any(k != "claude" for k in kinds):
         if not allow_stand_in:

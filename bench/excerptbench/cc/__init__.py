@@ -15,4 +15,12 @@ study's measures), `picks` (what the same records say beyond the measures,
 all of it chosen after the sessions ran), `review` (further numbers from the
 same records, added after a review of the draft write-up), `fake_claude` (a
 stand-in for the agent executable) and `cli`.
+
+Protocol cc-2, the test of the plugin as installed, asks each question in up
+to five arms: the two above, the agent with its own tools (`builtin`), the
+same with the plugin (`plugin`), and the plugin's tools alone
+(`plugin-only`). Its modules: `arms` (what sets each arm apart: command line,
+environment, what its stream may show; the plugin's digest) and `received`
+(how much of the file reached the model, measured on the text of the tool
+results). Its plans are made by `plan.installed`.
 """

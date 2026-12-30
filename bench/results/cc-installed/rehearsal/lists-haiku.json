@@ -1,0 +1,171 @@
+{
+ "protocol": "cc-2",
+ "agent": "claude",
+ "version": "2.1.358",
+ "model": "claude-haiku-5-5",
+ "arms": {
+  "whole": {
+   "tools": [
+    "mcp__docstore__read_file",
+    "mcp__docstore__read_more"
+   ],
+   "plugins": [
+    "cc-plugin-agents-md",
+    "cc-plugin-flag",
+    "cc-plugin-flag-gate",
+    "cc-plugin-plugin-authoring",
+    "cc-plugin-privacy",
+    "cc-plugin-telemetry",
+    "cc-plugin-verbs"
+   ],
+   "servers": [
+    "docstore"
+   ],
+   "skills": 0,
+   "slash_commands": 0,
+   "agents": 6,
+   "names_sha256": "0f071673151939f045e044693ef058c1f397620f271e667956aa189d282bbf47"
+  },
+  "nodes": {
+   "tools": [
+    "mcp__docstore__read_file",
+    "mcp__docstore__read_more"
+   ],
+   "plugins": [
+    "cc-plugin-agents-md",
+    "cc-plugin-flag",
+    "cc-plugin-flag-gate",
+    "cc-plugin-plugin-authoring",
+    "cc-plugin-privacy",
+    "cc-plugin-telemetry",
+    "cc-plugin-verbs"
+   ],
+   "servers": [
+    "docstore"
+   ],
+   "skills": 0,
+   "slash_commands": 0,
+   "agents": 6,
+   "names_sha256": "0f071673151939f045e044693ef058c1f397620f271e667956aa189d282bbf47"
+  },
+  "builtin": {
+   "tools": [
+    "Bash",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "Edit",
+    "EnterWorktree",
+    "ExitWorktree",
+    "ListAgents",
+    "McpTaskCheck",
+    "Monitor",
+    "NotebookEdit",
+    "PushNotification",
+    "Read",
+    "RemoteTrigger",
+    "ReportFindings",
+    "SavePlugin",
+    "ScheduleWakeup",
+    "SendMessage",
+    "Skill",
+    "Task",
+    "TaskStop",
+    "ToolSearch",
+    "WebSearch",
+    "Workflow",
+    "Write"
+   ],
+   "plugins": [
+    "cc-plugin-agents-md",
+    "cc-plugin-flag",
+    "cc-plugin-flag-gate",
+    "cc-plugin-plugin-authoring",
+    "cc-plugin-privacy",
+    "cc-plugin-telemetry",
+    "cc-plugin-verbs"
+   ],
+   "servers": [],
+   "skills": 20,
+   "slash_commands": 55,
+   "agents": 6,
+   "names_sha256": "458ad11b9f8c00f46c19a0c9beec291cfd59b5544532dbe2c68e818c7638d4cd"
+  },
+  "plugin": {
+   "tools": [
+    "Bash",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "Edit",
+    "EnterWorktree",
+    "ExitWorktree",
+    "ListAgents",
+    "McpTaskCheck",
+    "Monitor",
+    "NotebookEdit",
+    "PushNotification",
+    "Read",
+    "RemoteTrigger",
+    "ReportFindings",
+    "SavePlugin",
+    "ScheduleWakeup",
+    "SendMessage",
+    "Skill",
+    "Task",
+    "TaskStop",
+    "ToolSearch",
+    "WebSearch",
+    "Workflow",
+    "Write",
+    "mcp__plugin_excerpt_excerpt__excerpt_index",
+    "mcp__plugin_excerpt_excerpt__excerpt_read",
+    "mcp__plugin_excerpt_excerpt__excerpt_resolve",
+    "mcp__plugin_excerpt_excerpt__excerpt_search"
+   ],
+   "plugins": [
+    "cc-plugin-agents-md",
+    "cc-plugin-flag",
+    "cc-plugin-flag-gate",
+    "cc-plugin-plugin-authoring",
+    "cc-plugin-privacy",
+    "cc-plugin-telemetry",
+    "cc-plugin-verbs",
+    "excerpt"
+   ],
+   "servers": [
+    "plugin:excerpt:excerpt"
+   ],
+   "skills": 21,
+   "slash_commands": 56,
+   "agents": 6,
+   "names_sha256": "1a9b4d3bc4f53384833691ab50474c68de404e228ea0bf17ec239e17573efdb3"
+  },
+  "plugin-only": {
+   "tools": [
+    "mcp__plugin_excerpt_excerpt__excerpt_index",
+    "mcp__plugin_excerpt_excerpt__excerpt_read",
+    "mcp__plugin_excerpt_excerpt__excerpt_resolve",
+    "mcp__plugin_excerpt_excerpt__excerpt_search"
+   ],
+   "plugins": [
+    "cc-plugin-agents-md",
+    "cc-plugin-flag",
+    "cc-plugin-flag-gate",
+    "cc-plugin-plugin-authoring",
+    "cc-plugin-privacy",
+    "cc-plugin-telemetry",
+    "cc-plugin-verbs",
+    "excerpt"
+   ],
+   "servers": [
+    "plugin:excerpt:excerpt"
+   ],
+   "skills": 0,
+   "slash_commands": 0,
+   "agents": 6,
+   "names_sha256": "0f071673151939f045e044693ef058c1f397620f271e667956aa189d282bbf47"
+  }
+ },
+ "problems": []
+}

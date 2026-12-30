@@ -1,0 +1,11 @@
+{
+ "dataset": "qasper",
+ "differ": [],
+ "different": 0,
+ "plan_sha256": "ae8c3c857c971407ce26521472afbab270806ef560b859ba933ed7dc099427a0",
+ "plugin_sha256": "5b50560f239e212d730c612713f8c8ab8831382a26a5249d9e1f6a4845500886",
+ "questions": 960,
+ "record": "same-search",
+ "same": 960,
+ "split": "test"
+}

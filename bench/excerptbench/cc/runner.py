@@ -29,11 +29,16 @@ spend (`journal.spend`, every session record of the run directory) is at or
 over that many USD. Both are checked before every attempt, the weekly
 ceiling first.
 
+A plan of protocol cc-2 runs in the same way, with what `installed` adds: a
+lists file, the hash of the plan, arms whose document is a real file, and
+warm-up sessions.
+
 Exit codes: 0 when the plan is complete, the limit was reached or a
-ceiling (weekly or spending) was met, 3 on a guard stop (preflight
-included), 4 on two final errors in a row, 5 when the agent's version
-changed, 6 when a session record could not be written, 130 on Ctrl-C, 143
-on SIGTERM, 129 on SIGHUP.
+ceiling (weekly or spending) was met, 3 on a guard stop (preflight and, in
+cc-2, a changed folder included), 4 on two final errors in a row (in cc-2
+also on a warm-up that failed twice), 5 when the agent's version changed, 6
+when a session record could not be written, 130 on Ctrl-C, 143 on SIGTERM,
+129 on SIGHUP.
 """
 from __future__ import annotations
 
@@ -62,10 +67,13 @@ from ..live.tools import Workspace
 from ..readers import Prepared
 from . import command, guard, journal, score, stream
 from . import plan as plans
-from .spec import INSTRUCTION_VARIANTS, TOOL_NAMES, Config, PriceError, canonical, config_hash, profile, validate
+from .folder import Folder
+from .spec import (INSTRUCTION_VARIANTS, PROTOCOL_2, TOOL_NAMES, Config, PriceError, canonical, config_hash, profile,
+                   validate)
 
 SERVE = Path(__file__).resolve().parent / "serve.py"
 FINAL = ("ok", "no_final_line", "max_turns", "budget")  # never run again
+CWD_CHANGED = "cwd_changed"  # the flag and the stop of a session that changed `files_cwd` (cc-2)
 RETRIED = ("error", "timeout")  # run again up to `retries` more times, then final as they are
 GRACE_S = 5.0
 EMPTY_WAIT_S = 0.5
@@ -126,6 +134,20 @@ class AgentRun:
     lingered: bool = False  # the result came, then the agent did not exit in time
     survivors: bool = False  # a process of the agent's group outlived the reaping
     signum: Optional[int] = None  # the signal that interrupted the session
+    changed: Tuple[str, ...] = ()  # cc-2: what the session left changed in `files_cwd` (`folder.Folder.check`)
+
+
+@dataclass
+class Launch:
+    """One session that is ready to start."""
+
+    argv: List[str]
+    env: Dict[str, str]
+    cwd: str
+    parser: stream.Parser
+    sdir: Path  # the session's own directory
+    folder: Optional[Folder] = None  # cc-2: the folder that holds the document as a real file while the agent runs
+    document: Tuple[str, str] = ("", "")  # the document's path in that folder, and its text
 
 
 # ---------------------------------------------------------------- preparing the run directory
@@ -197,6 +219,18 @@ def prepare_run(run_dir: Path, config: Config, plan: Dict[str, Any], split: Spli
         if s["qid"] not in items:
             items[s["qid"]] = datasets.prepare(questions[s["qid"]], datasets.canon(doc.markdown))[0]
     return Inputs({s["qid"]: questions[s["qid"]] for s in plan["sessions"]}, docs, prepared, items)
+
+
+def server_files(config: Config, sdir: Path, arm: str, path: str, doc: Doc, markdown_file: str) -> str:
+    """Write what the study's tool server needs for one session into its directory, `session.json` and `mcp.json`;
+    returns the path of the MCP configuration."""
+    (sdir / "session.json").write_text(json.dumps({
+        "arm": arm, "path": path, "doc_id": doc.doc_id, "title": doc.title,
+        "markdown_file": markdown_file, "log": str(sdir / "tool-log.jsonl")},
+        indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
+    (sdir / "mcp.json").write_text(json.dumps(command.mcp_config(config, str(SERVE), str(sdir / "session.json")),
+                                              indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
+    return str(sdir / "mcp.json")
 
 
 # ---------------------------------------------------------------- one agent process
@@ -320,7 +354,14 @@ def _follow(proc: subprocess.Popen, pipes: _Pipes, parser: stream.Parser, raw: A
     kept it open for `grace_s` more). `lingered`: a result line was read and
     the agent did not exit within `exit_grace_s`. `timeout`: no result line
     within the time limit.
+
+    A stream that can hold several cycles (`stream.Expected.cycles`) is over
+    later: the wait for the exit starts again at every line, and it does not
+    run while a cycle or a background task is open
+    (`stream.Parser.unfinished`). The time limit then holds after a result
+    line too: it is a `timeout` while something is open, else `lingered`.
     """
+    cycles = parser.expected.cycles
     start = time.monotonic()
     result_at: Optional[float] = None
     exited_at: Optional[float] = None
@@ -333,14 +374,15 @@ def _follow(proc: subprocess.Popen, pipes: _Pipes, parser: stream.Parser, raw: A
             exited_at = now
         if exited_at is not None and (pipes.out not in pipes.open or now - exited_at >= timing.grace_s):
             return "exited", None
-        if result_at is not None and now - result_at >= exit_grace_s:
+        over = result_at is not None and not parser.unfinished()
+        if over and (now - result_at >= exit_grace_s or cycles and now - start >= timing.timeout_s):
             return "lingered", None
-        if result_at is None and now - start >= timing.timeout_s:
+        if not over and now - start >= timing.timeout_s:
             return "timeout", None
         for data in pipes.lines(POLL_S):
             if _line(data, parser, raw):
                 return "stop", None
-            if result_at is None and parser.result is not None:
+            if parser.result is not None and (result_at is None or cycles):
                 result_at = time.monotonic()
 
 
@@ -384,6 +426,26 @@ def run_agent(argv: List[str], env: Dict[str, str], cwd: str, parser: stream.Par
     return AgentRun(proc.returncode, how == "timeout", how == "signal",
                     bytes(pipes.err).decode("utf-8", errors="replace"), lingered=how == "lingered",
                     survivors=not empty, signum=signum)
+
+
+def run_session(launch: Launch, raw_path: Path, timing: Timing, exit_grace_s: float = 10.0,
+                pgid_path: Optional[Path] = None) -> AgentRun:
+    """`run_agent` for a session that is ready to start. With a folder, the document is placed there first and taken
+    away again however the agent ended; what the session left changed there is in `AgentRun.changed`. The signals stay
+    blocked for the caller to restore, as after `run_agent`."""
+    def agent() -> AgentRun:
+        return run_agent(launch.argv, launch.env, launch.cwd, launch.parser, raw_path, timing, exit_grace_s, pgid_path)
+
+    if launch.folder is None:
+        return agent()
+    signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+    try:
+        launch.folder.place(*launch.document)
+        out = agent()
+    finally:
+        changed = launch.folder.check()
+    out.changed = changed
+    return out
 
 
 def stderr_text(text: str) -> str:
@@ -482,11 +544,19 @@ def _ids(value: object) -> Optional[List[Any]]:
     return [v if isinstance(v, int) and not isinstance(v, bool) else stream.safe_name(v) for v in value]
 
 
-def status_of(parsed: stream.Parsed, agent: AgentRun) -> str:
-    """The session's status, in this order: guard, interrupted, timeout, error without an init line,
-    max_turns, budget, error, no_final_line, ok. After a result line, a lingering agent's exit code
-    does not count."""
+def stop_of(parsed: stream.Parsed, agent: AgentRun) -> Optional[Dict[str, str]]:
+    """The guard decision that a session's record holds: that of its stream, else CWD_CHANGED when the session left
+    `files_cwd` changed (cc-2), else None."""
     if parsed.stop is not None:
+        return {"reason": parsed.stop.reason, "detail": parsed.stop.detail}
+    return {"reason": CWD_CHANGED, "detail": "; ".join(agent.changed)} if agent.changed else None
+
+
+def status_of(parsed: stream.Parsed, agent: AgentRun) -> str:
+    """The session's status, in this order: guard (a folder that the session changed included), interrupted,
+    timeout, error without an init line, max_turns, budget, error, no_final_line, ok. After a result line, a
+    lingering agent's exit code does not count."""
+    if stop_of(parsed, agent) is not None:
         return "guard"
     if agent.interrupted:
         return "interrupted"
@@ -505,6 +575,19 @@ def status_of(parsed: stream.Parsed, agent: AgentRun) -> str:
     if score.final_answer(parsed.answer_text) is None:
         return "no_final_line"
     return "ok"
+
+
+def flags_of(parsed: stream.Parsed, agent: AgentRun) -> set:
+    """The flags of a session that come from its stream and from the way its agent ended."""
+    flags = set(parsed.flags)
+    for flag in ("lingered", "survivors"):
+        if getattr(agent, flag):
+            flags.add(flag)
+    if agent.changed:
+        flags.add(CWD_CHANGED)
+    if parsed.init is not None and version_number(parsed.init.get("version")) is None:
+        flags.add("no_version_in_init")
+    return flags
 
 
 def price(calls: List[Dict[str, Any]], side: List[Dict[str, Any]], model: str, flags: set) -> Dict[str, Any]:
@@ -545,8 +628,9 @@ def version_number(text: object) -> Optional[str]:
 
 def needs_ack(reason: str) -> bool:
     """Whether a run_stop reason needs an answer before the next run: a guard decision during a session,
-    a version change, or a record that could not be written."""
-    return (reason.startswith("stop:") and reason != "stop:login") or reason in ("version_changed", "record_error")
+    a version change, a record that could not be written, or a changed folder (cc-2)."""
+    return (reason.startswith("stop:") and reason != "stop:login") or \
+        reason in ("version_changed", "record_error", "cwd_changed")
 
 
 # ---------------------------------------------------------------- the run
@@ -616,7 +700,7 @@ def resume_problem(records: List[Dict[str, Any]], manifest: Optional[str]) -> Op
 def run(config: Config, plan: Dict[str, Any], split: Split, run_dir: Path, limit: Optional[int] = None,
         log: Callable[[str], None] = print, *, ack: Optional[str] = None, predictions: Optional[Path] = None,
         stop_at: Optional[float] = None, stop_at_usd: Optional[float] = None, break_lock: bool = False,
-        _timing: Optional[Timing] = None) -> int:
+        lists: Optional[Path] = None, plan_sha256: Optional[str] = None, _timing: Optional[Timing] = None) -> int:
     """Run (or resume) a plan in `run_dir`; returns the exit code (see the module).
 
     When an earlier `run_start` of the journal names other predictions
@@ -628,10 +712,14 @@ def run(config: Config, plan: Dict[str, Any], split: Split, run_dir: Path, limit
     `source`, the document sizes are checked before anything is written;
     `break_lock` then removes a stale journal lock. `stop_at` (0 < U <= 1)
     is the weekly utilization ceiling, `stop_at_usd` (a finite number above
-    0) the spending ceiling in USD. `_timing` is for tests only: it
-    replaces the session time limit, which the configuration keeps at 10 s
-    or more, and the grace between signals.
+    0) the spending ceiling in USD; a plan of protocol cc-2 needs both. `lists` (a lists file) and `plan_sha256`
+    are for plans of protocol cc-2 alone; `installed.check_run` says what such
+    a plan needs, before anything is written, and `installed.resume_problem`
+    what a resumed one does. `_timing` is for tests only: it replaces the
+    session time limit, which the configuration keeps at 10 s or more, and
+    the grace between signals.
     """
+    from . import installed  # installed imports this module
     validate(config)
     plans.validate(plan)
     if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
@@ -643,7 +731,12 @@ def run(config: Config, plan: Dict[str, Any], split: Split, run_dir: Path, limit
                                     or not math.isfinite(stop_at_usd) or not stop_at_usd > 0):
         raise ValueError("the spending ceiling must be a finite number of USD above 0")
     manifest = check_predictions(plan, predictions)
-    if "source" in plan:
+    setup = None
+    if plan["protocol"] == PROTOCOL_2:
+        setup = installed.check_run(config, plan, lists, plan_sha256, stop_at, stop_at_usd)
+    elif lists is not None or plan_sha256 is not None:
+        raise PrepareError(f"--lists and --plan-sha256 are only for plans of protocol {PROTOCOL_2}")
+    if "source" in plan or setup is not None:
         check_data(plan, split, sizes=True)
     run_dir = Path(run_dir).resolve()
     if break_lock:
@@ -654,6 +747,8 @@ def run(config: Config, plan: Dict[str, Any], split: Split, run_dir: Path, limit
         try:
             records = journal.read(run_dir)[0]
             problem = resume_problem(records, manifest)
+            if problem is None and setup is not None:
+                problem = installed.resume_problem(records, setup)
             if problem is not None:
                 raise PrepareError(problem)
             pending = journal.pending_stop(records)
@@ -663,8 +758,9 @@ def run(config: Config, plan: Dict[str, Any], split: Split, run_dir: Path, limit
                     f"repeat the command with --ack-stop {pending['reason']}")
             if pending is None and ack is not None:
                 raise StopNotAcknowledged(f"there is no stop to acknowledge in {run_dir}; leave out --ack-stop")
-            return _Run(config, plan, split, run_dir, limit, log, _timing or Timing(config.timeout_s), jr,
-                        ack, stop_at, manifest, stop_at_usd).main()
+            given = (config, plan, split, run_dir, limit, log, _timing or Timing(config.timeout_s), jr,
+                     ack, stop_at, manifest, stop_at_usd)
+            return (_Run(*given) if setup is None else installed.Run(setup, *given)).main()
         finally:
             jr.close()
 
@@ -690,6 +786,7 @@ class _Run:
         self.stop_at_usd = stop_at_usd
         self.reading: Optional[float] = None  # the weekly utilization of the last session's last rate-limit record
         self.spent = 0.0  # the run's spend in USD (`journal.spend`): read at the start, then added to per attempt
+        self.started_one = False  # whether this invocation has started a session
         self.this_run = 0
         self.version: Optional[str] = None
         self.env: Dict[str, str] = {}
@@ -712,13 +809,11 @@ class _Run:
     def main(self) -> int:
         try:
             try:
-                guard.ensure_session_cwd(self.config.session_cwd)
-                pre = guard.preflight(self.config)
-                self.env = command.clean_env(self.config, *guard.host_env())
+                pre = self._preflight()
             except guard.GuardError as e:
                 return self.stop("preflight", str(e), 3)
             try:
-                self.inputs = prepare_run(self.run_dir, self.config, self.plan, self.split)
+                self.inputs = self._prepare()
             except InputError as e:  # PrepareError, or a document the readers refuse
                 return self.stop("prepare", str(e), 2)
             self.version = pre["version"]
@@ -728,6 +823,7 @@ class _Run:
                      "manifest_sha256": self.manifest, "stop_at_utilization": self.stop_at,
                      "stop_at_usd": self.stop_at_usd, "preflight": pre, "python": platform.python_version(),
                      "platform": platform.platform(), "started": journal.now()}
+            start.update(self._more_of_start())
             if self.ack is not None:
                 start["acked"] = self.ack
             self.jr.write(start)
@@ -743,12 +839,30 @@ class _Run:
                 self.stop("crash", type(e).__name__, 1)
             raise
 
+    # The methods that `installed.Run` extends for protocol cc-2: `_preflight`, `_prepare`, `_more_of_start`,
+    # `_sessions`, `_before_attempt`, `_launch`, `_reads` and `_record`.
+
+    def _preflight(self) -> Dict[str, Any]:
+        """The checks before a run (`guard.preflight`) and the agent's environment; GuardError when one fails."""
+        guard.ensure_session_cwd(self.config.session_cwd)
+        pre = guard.preflight(self.config)
+        self.env = command.clean_env(self.config, *guard.host_env())
+        return pre
+
+    def _prepare(self) -> Inputs:
+        """The run directory's files and what the sessions need (`prepare_run`); InputError when they do not fit."""
+        return prepare_run(self.run_dir, self.config, self.plan, self.split)
+
+    def _more_of_start(self) -> Dict[str, Any]:
+        """Further fields of the `run_start` record."""
+        return {}
+
     def _sessions(self) -> int:
+        """Run every planned session that has no final record yet."""
         records = journal.read(self.run_dir)[0]
         st = journal.state(records)
         self.spent = journal.spend(records)
         errors_in_a_row = 0
-        started_one = False
         for s in self.plan["sessions"]:
             info = st.get((s["qid"], s["arm"]), {})
             if info.get("final"):
@@ -756,39 +870,18 @@ class _Run:
             if self.limit is not None and self.this_run >= self.limit:
                 return self.stop("limit")
             failures = info.get("failures", 0)
-            attempt = self._next_attempt(s, info.get("last_attempt", 0))
+            attempt = self._next_attempt(f"{s['n']}-{s['arm']}", info.get("last_attempt", 0))
             while True:
-                if self.stop_at is not None and self.reading is not None and self.reading >= self.stop_at:
-                    return self.stop("utilization", f"weekly utilization {self.reading} is at or over the ceiling "
-                                                    f"{self.stop_at}")
-                if self.stop_at_usd is not None and self.spent >= self.stop_at_usd:
-                    return self.stop("spend", f"spend {self.spent:.6f} USD is at or over the ceiling "
-                                              f"{self.stop_at_usd:.6f} USD")
-                if started_one:
-                    time.sleep(self.config.sleep_s)
-                started_one = True
+                code = self._before_attempt()
+                if code is not None:
+                    return code
                 rec = self._session(s, attempt, failures)
-                self.spent += journal.session_usd(rec)
-                limits = rec.get("rate_limits") or []
-                self.reading = stream.weekly_utilization(limits[-1]) if limits else None
-                if rec["status"] == "guard":
-                    return self.stop(f"stop:{rec['stop']['reason']}", rec["stop"]["detail"], 3)
-                if rec["status"] == "interrupted":
-                    reason, code = SIGNAL_STOPS.get(rec.get("signal"), SIGNAL_STOPS[signal.SIGINT])
-                    return self.stop(reason, "", code)
-                if rec["status"] == "record_error":
-                    return self.stop("record_error", rec["error"], 6)
-                seen = version_number((rec["init"] or {}).get("version"))
-                if seen is not None and seen != self.version:
-                    return self.stop("version_changed", f"preflight {self.version}, session {seen}", 5)
-                if rec["status"] in RETRIED:
-                    failures += 1
-                    try:
-                        guard.require_subscription(guard.read_auth(self.config, self.env))
-                    except guard.GuardError as e:
-                        return self.stop("stop:login", str(e), 3)
+                code = self._after_attempt(rec)
+                if code is not None:
+                    return code
                 if rec["final"]:
                     break
+                failures += rec["status"] in RETRIED
                 attempt += 1
             self.this_run += 1
             errors_in_a_row = errors_in_a_row + 1 if rec["status"] in RETRIED else 0
@@ -796,22 +889,59 @@ class _Run:
                 return self.stop("errors", "two sessions in a row ended as error or timeout", 4)
         return self.stop("done")
 
-    def _next_attempt(self, s: Dict[str, Any], last: int) -> int:
-        """One more than the highest attempt in the journal or among the session directories."""
-        pattern = re.compile(rf"^{s['n']}-{s['arm']}-a(\d+)$")
+    def _before_attempt(self) -> Optional[int]:
+        """What comes before every attempt: the ceilings and the pause between two sessions. The exit code when the
+        run stops here, else None."""
+        if self.stop_at is not None and self.reading is not None and self.reading >= self.stop_at:
+            return self.stop("utilization", f"weekly utilization {self.reading} is at or over the ceiling "
+                                            f"{self.stop_at}")
+        if self.stop_at_usd is not None and self.spent >= self.stop_at_usd:
+            return self.stop("spend", f"spend {self.spent:.6f} USD is at or over the ceiling "
+                                      f"{self.stop_at_usd:.6f} USD")
+        if self.started_one:
+            time.sleep(self.config.sleep_s)
+        self.started_one = True
+        return None
+
+    def _after_attempt(self, rec: Dict[str, Any]) -> Optional[int]:
+        """What follows every attempt: its spend and its weekly reading are kept, and the run stops when the record
+        says so or, after an error or a timeout, when the login is no longer the subscription's. The exit code of a
+        stop, else None."""
+        self.spent += journal.session_usd(rec)
+        limits = rec.get("rate_limits") or []
+        self.reading = stream.weekly_utilization(limits[-1]) if limits else None
+        changed = "; ".join(rec.get("cwd_changes") or [])
+        if rec["status"] == "guard" and rec["stop"]["reason"] != CWD_CHANGED:
+            detail = rec["stop"]["detail"] + (f"; files_cwd: {changed}" if changed else "")
+            return self.stop(f"stop:{rec['stop']['reason']}", detail, 3)
+        if changed:
+            return self.stop(CWD_CHANGED, changed, 3)
+        if rec["status"] == "interrupted":
+            reason, code = SIGNAL_STOPS.get(rec.get("signal"), SIGNAL_STOPS[signal.SIGINT])
+            return self.stop(reason, "", code)
+        if rec["status"] == "record_error":
+            return self.stop("record_error", rec["error"], 6)
+        seen = version_number((rec["init"] or {}).get("version"))
+        if seen is not None and seen != self.version:
+            return self.stop("version_changed", f"preflight {self.version}, session {seen}", 5)
+        if rec["status"] in RETRIED:
+            try:
+                guard.require_subscription(guard.read_auth(self.config, self.env))
+            except guard.GuardError as e:
+                return self.stop("stop:login", str(e), 3)
+        return None
+
+    def _next_attempt(self, stem: str, last: int) -> int:
+        """One more than the highest attempt in the journal (`last`) or among the session directories
+        `<stem>-a<attempt>`."""
+        pattern = re.compile(rf"^{re.escape(stem)}-a(\d+)$")
         sessions = self.run_dir / "sessions"
         on_disk = [int(m.group(1)) for m in (pattern.match(p.name) for p in sessions.iterdir()) if m] \
             if sessions.is_dir() else []
         return max([last] + on_disk) + 1
 
     def _session(self, s: Dict[str, Any], attempt: int, failures: int) -> Dict[str, Any]:
-        """Run one attempt of a planned session, write its files and its journal record, and return the record.
-
-        SIGINT, SIGTERM and SIGHUP stay blocked from the start of the agent
-        until the record is written, and for the rest of the run when one of
-        them ended the session. If the record cannot be built or written, a
-        minimal one with status `record_error` is written instead.
-        """
+        """Run one attempt of a planned session, write its files and its journal record, and return the record."""
         config, plan, inputs = self.config, self.plan, self.inputs
         qid, arm, n = s["qid"], s["arm"], s["n"]
         path = live_prompts.doc_path(plan["dataset"], s["doc_id"])
@@ -822,33 +952,59 @@ class _Run:
         sdir = self.run_dir / "sessions" / f"{n}-{arm}-a{attempt}"
         sdir.mkdir(parents=True)
         doc = inputs.docs[s["doc_id"]]
-        (sdir / "session.json").write_text(json.dumps({
-            "arm": arm, "path": path, "doc_id": doc.doc_id, "title": doc.title,
-            "markdown_file": str(self.run_dir / "docs" / path), "log": str(sdir / "tool-log.jsonl")},
-            indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
-        (sdir / "mcp.json").write_text(json.dumps(command.mcp_config(config, str(SERVE), str(sdir / "session.json")),
-                                                  indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
-        argv = command.argv(config, prompt, str(sdir / "mcp.json"), INSTRUCTION_VARIANTS[plans.variant(plan)])
+
+        def record(parsed: stream.Parsed, agent: AgentRun, started: str, wall: float) -> Dict[str, Any]:
+            return self._record(s, attempt, failures, key, nonce, sdir, parsed, agent, started, wall)
+
+        known = {"type": "session", "n": n, "key": key, "doc_id": doc.doc_id, "stratum": s["stratum"],
+                 "attempt": attempt, "nonce": nonce}
+        return self._journaled(self._launch(arm, doc, path, prompt, sdir), record, known,
+                               f"session {n} {arm} attempt {attempt}")
+
+    def _launch(self, arm: str, doc: Doc, path: str, prompt: str, sdir: Path) -> Launch:
+        """How a session starts, once the files of its tool server are written."""
+        config = self.config
+        mcp = server_files(config, sdir, arm, path, doc, str(self.run_dir / "docs" / path))
+        argv = command.argv(config, prompt, mcp, INSTRUCTION_VARIANTS[plans.variant(self.plan)])
         parser = stream.Parser(config.model, config.tolerated_tools, config.helper_models, config.tolerated_plugins)
+        return Launch(argv, self.env, config.session_cwd, parser, sdir)
+
+    def _journaled(self, launch: Launch, build: Callable[..., Dict[str, Any]], known: Dict[str, Any],
+                   what: str) -> Dict[str, Any]:
+        """Run the agent, journal the record that `build` makes of the session, print one line (`what` names the
+        session in it), and return the record.
+
+        SIGINT, SIGTERM and SIGHUP stay blocked from the start of the agent
+        until the record is written, and for the rest of the run when one of
+        them ended the session. If the record cannot be built or written, a
+        minimal one with status `record_error` is written instead: `known`,
+        the error's type and the times.
+        """
         mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
         started, t0 = journal.now(), time.monotonic()
-        agent = run_agent(argv, self.env, config.session_cwd, parser, sdir / "stream.jsonl", self.timing,
-                          config.exit_grace_s, self.run_dir / journal.PGID)
+        agent = run_session(launch, launch.sdir / "stream.jsonl", self.timing, self.config.exit_grace_s,
+                            self.run_dir / journal.PGID)
         wall = time.monotonic() - t0
         try:
-            record = self._record(s, attempt, failures, key, nonce, sdir, parser.finish(), agent, started, wall)
+            record = build(launch.parser.finish(), agent, started, wall)
             self.jr.write(record)
         except Exception as e:
-            record = {"type": "session", "n": n, "key": key, "doc_id": doc.doc_id, "stratum": s["stratum"],
-                      "attempt": attempt, "nonce": nonce, "status": "record_error", "final": False,
-                      "error": type(e).__name__, "started": started, "ended": journal.now()}
+            record = dict(known, status="record_error", final=False, error=type(e).__name__, started=started,
+                          ended=journal.now())
+            if agent.changed:
+                record.update(flags=["cwd_changed"], cwd_changes=list(agent.changed))
             self.jr.write(record)
         finally:
             if not agent.interrupted:
                 signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-        self.log(f"session {n} {arm} attempt {attempt}: {record['status']}, {len(record.get('calls') or [])} calls, "
+        self.log(f"{what}: {record['status']}, {len(record.get('calls') or [])} calls, "
                  f"{record.get('tokens_in', 0)} tokens in, {record.get('tokens_out', 0)} out, {wall:.1f} s")
         return record
+
+    def _reads(self, arm: str, sdir: Path, parsed: stream.Parsed, path: str, prepared: Prepared,
+               item: Optional[datasets.Item], flags: set) -> Dict[str, Any]:
+        """What the tool server's log says the session read (`deliveries`)."""
+        return deliveries(read_tool_log(sdir / "tool-log.jsonl", flags), parsed, arm, path, prepared, item, flags)
 
     def _record(self, s: Dict[str, Any], attempt: int, failures: int, key: Dict[str, Any], nonce: str, sdir: Path,
                  parsed: stream.Parsed, agent: AgentRun, started: str, wall: float) -> Dict[str, Any]:
@@ -856,20 +1012,14 @@ class _Run:
         config, inputs, qid, arm = self.config, self.inputs, s["qid"], s["arm"]
         path = live_prompts.doc_path(self.plan["dataset"], s["doc_id"])
         doc = inputs.docs[s["doc_id"]]
-        flags = set(parsed.flags)
+        flags = flags_of(parsed, agent)
         _text_file(sdir / "stderr.txt", stderr_text(agent.stderr))
         answer_text = stream.scrub(parsed.answer_text)
         _text_file(sdir / "answer.txt", answer_text)
         if answer_text != parsed.answer_text:
             flags.add("answer_scrubbed")
-        for flag in ("lingered", "survivors"):
-            if getattr(agent, flag):
-                flags.add(flag)
-        entries = read_tool_log(sdir / "tool-log.jsonl", flags)
-        reads = deliveries(entries, parsed, arm, path, inputs.prepared[doc.doc_id], inputs.items[qid], flags)
+        reads = self._reads(arm, sdir, parsed, path, inputs.prepared[doc.doc_id], inputs.items[qid], flags)
         status = status_of(parsed, agent)
-        if parsed.init is not None and version_number(parsed.init.get("version")) is None:
-            flags.add("no_version_in_init")
         scored = score.score(parsed.answer_text, inputs.questions[qid].answers)
         answer = {k: v for k, v in scored.items() if k != "final"}
         answer.update(has_final=scored["final"] is not None, chars=len(parsed.answer_text))
@@ -880,7 +1030,7 @@ class _Run:
             "final": status in FINAL or (status in RETRIED and failures + 1 > config.retries),
             "flags": sorted(flags), "started": started, "ended": journal.now(), "wall_s": round(wall, 3),
             "exit_code": agent.exit_code, "signal": agent.signum,
-            "stop": {"reason": parsed.stop.reason, "detail": parsed.stop.detail} if parsed.stop else None,
+            "stop": stop_of(parsed, agent),
             "init": parsed.init, "calls": parsed.calls, "side": parsed.side, "identity": parsed.identity, **reads,
             "answer": answer, "result": parsed.result, "price": cost,
             "rate_limits": parsed.rate_limits, "retries": parsed.retries, "other": parsed.other,

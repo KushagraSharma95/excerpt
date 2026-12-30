@@ -14,3 +14,6 @@ bench/results/**/*.jsonl
 # except the records of the session study, which are published: plans, the reduced
 # offline table, predictions and export lines (numbers and ids, no text of a data set)
 !bench/results/cc-study/**/*.jsonl
+# and the records of the test of the plugin as installed: export lines of the rehearsal and of the
+# runs (numbers, ids and the names of tools, no text of a data set)
+!bench/results/cc-installed/**/*.jsonl

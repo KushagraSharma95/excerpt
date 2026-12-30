@@ -1,7 +1,8 @@
 """The run journal: append-only JSON lines, one writer at a time, and a tolerant reader.
 
-`<run_dir>/journal.jsonl` holds three record types: `run_start`, `session`
-and `run_stop`. Every line goes through the key rule and the value scrub of
+`<run_dir>/journal.jsonl` holds the record types `run_start`, `session` and
+`run_stop`, and in protocol cc-2 also `warmup`, a session that no plan
+counts. Every line goes through the key rule and the value scrub of
 `stream.redact`, is written whole as ASCII JSON, flushed and fsynced. A lock
 file, `<run_dir>/journal.lock`, created exclusively and holding the writer's
 pid and that process's start time, keeps a second writer out; it is removed
@@ -27,7 +28,8 @@ from .stream import redact
 JOURNAL = "journal.jsonl"
 LOCK = "journal.lock"
 PGID = "agent.pgid"
-TYPES = ("run_start", "session", "run_stop")
+TYPES = ("run_start", "session", "run_stop", "warmup")
+SESSION_TYPES = ("session", "warmup")  # the records of sessions that ran, and were spent
 PS = "/bin/ps"
 
 
@@ -158,9 +160,10 @@ def break_lock(run_dir: Path) -> str:
 def pending_stop(records: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """The stop that needs an answer before the next run, as {"reason", "ts"}, or None.
 
-    A `run_stop` with `needs_ack`, or a session record with status `guard`
-    or `record_error` whose run_stop is missing, is pending until a
-    `run_start`, or a `run_stop` that carries `acked`, follows it.
+    A `run_stop` with `needs_ack`, or a record of a session (a warm-up
+    included) with status `guard` or `record_error` or with the flag
+    `cwd_changed` whose run_stop is missing, is pending until a `run_start`,
+    or a `run_stop` that carries `acked`, follows it.
     """
     pending: Optional[Dict[str, Any]] = None
     for r in records:
@@ -169,10 +172,14 @@ def pending_stop(records: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
             pending = None
         if kind == "run_stop" and r.get("needs_ack") is True:
             pending = {"reason": str(r.get("reason")), "ts": r.get("ts")}
-        elif kind == "session" and r.get("status") in ("guard", "record_error"):
+        elif kind in SESSION_TYPES:
             stop = r.get("stop") if isinstance(r.get("stop"), dict) else {}
-            reason = f"stop:{stop.get('reason')}" if r.get("status") == "guard" else "record_error"
-            pending = {"reason": reason, "ts": r.get("ts")}
+            reason = f"stop:{stop.get('reason')}" \
+                if r.get("status") == "guard" and stop.get("reason") != "cwd_changed" else \
+                "cwd_changed" if "cwd_changed" in (r.get("flags") or []) else \
+                "record_error" if r.get("status") == "record_error" else None
+            if reason is not None:
+                pending = {"reason": reason, "ts": r.get("ts")}
     return pending
 
 
@@ -319,8 +326,8 @@ def state(records: List[Dict[str, Any]]) -> Dict[Tuple[str, str], Dict[str, Any]
 
 
 def session_usd(record: Dict[str, Any]) -> float:
-    """What one session record spent in USD: its `price.usd` (the bench's list prices of the main-loop calls and
-    of the priced side calls), or 0 for a record without a priced `usd`."""
+    """What one session (a warm-up included) spent in USD: its record's `price.usd` (the bench's list prices of the
+    main-loop calls and of the priced side calls), or 0 for a record without a priced `usd`."""
     price = record.get("price")
     usd = price.get("usd") if isinstance(price, dict) else None
     if isinstance(usd, (int, float)) and not isinstance(usd, bool) and math.isfinite(usd):
@@ -330,10 +337,10 @@ def session_usd(record: Dict[str, Any]) -> float:
 
 def spend(records: List[Dict[str, Any]]) -> float:
     """A run's spend in USD: `session_usd` of every session record (every attempt, final or not, of every
-    invocation), added up one by one in the journal's order. The runner adds each new record's to the spend it
-    read at its start in the same way, so both give the same number."""
+    invocation) and of every warm-up, added up one by one in the journal's order. The runner adds each new record's to
+    the spend it read at its start in the same way, so both give the same number."""
     total = 0.0
     for r in records:
-        if r.get("type") == "session":
+        if r.get("type") in SESSION_TYPES:
             total += session_usd(r)
     return total

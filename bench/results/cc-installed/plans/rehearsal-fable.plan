@@ -1,0 +1,75 @@
+{
+ "arms": [
+  "builtin",
+  "plugin"
+ ],
+ "dataset": "qasper",
+ "instructions": "neutral",
+ "kind": "rehearsal",
+ "model": "claude-fable-5-2",
+ "protocol": "cc-2",
+ "seed": 20261228,
+ "sessions": [
+  {
+   "arm": "builtin",
+   "doc_id": "1906.01946",
+   "file_tokens": 5200,
+   "n": 0,
+   "qid": "1a7d2ade16149630c0028339a816fcafa8192408",
+   "stratum": 0
+  },
+  {
+   "arm": "plugin",
+   "doc_id": "1906.01946",
+   "file_tokens": 5200,
+   "n": 1,
+   "qid": "1a7d2ade16149630c0028339a816fcafa8192408",
+   "stratum": 0
+  },
+  {
+   "arm": "builtin",
+   "doc_id": "1910.12129",
+   "file_tokens": 6166,
+   "n": 2,
+   "qid": "e93b4a15b54d139b768d5913fb5fd1aed8ab25da",
+   "stratum": 1
+  },
+  {
+   "arm": "plugin",
+   "doc_id": "1910.12129",
+   "file_tokens": 6166,
+   "n": 3,
+   "qid": "e93b4a15b54d139b768d5913fb5fd1aed8ab25da",
+   "stratum": 1
+  },
+  {
+   "arm": "plugin",
+   "doc_id": "1910.12618",
+   "file_tokens": 12069,
+   "n": 4,
+   "qid": "d5498d16e8350c9785782b57b1e5a82212dbdaad",
+   "stratum": 2
+  },
+  {
+   "arm": "builtin",
+   "doc_id": "1910.12618",
+   "file_tokens": 12069,
+   "n": 5,
+   "qid": "d5498d16e8350c9785782b57b1e5a82212dbdaad",
+   "stratum": 2
+  }
+ ],
+ "source": {
+  "base_sha256": "e6d9ebc0dae29bc2bc082904d8fcf4491d1d3ab06b78d941fc029a3ecd2222a2",
+  "drawn": 3,
+  "first": 0,
+  "first_sha256": null,
+  "per_stratum": 1,
+  "rule": "installed-1"
+ },
+ "split": "train",
+ "thresholds": [
+  5784,
+  8432
+ ]
+}
